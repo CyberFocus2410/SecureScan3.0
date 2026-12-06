@@ -1,417 +1,514 @@
 /**
- * Typed API client for SecureScan backend.
- * Conforms strictly to docs/api_contracts.md.
+ * Typed API client for SecureScan 3.0 backend (Phase 02.6).
+ * Uses centralized cookie + CSRF authenticated secureRequest().
  */
 import {
-  Repository,
+  AttackSurfaceData,
   Audit,
-  Finding,
-  ControlResult,
-  ScannerRun,
   AuditEvent,
+  AuditListItem,
+  AuthenticatedPrincipalSummary,
+  CompareResult,
+  ControlResult,
+  DashboardStats,
+  DPDPReadinessReport,
+  Finding,
+  LegacyClaimResponse,
+  OidcCallbackResponse,
+  OidcLoginResponse,
+  OrganizationDetail,
+  OrganizationMember,
+  OrganizationSummary,
+  ProjectMember,
+  ProjectSummary,
   RemediationAction,
+  Repository,
+  RiskIntelligenceData,
+  ScanScope,
+  ScannerRun,
   SecurityCoverageResponse,
+  SessionStatus,
   Target,
   TargetVerification,
-  ScanScope,
-  RiskIntelligenceData,
-  CompareResult,
-  AuditListItem,
-  DPDPReadinessReport,
-  AttackSurfaceData
 } from '../types/contracts';
-import * as mockData from './mockData';
+import {
+  clearSecurityClientState,
+  secureRequest,
+  setInMemoryCsrfToken,
+} from './secureClient';
 
-const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '')
-  .replace(/\/api\/v1\/?$/, '')
-  .replace(/\/+$/, '');
-const BASE_URL = `${RAW_BASE}/api/v1`;
+export { ApiError, clearSecurityClientState, getInMemoryCsrfToken, registerUnauthorizedHandler, setInMemoryCsrfToken } from './secureClient';
 
-// Session management
-export function getSessionId(): string {
-  let sessionId = localStorage.getItem('securescan_session_id');
-  if (!sessionId) {
-    sessionId = crypto.randomUUID();
-    localStorage.setItem('securescan_session_id', sessionId);
-  }
-  return sessionId;
+export interface ToolHealthItem {
+  category: string;
+  status: string;
+  active_engine: string;
+  primary_tool: string;
+  primary_version?: string | null;
+  details: string;
 }
 
-const getHeaders = (): HeadersInit => ({
-  'Content-Type': 'application/json',
-  'X-Session-ID': getSessionId()
-});
+export interface ToolHealthResponse {
+  status: string;
+  sandbox: {
+    ready?: boolean;
+    active_engine: string;
+    environment: string;
+    fail_closed_enforced: boolean;
+    message?: string | null;
+    backend?: string | null;
+  };
+  total_areas: number;
+  primary_count: number;
+  fallback_count: number;
+  tools: ToolHealthItem[];
+}
 
-// Mode toggle: fallback to mock data if backend unavailable
-const USE_MOCK = false;
+export async function fetchToolHealth(adminToken?: string): Promise<ToolHealthResponse> {
+  return secureRequest<ToolHealthResponse>('/admin/tools/health', {
+    extraHeaders: adminToken ? { 'X-Admin-Token': adminToken } : undefined,
+  });
+}
 
-export async function fetchHealth(): Promise<{
+export async function fetchHealth(signalOrCtx?: AbortSignal | { signal?: AbortSignal }): Promise<{
   control_plane: string;
   assessment_execution: { status: string; capabilities: Record<string, string>; message: string | null };
 }> {
-  const res = await fetch(`${BASE_URL}/health`);
+  const signal =
+    signalOrCtx && 'aborted' in signalOrCtx
+      ? signalOrCtx
+      : (signalOrCtx as { signal?: AbortSignal } | undefined)?.signal;
+  const res = await fetch('/api/v1/health', { credentials: 'include', signal });
   if (!res.ok && res.status !== 503) throw new Error('Health check failed');
   return res.json();
 }
 
-export async function submitRepository(githubUrl: string, branch = 'main'): Promise<Repository> {
-  if (USE_MOCK) return mockData.mockRepository;
-  const res = await fetch(`${BASE_URL}/repositories`, {
+// --- Authentication & Session Lifecycle ---
+
+export async function initiateOidcLogin(): Promise<OidcLoginResponse> {
+  return secureRequest<OidcLoginResponse>('/auth/oidc/login');
+}
+
+export async function completeOidcCallback(code: string, state: string): Promise<OidcCallbackResponse> {
+  const params = new URLSearchParams({ code, state });
+  const res = await secureRequest<OidcCallbackResponse>(`/auth/oidc/callback?${params.toString()}`);
+  setInMemoryCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function fetchCurrentPrincipal(signal?: AbortSignal): Promise<AuthenticatedPrincipalSummary> {
+  return secureRequest<AuthenticatedPrincipalSummary>('/auth/me', { signal });
+}
+
+export async function fetchCurrentSession(signal?: AbortSignal): Promise<SessionStatus> {
+  return secureRequest<SessionStatus>('/auth/session', { signal });
+}
+
+export async function listOwnSessions(signal?: AbortSignal): Promise<SessionStatus[]> {
+  return secureRequest<SessionStatus[]>('/auth/sessions', { signal });
+}
+
+export async function renewSession(): Promise<{ session: SessionStatus; csrf_token: string }> {
+  const res = await secureRequest<{ session: SessionStatus; csrf_token: string }>('/auth/session/renew', {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ github_url: githubUrl, branch })
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error?.message || 'Failed to import repository');
+  setInMemoryCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function logoutSession(): Promise<{ revoked_count: number }> {
+  try {
+    return await secureRequest<{ revoked_count: number }>('/auth/logout', { method: 'POST' });
+  } finally {
+    clearSecurityClientState();
   }
-  return res.json();
+}
+
+export async function revokeOwnSession(sessionId: string): Promise<{ revoked_count: number }> {
+  return secureRequest<{ revoked_count: number }>(`/auth/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+    method: 'POST',
+  });
+}
+
+export async function revokeAllOwnSessions(): Promise<{ revoked_count: number }> {
+  try {
+    return await secureRequest<{ revoked_count: number }>('/auth/sessions/revoke-all', { method: 'POST' });
+  } finally {
+    clearSecurityClientState();
+  }
+}
+
+// --- Organizations, Projects & RBAC ---
+
+export async function listOrganizations(signal?: AbortSignal): Promise<OrganizationSummary[]> {
+  return secureRequest<OrganizationSummary[]>('/organizations', { signal });
+}
+
+export async function createOrganization(name: string, slug: string): Promise<OrganizationDetail> {
+  return secureRequest<OrganizationDetail>('/organizations', {
+    method: 'POST',
+    body: { name, slug },
+  });
+}
+
+export async function getOrganizationDetail(orgId: string, signal?: AbortSignal): Promise<OrganizationDetail> {
+  return secureRequest<OrganizationDetail>(`/organizations/${encodeURIComponent(orgId)}`, { signal });
+}
+
+export async function listOrgMembers(orgId: string, signal?: AbortSignal): Promise<OrganizationMember[]> {
+  return secureRequest<OrganizationMember[]>(`/organizations/${encodeURIComponent(orgId)}/members`, { signal });
+}
+
+export async function assignOrgMemberRole(
+  orgId: string,
+  userId: string,
+  roleKey: string
+): Promise<OrganizationMember> {
+  return secureRequest<OrganizationMember>(
+    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/role`,
+    { method: 'POST', body: { role_key: roleKey } }
+  );
+}
+
+export async function revokeOrgMember(orgId: string, userId: string): Promise<{ revoked: boolean }> {
+  return secureRequest<{ revoked: boolean }>(
+    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}/revoke`,
+    { method: 'POST' }
+  );
+}
+
+export async function listOrgProjects(orgId: string, signal?: AbortSignal): Promise<ProjectSummary[]> {
+  return secureRequest<ProjectSummary[]>(`/organizations/${encodeURIComponent(orgId)}/projects`, { signal });
+}
+
+export async function createProject(orgId: string, name: string, slug: string): Promise<ProjectSummary> {
+  return secureRequest<ProjectSummary>(`/organizations/${encodeURIComponent(orgId)}/projects`, {
+    method: 'POST',
+    body: { name, slug },
+  });
+}
+
+export async function getProjectDetail(orgId: string, projectId: string, signal?: AbortSignal): Promise<ProjectSummary> {
+  return secureRequest<ProjectSummary>(
+    `/organizations/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}`,
+    { signal }
+  );
+}
+
+export async function listProjectMembers(
+  orgId: string,
+  projectId: string,
+  signal?: AbortSignal
+): Promise<ProjectMember[]> {
+  return secureRequest<ProjectMember[]>(
+    `/organizations/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/members`,
+    { signal }
+  );
+}
+
+export async function assignProjectMemberRole(
+  orgId: string,
+  projectId: string,
+  userId: string,
+  roleKey: string
+): Promise<ProjectMember> {
+  return secureRequest<ProjectMember>(
+    `/organizations/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}/role`,
+    { method: 'POST', body: { role_key: roleKey } }
+  );
+}
+
+export async function getOrgDashboard(
+  orgId: string,
+  projectId?: string | null,
+  signal?: AbortSignal
+): Promise<DashboardStats> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return secureRequest<DashboardStats>(`/organizations/${encodeURIComponent(orgId)}/dashboard${qs}`, { signal });
+}
+
+export async function claimLegacyResource(
+  orgId: string,
+  projectId: string,
+  resourceType: 'repository' | 'target' | 'audit',
+  resourceId: string,
+  legacySessionId: string
+): Promise<LegacyClaimResponse> {
+  return secureRequest<LegacyClaimResponse>(
+    `/organizations/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/legacy/claim`,
+    {
+      method: 'POST',
+      body: {
+        resource_type: resourceType,
+        resource_id: resourceId,
+        legacy_session_id: legacySessionId,
+      },
+    }
+  );
+}
+
+// --- Tenant-Scoped Resources ---
+
+export async function submitRepository(
+  githubUrl: string,
+  branch = 'main',
+  organizationId?: string,
+  projectId?: string
+): Promise<Repository> {
+  return secureRequest<Repository>('/repositories', {
+    method: 'POST',
+    body: {
+      github_url: githubUrl,
+      branch,
+      organization_id: organizationId,
+      project_id: projectId,
+    },
+  });
 }
 
 export async function uploadRepositoryArchive(file: File, projectName?: string): Promise<Repository> {
-  if (USE_MOCK) return mockData.mockRepository;
   const formData = new FormData();
   formData.append('file', file);
   if (projectName) formData.append('project_name', projectName);
-
-  const res = await fetch(`${BASE_URL}/repositories/upload`, {
-    method: 'POST',
-    headers: { 'X-Session-ID': getSessionId() },
-    body: formData
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error?.message || err.detail || 'Failed to upload repository archive');
-  }
-  return res.json();
+  return secureRequest<Repository>('/repositories/upload', { method: 'POST', body: formData });
 }
 
 export async function uploadRepositoryFolder(files: File[], projectName?: string): Promise<Repository> {
-  if (USE_MOCK) return mockData.mockRepository;
   const formData = new FormData();
   if (projectName) formData.append('project_name', projectName);
-
   for (const file of files) {
     const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     formData.append('files', file);
     formData.append('relative_paths', relPath);
   }
-
-  const res = await fetch(`${BASE_URL}/repositories/upload`, {
-    method: 'POST',
-    headers: { 'X-Session-ID': getSessionId() },
-    body: formData
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error?.message || err.detail || 'Failed to upload repository folder');
-  }
-  return res.json();
+  return secureRequest<Repository>('/repositories/upload', { method: 'POST', body: formData });
 }
 
 export async function startAudit(
   repositoryId: string,
   scopes = ['SECURITY', 'DPDP'],
   commitSha?: string,
-  targetId?: string
+  targetId?: string,
+  organizationId?: string,
+  projectId?: string
 ): Promise<{ audit_id: string; status: string }> {
-  if (USE_MOCK) return { audit_id: mockData.mockAudit.id, status: 'QUEUED' };
-  const res = await fetch(`${BASE_URL}/audits`, {
+  return secureRequest<{ audit_id: string; status: string }>('/audits', {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({
+    body: {
       repository_id: repositoryId,
       scopes,
       commit_sha: commitSha,
-      target_id: targetId
-    })
+      target_id: targetId,
+      organization_id: organizationId,
+      project_id: projectId,
+    },
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error?.message || err.detail || 'Failed to start audit');
-  }
-  return res.json();
 }
 
-export async function getAudit(auditId: string): Promise<Audit> {
-  if (USE_MOCK) return mockData.mockAudit;
-  const res = await fetch(`${BASE_URL}/audits/${auditId}`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get audit');
-  return res.json();
+export async function getAudit(auditId: string, signal?: AbortSignal): Promise<Audit> {
+  return secureRequest<Audit>(`/audits/${encodeURIComponent(auditId)}`, { signal });
 }
 
-export async function getAuditEvents(auditId: string): Promise<AuditEvent[]> {
-  if (USE_MOCK) return mockData.mockAuditEvents;
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/events`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get audit events');
-  return res.json();
+export async function getAuditEvents(auditId: string, signal?: AbortSignal): Promise<AuditEvent[]> {
+  return secureRequest<AuditEvent[]>(`/audits/${encodeURIComponent(auditId)}/events`, { signal });
 }
 
-export async function getScannerRuns(auditId: string): Promise<ScannerRun[]> {
-  if (USE_MOCK) return mockData.mockScannerRuns;
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/scanner-runs`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get scanner runs');
-  return res.json();
+export async function getScannerRuns(auditId: string, signal?: AbortSignal): Promise<ScannerRun[]> {
+  return secureRequest<ScannerRun[]>(`/audits/${encodeURIComponent(auditId)}/scanner-runs`, { signal });
 }
 
-export async function getFindings(auditId: string): Promise<{ items: Finding[]; total: number }> {
-  if (USE_MOCK) return { items: mockData.mockFindings, total: mockData.mockFindings.length };
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/security/findings`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get findings');
-  return res.json();
+export async function getFindings(
+  auditId: string,
+  signal?: AbortSignal
+): Promise<{ items: Finding[]; total: number }> {
+  return secureRequest<{ items: Finding[]; total: number }>(
+    `/audits/${encodeURIComponent(auditId)}/security/findings`,
+    { signal }
+  );
 }
 
-export async function getControlResults(auditId: string, domain = 'SECURITY'): Promise<ControlResult[]> {
-  if (USE_MOCK) return mockData.mockControlResults.filter(c => c.domain === domain);
-  const endpoint = domain === 'DPDP' ? `${BASE_URL}/audits/${auditId}/dpdp/controls` : `${BASE_URL}/audits/${auditId}/security/coverage`;
-  const res = await fetch(endpoint, { headers: getHeaders() });
-  if (!res.ok) throw new Error(`Failed to get ${domain} controls`);
-  const data = await res.json();
-  return data.controls || data;
+export async function getSecurityCoverage(
+  auditId: string,
+  signal?: AbortSignal
+): Promise<SecurityCoverageResponse> {
+  return secureRequest<SecurityCoverageResponse>(
+    `/audits/${encodeURIComponent(auditId)}/security/coverage`,
+    { signal }
+  );
 }
 
-export async function getSecurityCoverage(auditId: string): Promise<SecurityCoverageResponse> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/security/coverage`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get security coverage');
-  return res.json();
+export async function getDPDPControls(auditId: string, signal?: AbortSignal): Promise<ControlResult[]> {
+  return secureRequest<ControlResult[]>(`/audits/${encodeURIComponent(auditId)}/dpdp/controls`, { signal });
 }
 
-export async function getRemediations(auditId: string): Promise<RemediationAction[]> {
-  if (USE_MOCK) return mockData.mockRemediations;
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/remediations`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get remediations');
-  return res.json();
-}
-
-export async function getLegalExposure(auditId: string): Promise<{ items: any[]; mandatory_disclaimer: string }> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/legal-exposure`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get legal exposure');
-  return res.json();
-}
-
-export async function submitDpdpProfile(auditId: string, answers: Record<string, boolean | null>): Promise<any> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/dpdp/profile`, {
+export async function submitDPDPProfile(auditId: string, answers: Record<string, unknown>): Promise<unknown> {
+  return secureRequest(`/audits/${encodeURIComponent(auditId)}/dpdp/profile`, {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify(answers)
+    body: answers,
   });
-  if (!res.ok) throw new Error('Failed to submit DPDP profile');
-  return res.json();
 }
 
-export async function getDataFlows(auditId: string): Promise<any[]> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/dpdp/data-flows`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get data flows');
-  return res.json();
+export async function getLegalExposure(auditId: string, signal?: AbortSignal): Promise<{ items: unknown[] }> {
+  return secureRequest<{ items: unknown[] }>(`/audits/${encodeURIComponent(auditId)}/legal-exposure`, { signal });
 }
 
-export async function downloadReport(reportId: string): Promise<Response> {
-  const response = await fetch(BASE_URL + '/reports/' + encodeURIComponent(reportId) + '/download', {
-    headers: getHeaders(),
+export async function getRemediations(auditId: string, signal?: AbortSignal): Promise<RemediationAction[]> {
+  return secureRequest<RemediationAction[]>(`/audits/${encodeURIComponent(auditId)}/remediations`, { signal });
+}
+
+export async function requestReport(
+  auditId: string,
+  format: 'pdf' | 'json'
+): Promise<{ report_id: string; status: string }> {
+  return secureRequest<{ report_id: string; status: string }>(
+    `/audits/${encodeURIComponent(auditId)}/reports`,
+    { method: 'POST', body: { format } }
+  );
+}
+
+export async function getReportStatus(
+  reportId: string,
+  signal?: AbortSignal
+): Promise<{ status: string; download_url: string; evidence_status?: string }> {
+  return secureRequest<{ status: string; download_url: string; evidence_status?: string }>(
+    `/reports/${encodeURIComponent(reportId)}`,
+    { signal }
+  );
+}
+
+export async function downloadReportBlob(reportId: string, signal?: AbortSignal): Promise<Blob> {
+  return secureRequest<Blob>(`/reports/${encodeURIComponent(reportId)}/download`, {
+    responseType: 'blob',
+    signal,
   });
-  if (!response.ok) throw new Error('Report download failed (' + response.status + ').');
-  return response;
 }
 
-export async function createReport(auditId: string, format: 'pdf' | 'json'): Promise<{ report_id: string; status: string; format: string }> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/reports`, {
+export async function registerTarget(
+  url: string,
+  targetType = 'WEBSITE',
+  name?: string,
+  organizationId?: string,
+  projectId?: string
+): Promise<Target> {
+  return secureRequest<Target>('/targets', {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ format })
+    body: { url, target_type: targetType, name, organization_id: organizationId, project_id: projectId },
   });
-  if (!res.ok) throw new Error('Failed to create report');
-  return res.json();
 }
 
-export async function explainFinding(findingId: string, includeRiskContext = true): Promise<any> {
-  const res = await fetch(`${BASE_URL}/findings/${findingId}/explain`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ include_risk_context: includeRiskContext })
-  });
-  if (!res.ok) throw new Error('Failed to explain finding');
-  return res.json();
+export async function listTargets(signal?: AbortSignal): Promise<Target[]> {
+  return secureRequest<Target[]>('/targets', { signal });
 }
 
-export interface ToolDiagnosticItem {
-  category: string;
-  primary_tool: string;
-  primary_installed: boolean;
-  primary_version: string | null;
-  fallback_tool: string;
-  fallback_available: boolean;
-  active_engine: string;
-  status: 'PASS' | 'FALLBACK_ACTIVE' | 'FAIL';
-  details: string;
-}
-
-export interface ToolHealthResponse {
-  status: 'HEALTHY' | 'DEGRADED';
-  total_areas: number;
-  primary_count: number;
-  fallback_count: number;
-  failed_count: number;
-  sandbox: {
-    active_engine: string;
-    environment: string;
-    fail_closed_enforced: boolean;
-  };
-  tools: ToolDiagnosticItem[];
-}
-
-export async function fetchToolHealth(token: string): Promise<ToolHealthResponse> {
-  const res = await fetch(BASE_URL + '/admin/tools', {
-    headers: { Authorization: 'Bearer ' + token },
-  });
-  if (res.status === 403) throw new Error('Operator authentication required.');
-  if (!res.ok) throw new Error('Failed to fetch tool diagnostics.');
-  return res.json();
-}
-
-export async function createTarget(url: string, targetType = 'WEBSITE', name?: string): Promise<Target> {
-  const res = await fetch(`${BASE_URL}/targets`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ url, target_type: targetType, name }),
-  });
-  if (!res.ok) throw new Error('Failed to create target');
-  return res.json();
-}
-
-export async function listTargets(): Promise<Target[]> {
-  const res = await fetch(`${BASE_URL}/targets`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to list targets');
-  return res.json();
-}
-
-export async function requestVerificationChallenge(targetId: string, method = 'DNS_TXT'): Promise<TargetVerification> {
-  const res = await fetch(`${BASE_URL}/targets/${targetId}/challenges`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ method }),
-  });
-  if (!res.ok) throw new Error('Failed to request verification challenge');
-  return res.json();
-}
-
-export async function verifyTarget(targetId: string, verificationId?: string, proof?: Record<string, unknown>): Promise<{ verified: boolean; message: string }> {
-  const res = await fetch(`${BASE_URL}/targets/${targetId}/verify`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ verification_id: verificationId, proof }),
-  });
-  if (!res.ok) throw new Error('Failed to verify target');
-  return res.json();
-}
-
-export async function configureTargetScope(
+export async function createVerificationChallenge(
   targetId: string,
-  scope: { allowed_hosts?: string[]; allowed_paths?: string[]; excluded_paths?: string[]; max_rps?: number; max_crawl_depth?: number }
-): Promise<ScanScope> {
-  const res = await fetch(`${BASE_URL}/targets/${targetId}/scope`, {
+  method = 'DNS_TXT'
+): Promise<TargetVerification> {
+  return secureRequest<TargetVerification>(`/targets/${encodeURIComponent(targetId)}/challenges`, {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify(scope),
+    body: { method },
   });
-  if (!res.ok) throw new Error('Failed to configure target scope');
-  return res.json();
 }
 
-export async function recordConsent(targetId: string, userId: string, termsVersion = '2.0'): Promise<any> {
-  const res = await fetch(`${BASE_URL}/targets/${targetId}/consent`, {
+export async function verifyTarget(
+  targetId: string,
+  verificationId: string,
+  proof?: string
+): Promise<{ verified: boolean; status: string; message: string }> {
+  return secureRequest<{ verified: boolean; status: string; message: string }>(
+    `/targets/${encodeURIComponent(targetId)}/verify`,
+    { method: 'POST', body: { verification_id: verificationId, proof } }
+  );
+}
+
+export async function configureScope(targetId: string, scopeData: Partial<ScanScope>): Promise<ScanScope> {
+  return secureRequest<ScanScope>(`/targets/${encodeURIComponent(targetId)}/scope`, {
     method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify({ user_id: userId, terms_version: termsVersion }),
+    body: scopeData,
   });
-  if (!res.ok) throw new Error('Failed to record consent');
-  return res.json();
 }
 
-export async function listAudits(): Promise<AuditListItem[]> {
-  const res = await fetch(`${BASE_URL}/audits`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to list audits');
-  return res.json();
-}
-
-export async function cancelAudit(auditId: string): Promise<{ audit_id: string; status: string; message: string }> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/cancel`, {
+export async function recordConsent(targetId: string, userId: string): Promise<unknown> {
+  return secureRequest(`/targets/${encodeURIComponent(targetId)}/consent`, {
     method: 'POST',
-    headers: getHeaders()
+    body: { user_id: userId, terms_version: '2.0' },
   });
-  if (!res.ok) throw new Error('Failed to cancel audit');
-  return res.json();
 }
 
-export async function getRiskIntelligence(auditId: string): Promise<RiskIntelligenceData> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/risk-intelligence`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to fetch risk intelligence');
-  return res.json();
+export async function listAudits(
+  options?: { organizationId?: string | null; projectId?: string | null; q?: string; signal?: AbortSignal }
+): Promise<AuditListItem[]> {
+  const params = new URLSearchParams();
+  if (options?.organizationId) params.set('organization_id', options.organizationId);
+  if (options?.projectId) params.set('project_id', options.projectId);
+  if (options?.q) params.set('q', options.q);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return secureRequest<AuditListItem[]>(`/audits${qs}`, { signal: options?.signal });
 }
 
-export async function getAttackSurface(auditId: string): Promise<AttackSurfaceData> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/attack-surface`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to fetch attack surface');
-  return res.json();
+export async function cancelAudit(auditId: string): Promise<unknown> {
+  return secureRequest(`/audits/${encodeURIComponent(auditId)}/cancel`, { method: 'POST' });
 }
 
-export async function compareAudits(auditId: string, baseAuditId: string): Promise<CompareResult> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/compare?base_audit_id=${baseAuditId}`, {
-    headers: getHeaders()
+export async function getRiskIntelligence(auditId: string, signal?: AbortSignal): Promise<RiskIntelligenceData> {
+  return secureRequest<RiskIntelligenceData>(`/audits/${encodeURIComponent(auditId)}/risk-intelligence`, { signal });
+}
+
+export async function getAttackSurface(auditId: string, signal?: AbortSignal): Promise<AttackSurfaceData> {
+  return secureRequest<AttackSurfaceData>(`/audits/${encodeURIComponent(auditId)}/attack-surface`, { signal });
+}
+
+export async function compareAudits(
+  auditId: string,
+  baseAuditId: string,
+  signal?: AbortSignal
+): Promise<CompareResult> {
+  const params = new URLSearchParams({ base_audit_id: baseAuditId });
+  return secureRequest<CompareResult>(
+    `/audits/${encodeURIComponent(auditId)}/compare?${params.toString()}`,
+    { signal }
+  );
+}
+
+export async function getFindingDetail(findingId: string, signal?: AbortSignal): Promise<Finding> {
+  return secureRequest<Finding>(`/findings/${encodeURIComponent(findingId)}`, { signal });
+}
+
+export async function createFindingFixPr(
+  findingId: string
+): Promise<{ status: string; branch_name: string; pr_number?: number; pr_url?: string; is_draft: boolean; message: string }> {
+  return secureRequest(`/findings/${encodeURIComponent(findingId)}/create-pr`, { method: 'POST' });
+}
+
+export async function getDpdpReadiness(auditId: string, signal?: AbortSignal): Promise<DPDPReadinessReport> {
+  return secureRequest<DPDPReadinessReport>(`/audits/${encodeURIComponent(auditId)}/dpdp/readiness`, { signal });
+}
+
+export async function getSarifReport(auditId: string, signal?: AbortSignal): Promise<string> {
+  return secureRequest<string>(`/audits/${encodeURIComponent(auditId)}/sarif`, { responseType: 'text', signal });
+}
+
+export async function getMarkdownReport(auditId: string, signal?: AbortSignal): Promise<string> {
+  return secureRequest<string>(`/audits/${encodeURIComponent(auditId)}/markdown`, { responseType: 'text', signal });
+}
+
+export async function getFixPack(auditId: string, format = 'json', signal?: AbortSignal): Promise<unknown> {
+  return secureRequest(`/audits/${encodeURIComponent(auditId)}/fix-pack?format=${encodeURIComponent(format)}`, {
+    responseType: format === 'json' ? 'json' : 'text',
+    signal,
   });
-  if (!res.ok) throw new Error('Failed to compare audits');
-  return res.json();
 }
 
-export async function getFindingDetail(findingId: string): Promise<Finding> {
-  const res = await fetch(`${BASE_URL}/findings/${findingId}`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get finding detail');
-  return res.json();
+export async function getSbomCycloneDx(auditId: string, signal?: AbortSignal): Promise<unknown> {
+  return secureRequest(`/audits/${encodeURIComponent(auditId)}/sbom/cyclonedx`, { signal });
 }
 
-export async function createFindingFixPr(findingId: string): Promise<{ status: string; branch_name: string; pr_number?: number; pr_url?: string; is_draft: boolean; message: string }> {
-  const res = await fetch(`${BASE_URL}/findings/${findingId}/create-pr`, {
-    method: 'POST',
-    headers: getHeaders()
-  });
-  if (!res.ok) throw new Error('Failed to create remediation PR');
-  return res.json();
+export async function getSbomSpdx(auditId: string, signal?: AbortSignal): Promise<unknown> {
+  return secureRequest(`/audits/${encodeURIComponent(auditId)}/sbom/spdx`, { signal });
 }
 
-export async function getDpdpReadiness(auditId: string): Promise<DPDPReadinessReport> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/dpdp/readiness`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to get DPDP readiness report');
-  return res.json();
-}
-
-export async function getSarifReport(auditId: string): Promise<string> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/sarif`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to export SARIF report');
-  return res.text();
-}
-
-export async function getMarkdownReport(auditId: string): Promise<string> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/markdown`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to export Markdown report');
-  return res.text();
-}
-
-export async function getFixPack(auditId: string, format = 'json'): Promise<any> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/fix-pack?format=${format}`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to export Fix Pack');
-  return format === 'json' ? res.json() : res.text();
-}
-
-export async function getSbomCycloneDx(auditId: string): Promise<any> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/sbom/cyclonedx`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to export CycloneDX SBOM');
-  return res.json();
-}
-
-export async function getSbomSpdx(auditId: string): Promise<any> {
-  const res = await fetch(`${BASE_URL}/audits/${auditId}/sbom/spdx`, { headers: getHeaders() });
-  if (!res.ok) throw new Error('Failed to export SPDX SBOM');
-  return res.json();
-}
-
-
-
+// Backwards-compatible aliases for existing pages
+export const submitDpdpProfile = submitDPDPProfile;
+export const createTarget = registerTarget;
+export const requestVerificationChallenge = createVerificationChallenge;
+export const createReport = requestReport;

@@ -10,8 +10,9 @@ import {
   Terminal
 } from 'lucide-react';
 import {
-  createReport,
-  downloadReport,
+  requestReport,
+  getReportStatus,
+  downloadReportBlob,
   getSarifReport,
   getMarkdownReport,
   getFixPack
@@ -29,11 +30,11 @@ export const ReportPage: React.FC = () => {
     setErrorMsg(null);
 
     try {
-      const report = await createReport(auditId, format);
-      const res = await downloadReport(report.report_id);
-      const filePrefix = res.headers.get('X-SecureScan-Evidence-Status') === 'CURRENT_PIPELINE'
+      const report = await requestReport(auditId, format);
+      const statusInfo = await getReportStatus(report.report_id).catch(() => null);
+      const filePrefix = statusInfo?.evidence_status === 'CURRENT_PIPELINE'
         ? 'securescan_report_' : 'historical_securescan_report_';
-      const blob = await res.blob();
+      const blob = await downloadReportBlob(report.report_id);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -114,7 +115,7 @@ export const ReportPage: React.FC = () => {
     if (!auditId) return;
     try {
       const packMd = await getFixPack(auditId, 'markdown');
-      await navigator.clipboard.writeText(packMd);
+      await navigator.clipboard.writeText(typeof packMd === 'string' ? packMd : JSON.stringify(packMd, null, 2));
       setCopiedFixPack(true);
       setTimeout(() => setCopiedFixPack(false), 2500);
     } catch (err: any) {

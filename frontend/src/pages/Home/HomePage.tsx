@@ -30,6 +30,7 @@ import {
   verifyTarget,
 } from '../../services/api';
 import { Target, TargetVerification } from '../../types/contracts';
+import { useOptionalWorkspace } from '../../auth/WorkspaceContext';
 
 type ScanMode = 'REPO' | 'WEBSITE' | 'BOTH';
 type RepoSource = 'GITHUB' | 'UPLOAD';
@@ -49,6 +50,7 @@ const IGNORED_FOLDER_SEGMENTS = new Set([
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const workspace = useOptionalWorkspace();
   const { data: health } = useQuery({ queryKey: ['assessment-health'], queryFn: fetchHealth });
   const execution = health?.assessment_execution;
   const assessmentReady = execution?.status === 'READY' && execution.capabilities.static === 'AVAILABLE';
@@ -160,12 +162,24 @@ export const HomePage: React.FC = () => {
           : await uploadRepositoryFolder(uploadedFolderFiles, uploadedFolderName || undefined);
         repoId = repo.id;
       } else {
-        const repo = await submitRepository(repoUrl, branch);
+        const repo = await submitRepository(
+          repoUrl,
+          branch,
+          workspace?.activeOrgId || undefined,
+          workspace?.activeProjectId || undefined
+        );
         repoId = repo.id;
       }
 
       const scopes = mode === 'REPO' ? ['SECURITY', 'DPDP'] : ['SECURITY', 'DPDP', 'DAST'];
-      const audit = await startAudit(repoId, scopes, undefined, undefined);
+      const audit = await startAudit(
+        repoId,
+        scopes,
+        undefined,
+        undefined,
+        workspace?.activeOrgId || undefined,
+        workspace?.activeProjectId || undefined
+      );
       navigate(`/audits/${audit.audit_id}`);
     } catch (err: unknown) {
       setError((err as Error).message || 'Failed to initiate audit.');

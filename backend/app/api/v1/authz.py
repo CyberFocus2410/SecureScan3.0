@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from app.auth.session_deps import get_authenticated_principal, require_csrf_and_origin
 from app.auth.session_service import ValidatedSession
 from app.authorization.deps import require_org_permission
-from app.authorization.engine import AuthorizationDeniedError
-from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationDecision
+from app.authorization.engine import AuthorizationDeniedError, authorize, require_authorized
+from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationDecision, AuthorizationRequest
 from app.authorization.membership_service import (
     MembershipGovernanceError,
     admin_revoke_user_sessions_in_org,
@@ -27,7 +27,7 @@ from app.authorization.resource_isolation import (
     get_tenant_dashboard_stats,
 )
 from app.core.db import get_db
-from app.models.platform import OrganizationMembershipModel
+from app.models.platform import OrganizationMembershipModel, OrganizationModel, ProjectMembershipModel, ProjectModel
 
 router = APIRouter(prefix="/organizations", tags=["Organizations & RBAC"])
 
@@ -278,6 +278,167 @@ def claim_legacy_resource_endpoint(
     except ResourceIsolationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return {"claimed": True, "resource_type": payload.resource_type, "resource_id": res.id, "organization_id": res.organization_id, "project_id": res.project_id}
+
+
+class OrgSummaryResponse(BaseModel):
+    id: str
+    name: str
+    slug: str
+    status: str
+    role_key: str
+
+
+@router.get("", response_model=list[OrgSummaryResponse])
+def list_my_organizations(
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """List active organizations where the authenticated user holds an active membership."""
+    response.headers["Cache-Control"] = "no-store"
+    rows = (
+        db.query(OrganizationModel, OrganizationMembershipModel.role_key)
+        .join(OrganizationMembershipModel, OrganizationMembershipModel.organization_id == OrganizationModel.id)
+        .filter(
+            OrganizationMembershipModel.user_id == principal.user_id,
+            OrganizationMembershipModel.status == "ACTIVE",
+            OrganizationModel.status == "ACTIVE",
+        )
+        .order_by(OrganizationModel.created_at.asc())
+        .all()
+    )
+    return [
+        OrgSummaryResponse(id=org.id, name=org.name, slug=org.slug, status=org.status, role_key=role_key)
+        for org, role_key in rows
+    ]
+
+
+@router.get("/{org_id}", response_model=OrgResponse)
+def get_organization_detail(
+    org_id: str,
+    response: Response,
+    _decision: AuthorizationDecision = Depends(require_org_permission(Permission.ORG_READ)),
+    db: Session = Depends(get_db),
+):
+    """Retrieve organization details (requires ORG_READ)."""
+    response.headers["Cache-Control"] = "no-store"
+    org = db.get(OrganizationModel, org_id)
+    if org is None or org.status != "ACTIVE":
+        raise HTTPException(status_code=404, detail="Resource not found.")
+    return OrgResponse(id=org.id, name=org.name, slug=org.slug, status=org.status)
+
+
+@router.get("/{org_id}/projects", response_model=list[ProjectResponse])
+def list_org_projects(
+    org_id: str,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """List active projects in org_id authorized for the current user."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        require_authorized(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.ORG_READ,
+                organization_id=org_id,
+                resource_type="organization",
+                resource_id=org_id,
+            ),
+            not_found_on_deny=True,
+        )
+    except AuthorizationDeniedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+
+    all_projects = (
+        db.query(ProjectModel)
+        .filter(ProjectModel.organization_id == org_id, ProjectModel.status == "ACTIVE")
+        .order_by(ProjectModel.created_at.asc())
+        .all()
+    )
+    authorized_projects: list[ProjectResponse] = []
+    for proj in all_projects:
+        decision = authorize(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.PROJECT_READ,
+                organization_id=org_id,
+                project_id=proj.id,
+                resource_type="project",
+                resource_id=proj.id,
+            ),
+        )
+        if decision.allowed:
+            authorized_projects.append(
+                ProjectResponse(id=proj.id, organization_id=proj.organization_id, name=proj.name, slug=proj.slug, status=proj.status)
+            )
+    return authorized_projects
+
+
+@router.get("/{org_id}/projects/{project_id}", response_model=ProjectResponse)
+def get_project_detail(
+    org_id: str,
+    project_id: str,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """Retrieve project details (requires PROJECT_READ in org_id/project_id)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        require_authorized(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.PROJECT_READ,
+                organization_id=org_id,
+                project_id=project_id,
+                resource_type="project",
+                resource_id=project_id,
+            ),
+            not_found_on_deny=True,
+        )
+    except AuthorizationDeniedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+    proj = db.get(ProjectModel, project_id)
+    if proj is None or proj.organization_id != org_id or proj.status != "ACTIVE":
+        raise HTTPException(status_code=404, detail="Resource not found.")
+    return ProjectResponse(id=proj.id, organization_id=proj.organization_id, name=proj.name, slug=proj.slug, status=proj.status)
+
+
+@router.get("/{org_id}/projects/{project_id}/members")
+def list_project_members(
+    org_id: str,
+    project_id: str,
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """List project memberships (requires PROJECT_READ in org_id/project_id)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        require_authorized(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.PROJECT_READ,
+                organization_id=org_id,
+                project_id=project_id,
+                resource_type="project",
+                resource_id=project_id,
+            ),
+            not_found_on_deny=True,
+        )
+    except AuthorizationDeniedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+    rows = db.query(ProjectMembershipModel).filter_by(organization_id=org_id, project_id=project_id).all()
+    return [
+        {"id": r.id, "organization_id": r.organization_id, "project_id": r.project_id, "user_id": r.user_id, "role_key": r.role_key, "status": r.status}
+        for r in rows
+    ]
 
 
 @router.get("/{org_id}/dashboard")

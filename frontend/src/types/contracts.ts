@@ -411,3 +411,88 @@ export interface DPDPReadinessReport {
   }>;
 }
 
+export interface AuthenticatedPrincipalSummary {
+  user_id: string;
+  principal_type: string;
+  issuer?: string | null;
+  subject?: string | null;
+  is_active: boolean;
+}
+
+export interface SessionStatus {
+  id: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | string;
+  auth_provider: string;
+  issuer: string;
+  rotation_count: number;
+  created_at: string;
+  last_activity_at: string;
+  idle_expires_at: string;
+  absolute_expires_at: string;
+}
+
+export interface OidcLoginResponse {
+  authorization_url: string;
+  state: string;
+}
+
+export interface OidcCallbackResponse {
+  principal: AuthenticatedPrincipalSummary;
+  session: SessionStatus;
+  csrf_token: string;
+}
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  role_key: string;
+}
+
+export interface OrganizationDetail {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+}
+
+export interface OrganizationMember {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  role_key: string;
+  status: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  organization_id: string;
+  name: string;
+  slug: string;
+  status: string;
+}
+
+export interface ProjectMember {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  user_id: string;
+  role_key: string;
+  status: string;
+}
+
+export interface DashboardStats {
+  repositories: number;
+  targets: number;
+  audits: number;
+  findings: number;
+}
+
+export interface LegacyClaimResponse {
+  claimed: boolean;
+  resource_type: 'repository' | 'target' | 'audit';
+  resource_id: string;
+  organization_id: string;
+  project_id: string;
+}

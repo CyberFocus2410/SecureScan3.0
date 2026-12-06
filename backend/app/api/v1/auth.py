@@ -27,6 +27,7 @@ from app.auth.session_service import (
 from app.authorization.interfaces import AuthenticatedPrincipal
 from app.core.config import settings
 from app.core.db import get_db
+from app.models.platform import AuthenticatedSessionModel
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -199,6 +200,23 @@ def get_current_session_status(
     """Return non-sensitive lifecycle metadata for the current session."""
     response.headers["Cache-Control"] = "no-store"
     return _to_session_status(validated.session)
+
+
+@router.get("/sessions", response_model=list[SessionStatusResponse])
+def list_own_sessions(
+    response: Response,
+    validated: ValidatedSession = Depends(get_validated_session),
+    db: Session = Depends(get_db),
+):
+    """List non-sensitive lifecycle metadata for the authenticated user's own sessions."""
+    response.headers["Cache-Control"] = "no-store"
+    rows = (
+        db.query(AuthenticatedSessionModel)
+        .filter(AuthenticatedSessionModel.user_id == validated.principal.user_id)
+        .order_by(AuthenticatedSessionModel.created_at.desc())
+        .all()
+    )
+    return [_to_session_status(r) for r in rows]
 
 
 @router.post("/session/renew", response_model=SessionRenewResponse)
