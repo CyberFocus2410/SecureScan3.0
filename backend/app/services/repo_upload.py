@@ -145,10 +145,24 @@ def extract_zip_safely(zip_stream: BinaryIO, target_dir: Path) -> Dict[str, Any]
             if info.is_dir():
                 continue
 
-            # Reject symlinks inside zip archives (Unix mode 0o120000)
+            # Reject symlinks (0o120000) and special files (FIFO/char/block/socket) inside zip archives
             unix_mode = (info.external_attr >> 16) & 0o170000
             if unix_mode == 0o120000:
-                continue
+                raise SecureScanException(
+                    code=ErrorCode.ERR_VALIDATION_ERROR,
+                    message=f"Symlink entry rejected in upload: '{info.filename}'.",
+                )
+            if unix_mode in (0o010000, 0o020000, 0o060000, 0o140000):
+                raise SecureScanException(
+                    code=ErrorCode.ERR_VALIDATION_ERROR,
+                    message=f"Special file entry rejected in upload: '{info.filename}'.",
+                )
+
+            # Reject extreme compression-ratio decompression bombs before opening stream
+            if info.compress_size > 0 and info.file_size > 1_000_000 and (info.file_size / info.compress_size) > 100:
+                raise RepoTooLargeError(
+                    f"Decompression bomb suspected in '{info.filename}' (ratio > 100x)."
+                )
 
             rel_path = sanitize_relative_path(info.filename)
             if rel_path is None:
