@@ -1,0 +1,170 @@
+[
+  {
+    "id": "E01",
+    "name": "Repository Intelligence",
+    "capabilities": "Frameworks, entry points, imports, calls and architecture",
+    "proposed_tools": "Tree-sitter, AST, Ripgrep",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E02",
+    "name": "Code Quality",
+    "capabilities": "Syntax, typing, dead code, duplication, complexity",
+    "proposed_tools": "Ruff, ESLint, mypy, TypeScript, Radon, Knip",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E03",
+    "name": "Build Intelligence",
+    "capabilities": "Dependencies, compilation, configuration, environment",
+    "proposed_tools": "Native build systems, isolated workers",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E04",
+    "name": "Runtime Intelligence",
+    "capabilities": "Exceptions, crashes, resource use, startup failures",
+    "proposed_tools": "OpenTelemetry, logs, profilers",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E05",
+    "name": "Functional Testing",
+    "capabilities": "Unit, integration, E2E and user journeys",
+    "proposed_tools": "Playwright, pytest, Vitest",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E06",
+    "name": "Static Security",
+    "capabilities": "Insecure patterns, data flows, framework risks",
+    "proposed_tools": "Semgrep, Bandit, licensed CodeQL use",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E07",
+    "name": "Dynamic Security",
+    "capabilities": "Authorized runtime security validation",
+    "proposed_tools": "ZAP, existing runtime engines",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E08",
+    "name": "Auth & Authorization",
+    "capabilities": "Sessions, account boundaries, roles, policies",
+    "proposed_tools": "Controlled fixtures, policy engine",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E09",
+    "name": "API Assurance",
+    "capabilities": "Inventory, schemas, contracts, errors, auth",
+    "proposed_tools": "Schemathesis, OpenAPI, Newman",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E10",
+    "name": "Credentials",
+    "capabilities": "Exposure, history, provider-authorized health and expiry",
+    "proposed_tools": "Gitleaks, TruffleHog, provider APIs",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E11",
+    "name": "Supply Chain",
+    "capabilities": "Vulnerabilities, provenance, SBOM, licenses",
+    "proposed_tools": "OSV, Syft, Grype, Trivy",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E12",
+    "name": "Container & IaC",
+    "capabilities": "Images, Dockerfiles, Kubernetes, Terraform",
+    "proposed_tools": "Trivy, Checkov, Hadolint",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E13",
+    "name": "Cloud Security",
+    "capabilities": "IAM, storage, resource configuration",
+    "proposed_tools": "Prowler, read-only provider APIs",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E14",
+    "name": "Domain & Transport",
+    "capabilities": "TLS, DNS, headers, certificates",
+    "proposed_tools": "TLS/DNS/HTTP analyzers",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E15",
+    "name": "AI Security",
+    "capabilities": "Prompt injection, RAG permissions, leakage, agent governance",
+    "proposed_tools": "Promptfoo, controlled evaluations",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E16",
+    "name": "Database Assurance",
+    "capabilities": "Permissions, encryption, queries, indexes, migrations, backups",
+    "proposed_tools": "Scoped private connectors",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E17",
+    "name": "Load & Capacity",
+    "capabilities": "Approved load, stress, spike, endurance and capacity",
+    "proposed_tools": "k6, Locust",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E18",
+    "name": "Frontend Performance",
+    "capabilities": "Core Web Vitals, assets, loading",
+    "proposed_tools": "Lighthouse",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E19",
+    "name": "Accessibility & Compatibility",
+    "capabilities": "Accessibility, browsers, responsive behavior",
+    "proposed_tools": "axe-core, Playwright",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E20",
+    "name": "Resilience & Recovery",
+    "capabilities": "Recovery, timeout handling, dependency failure, restore tests",
+    "proposed_tools": "Controlled staging fixtures",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E21",
+    "name": "External Services",
+    "capabilities": "Availability, expiry, integration failures, usage limits",
+    "proposed_tools": "Provider APIs, OpenTelemetry",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E22",
+    "name": "DPDP & Privacy",
+    "capabilities": "Personal data lifecycle and regulatory evidence",
+    "proposed_tools": "Versioned privacy policy engine",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E23",
+    "name": "Global Compliance",
+    "capabilities": "Applicable controls, evidence and manual reviews",
+    "proposed_tools": "Policy packs",
+    "status": "NOT_AUDITED"
+  },
+  {
+    "id": "E24",
+    "name": "Financial & Operational Risk",
+    "capabilities": "Incident loss, downtime, statutory ceilings, remediation economics",
+    "proposed_tools": "Scenario analysis",
+    "status": "NOT_AUDITED"
+  }
+]

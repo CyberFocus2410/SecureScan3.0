@@ -1,0 +1,2 @@
+# Fix phase blockers prompt
+Read the latest phase report, review findings and relevant specs. Fix only the documented blockers in small reviewable changes. Do not expand scope or disable tests to make them pass. Re-run failed tests and relevant regression tests; record exact commands and results. Update the phase report and tracker with evidence. Stop for independent review. If external approvals, hardware or legal review are missing, retain BLOCKED and state what the owner must supply.

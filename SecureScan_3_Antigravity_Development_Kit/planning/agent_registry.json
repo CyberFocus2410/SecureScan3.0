@@ -1,0 +1,146 @@
+[
+  {
+    "id": "A01",
+    "name": "Master Orchestrator",
+    "responsibility": "Assessment planning, task dependencies, lifecycle coordination",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A02",
+    "name": "Architecture",
+    "responsibility": "Frameworks, services, boundaries and topology",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A03",
+    "name": "Repository Intelligence",
+    "responsibility": "Index, retrieve code, track changes",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A04",
+    "name": "Threat Modeling",
+    "responsibility": "Assets, trust boundaries, security requirements and scope",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A05",
+    "name": "Code Intelligence",
+    "responsibility": "Syntax, logic, types, maintainability and cross-file issues",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A06",
+    "name": "Build & Runtime",
+    "responsibility": "Installation, compilation, startup and runtime failures",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A07",
+    "name": "Functional Testing",
+    "responsibility": "Authorized test cases against expected behavior",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A08",
+    "name": "API Intelligence",
+    "responsibility": "Endpoints, schemas, contracts and integrations",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A09",
+    "name": "Database Intelligence",
+    "responsibility": "Models, configuration, query performance and permissions",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A10",
+    "name": "Performance",
+    "responsibility": "Capacity, bottlenecks and resource utilization",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A11",
+    "name": "Accessibility & UX",
+    "responsibility": "Browser errors, accessibility and frontend speed",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A12",
+    "name": "Application Security",
+    "responsibility": "Static and runtime security investigation",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A13",
+    "name": "Authentication & Authorization",
+    "responsibility": "Identity, sessions, roles and account boundaries",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A14",
+    "name": "Credential Intelligence",
+    "responsibility": "Exposure, permissions, expiry and rotation",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A15",
+    "name": "Supply Chain",
+    "responsibility": "Vulnerable packages, provenance, licensing and integrity",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A16",
+    "name": "Cloud & Infrastructure",
+    "responsibility": "Cloud, containers and deployment policies",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A17",
+    "name": "AI Security",
+    "responsibility": "LLM apps, tools, RAG and information boundaries",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A18",
+    "name": "Privacy & DPDP",
+    "responsibility": "Personal data flows, safeguards and organizational evidence",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A19",
+    "name": "Regulatory Compliance",
+    "responsibility": "Applicable versioned laws and standards",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A20",
+    "name": "Financial Risk",
+    "responsibility": "Loss scenarios, remediation costs and consequences",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A21",
+    "name": "Correlation",
+    "responsibility": "Related observations and likely root causes",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A22",
+    "name": "Remediation",
+    "responsibility": "Proposed patches and configuration corrections",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A23",
+    "name": "Independent Verification",
+    "responsibility": "Evidence validation and regression testing",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  },
+  {
+    "id": "A24",
+    "name": "Assurance & Reporting",
+    "responsibility": "Reports, release blockers and limitations",
+    "status": "NOT_IMPLEMENTATION_VERIFIED"
+  }
+]

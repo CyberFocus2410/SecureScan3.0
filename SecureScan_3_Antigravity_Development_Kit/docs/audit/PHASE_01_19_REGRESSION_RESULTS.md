@@ -1,0 +1,22 @@
+# Phase 01.19 Regression Results
+
+- **Stage A + B (Original independent probes & targeted regression suite):**
+  - Executed via `backend/tests/run_baseline_review.py` with `SECURESCAN_PHASE019_SCHEMA_DIR=.venv` over `.venv/phase0116_independent.py`, `.venv/phase0114_independent.py`, `.venv/phase0112_duplicate_identity.py`, `.venv/phase0110_dependency_identity.py`, `.venv/phase018_signoff_probes.py`, `backend/tests/integration/test_sbom_semantic_roundtrip.py`, `backend/tests/integration/test_phase019_closure.py`, `backend/tests/integration/test_phase017_invariants.py`, `backend/tests/integration/test_phase018_evidence_references.py`, `backend/tests/integration/test_targets_api.py`, and `backend/tests/security/test_security_audit_playbook.py::test_rate_limiting_enforcement_returns_429`.
+  - **Result:** **180 passed, 5 warnings in 259.85s** (exit 0). Includes all 11 unchanged Phase 01.16 cases, all 6 unchanged Phase 01.14 cases, duplicate-input, package-identity, Phase 01.8 signoff probes, 15 scope-reconciliation matrix cases, 10 manifest-presence decision matrix cases, and 2 prior-revision ineligibility cases (`npm-scope-reconciliation-v1` and missing `scope_validation`), all validated against local CycloneDX 1.6 and SPDX 2.3 schemas and `app.cli.ci_gate`.
+- **Stage C (Environment, cold CLI, PostgreSQL 16, and Redis/RQ):**
+  - `.venv/Scripts/python.exe -m pip check`: `No broken requirements found.` (`PIP_CHECK_EXIT:0`); `greenlet==3.1.1`, `SQLAlchemy==2.0.36`, `145/145` locked packages matched.
+  - Cold CLI (`python -m app.cli.ci_gate --help`): `CLI_HELP_EXIT:0`.
+  - Disposable PostgreSQL 16 (`postgres:16-alpine` on `127.0.0.1:49877`, DBs `phase0119` and `phase0119_scope`):
+    - `backend/tests/unit/test_migrations.py`: **4 passed in 8.20s** (`PG_MIG_EXIT:0`).
+    - `backend/tests/integration/test_phase019_closure.py::test_nonempty_writer_transaction_and_ownership`: **1 passed, 5 warnings in 2.31s** (`PG_WRITER_EXIT:0`).
+  - Disposable Redis (`redis:7.4.1-alpine` on `127.0.0.1:49886`):
+    - `backend/tests/phase015_rq_smoke.py`: `RQ_SMOKE_EXIT:0` (`"Redis/RQ fixture: stale audit rejected before source import; cancelled job stayed cancelled; failure recorded"`).
+- **Stage D (Full safe backend suite — Run A & Run B):**
+  - **Run A:** **360 collected: 338 passed, 22 skipped, 5 warnings in 177.52s** (exit 0).
+  - **Run B:** **360 collected: 338 passed, 22 skipped, 5 warnings in 177.71s** (exit 0).
+  - Per-case outcomes and exclusion reasons were identical (`15` classification B Phase 03 static sandbox/tools + `7` classification C future runtime/API engines).
+- **Stage E (Application & frontend hygiene):**
+  - Python AST syntax check over 210 `.py` files (tracked + untracked): `0` errors (`SYNTAX_CHECKED: 210 ERRORS: 0`).
+  - `git diff --check`: `GIT_DIFF_CHECK_EXIT:0`, empty staging index.
+  - Frontend (`tmp/phase01-blocker-fixes/frontend`): `tsc --noEmit` (`TS_EXIT:0`), `esbuild` + `node phase015-render.cjs` (`RENDER_EXIT:0`), `vite build --configLoader runner` (`1,641 modules transformed`, built in `8.63s`, `VITE_EXIT:0`).
+- **Candidate Manifest:** 125 paths (`102 M`, `23 A (untracked)`), aggregate SHA-256 **`c285e819fb0330f75dcf46c53eebca82831461d9ec12c3c39ba1b492ce9292a9`**.

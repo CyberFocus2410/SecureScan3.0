@@ -1,0 +1,11 @@
+# Phase 01.14 independent closure
+
+**Recommendation: BLOCKED.**
+
+The 122-path candidate matched SHA-256 `00414f2731790df0d98cb2e3fabdc97fbc1febbac04aead31dcbc66092a3f543`. Both Phase 01.12 defects closed independently. The unchanged ambiguity and identity probes and all four original signoff probes passed. The authorization test returned 403 and the quota check returned 429 in both execution orders. The targeted suite passed 128 cases. Both fresh safe-suite runs recorded 324 collected, 302 passed, 22 blocked and zero failed. Per-case results and exclusion reasons matched Phase 01.13.
+
+An independent round-trip test identified an enabled CycloneDX evidence defect. A valid, required npm production dependency was classified as `prod` by the parser. The persisted-data export reported `optional` and still claimed current assurance. The writer and model discard scope and the exporter interprets its absence as optional. This violates INV-02's requirement for trustworthy reported evidence and leaves FR-03 open for CycloneDX component scope. The independent supplemental run had five passes and one failure. Correct the loss of validated scope and the handling of missing scope before baseline acceptance. [Exact source locations and reproduction](../audit/PHASE_01_14_CLOSURE_EVIDENCE.md)
+
+INV-01 execution denial and INV-03 historical preservation held in the tracked checks. INV-02 passed strict input and legacy proof checks and remains open on the enabled export. FR-04 migration atomicity and FR-05 readiness separation retain the earlier infrastructure evidence on unchanged relevant paths. Registry authenticity, installation integrity, browser end-to-end, live OSV and production isolation are outside this evidence. Future requirements stay with Phases 02, 03, 04, 06, 08, 09, 13, 14 and 17. [Controlled deferrals](../audit/FINAL_CONTROLLED_DEFERRALS.md)
+
+Phase 02 remains held. After correction and independent reverification, a human must explicitly accept the new frozen digest and any exact controlled-deferral amendment. Staging and local commit require separate authorization. [Final baseline decision](../audit/FINAL_BASELINE_DECISION.md) | [Handoff and Git procedure](../PHASE_02_HANDOFF.md)
