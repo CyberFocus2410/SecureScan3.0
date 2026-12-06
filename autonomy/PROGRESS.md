@@ -1,15 +1,15 @@
 # PROGRESS.md — persistent run state (update after EVERY checkpoint; this file is your memory)
 
 ## Run header
-- Run started: 2026-12-06       Last updated: 2026-12-06
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-03 (L2+L8) + WO-04 (L3)
-- Last green SHA: 360d178       Evidence digest: feddb926111b
+- Run started: 2026-12-06       Last updated: 2026-12-07
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-04 (L3) -> WO-05 (L2) + WO-08 (L2) + WO-11 (L4)
+- Last green SHA: ddcb858       Evidence digest: 124ca2cc88a1
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 425 |
-| Passed | 374 | 376 | 403 |
+| Collected | 396 | 398 | 441 |
+| Passed | 374 | 376 | 419 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -23,7 +23,7 @@
 | 02.6 | API + frontend integration | VERIFIED | wo/02.6-api-frontend-integration | ac738a6 | qa-reviewer | planning/evidence/02.6.json |
 | 02.7 | Adversarial foundation verification | VERIFIED | wo/02.7-adversarial-foundation | 641b176 | qa-reviewer | planning/evidence/02.7.json |
 | 02.8 | Foundation acceptance | VERIFIED | wo/02.8-foundation-acceptance | 360d178 | qa-reviewer | planning/evidence/02.8.json |
-| 03 | Secure execution infrastructure | NOT_STARTED | | | | |
+| 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |
 | 04 | Universal Evidence Engine | NOT_STARTED | | | | |
 | 05 | Repository Intelligence + Atlas | NOT_STARTED | | | | |
 | 06 | AI Swarm (24 agents) | NOT_STARTED | | | | |
@@ -55,10 +55,11 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Start WO-03 (Secure execution infrastructure) and WO-04 (Universal Evidence Engine) in parallel.
+Complete WO-04 (Universal Evidence Engine), verify Gate 04, then run WO-05 + WO-08 + WO-11 in parallel.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
 2026-12-06 | 02.6 | OpenAPI TS contracts, route-inventory 401/CSRF tests, audit-logs & scoped repos API/UI, Playwright+mock OIDC+axe e2e | 382 passed / 22 deferred | ac738a6 (evidence: ff89df2509c9)
 2026-12-06 | 02.7 | 21-test adversarial foundation suite, fixed mass-assignment/oracle/audit-logging/ASGI middleware | 403 passed / 22 deferred | 641b176 (evidence: 220290f08902)
 2026-12-07 | 02.8 | Resolved all 30 warnings (-W error green), migration chain verified, foundation checkpoint tagged | 403 passed / 22 deferred / 0 warnings | 360d178 (evidence: feddb926111b)
+2026-12-07 | 03 | Hardened Docker sandbox, 24-engine registry (all non-active), scheduler/leases/quotas/creds/teardown ledger, 16 escape/denial tests | 419 passed / 22 deferred / 0 warnings | ddcb858 (evidence: 124ca2cc88a1)
