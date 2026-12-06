@@ -2,8 +2,8 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-06
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-02.8 (L1 + QA)
-- Last green SHA: 641b176       Evidence digest: 220290f08902
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-03 (L2+L8) + WO-04 (L3)
+- Last green SHA: 360d178       Evidence digest: feddb926111b
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
@@ -12,7 +12,7 @@
 | Passed | 374 | 376 | 403 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
-| Unsuppressed warnings | 30 | 30 | target 0 by WO-02.8 |
+| Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
 | Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 014_resource_tenant_isolation |
 | Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | 3ef346b (tip) / fbf00d2 (kit) | |
 
@@ -22,7 +22,7 @@
 | 00 | Ground truth, claims audit, issue sweep | VERIFIED | feature/phase02-platform-foundation | d3d96b4 | qa-reviewer | planning/evidence/00.json |
 | 02.6 | API + frontend integration | VERIFIED | wo/02.6-api-frontend-integration | ac738a6 | qa-reviewer | planning/evidence/02.6.json |
 | 02.7 | Adversarial foundation verification | VERIFIED | wo/02.7-adversarial-foundation | 641b176 | qa-reviewer | planning/evidence/02.7.json |
-| 02.8 | Foundation acceptance | NOT_STARTED | | | | |
+| 02.8 | Foundation acceptance | VERIFIED | wo/02.8-foundation-acceptance | 360d178 | qa-reviewer | planning/evidence/02.8.json |
 | 03 | Secure execution infrastructure | NOT_STARTED | | | | |
 | 04 | Universal Evidence Engine | NOT_STARTED | | | | |
 | 05 | Repository Intelligence + Atlas | NOT_STARTED | | | | |
@@ -55,9 +55,10 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Start WO-02.8 (Foundation acceptance and checkpoint — fix all warnings for `-W error`).
+Start WO-03 (Secure execution infrastructure) and WO-04 (Universal Evidence Engine) in parallel.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
 2026-12-06 | 02.6 | OpenAPI TS contracts, route-inventory 401/CSRF tests, audit-logs & scoped repos API/UI, Playwright+mock OIDC+axe e2e | 382 passed / 22 deferred | ac738a6 (evidence: ff89df2509c9)
 2026-12-06 | 02.7 | 21-test adversarial foundation suite, fixed mass-assignment/oracle/audit-logging/ASGI middleware | 403 passed / 22 deferred | 641b176 (evidence: 220290f08902)
+2026-12-07 | 02.8 | Resolved all 30 warnings (-W error green), migration chain verified, foundation checkpoint tagged | 403 passed / 22 deferred / 0 warnings | 360d178 (evidence: feddb926111b)
