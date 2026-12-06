@@ -1,0 +1,60 @@
+{
+  "_comment": "Adapt every command to the real repo layout in WO-00. Add each WO's gate commands BEFORE building it (tests-first). An empty gate can never verify.",
+  "baseline": {
+    "backend_tests": "python -m pytest backend/tests -q -p no:cacheprovider -W default",
+    "cwd": ".",
+    "require_clean_tree": true,
+    "require_zero_warnings": false
+  },
+  "deps": {
+    "00": [],
+    "02.6": ["00"],
+    "02.7": ["02.6"],
+    "02.8": ["02.7"],
+    "03": ["02.8"],
+    "04": ["02.8"],
+    "05": ["04", "03"],
+    "06": ["04", "05", "03"],
+    "07": ["03", "04", "05"],
+    "08": ["03", "04"],
+    "09": ["03", "04", "08"],
+    "10": ["03", "09"],
+    "11": ["04"],
+    "12": ["04", "11"],
+    "13": ["06", "07", "08"],
+    "14": ["03", "04", "06"],
+    "15": ["04", "07", "08", "09", "10", "11", "12"],
+    "16": ["02.6", "15"],
+    "17": ["15", "16", "13", "14"],
+    "18": ["17"],
+    "F1": ["18"],
+    "F2": ["F1"],
+    "F3": ["F2"]
+  },
+  "phases": {
+    "00": {
+      "commands": [
+        {"name": "alembic single head", "cmd": "cd backend && alembic heads | grep -c '(head)' | grep -qx 1", "expect_exit": 0},
+        {"name": "backend tests collect", "cmd": "python -m pytest backend/tests --collect-only -q", "expect_exit": 0},
+        {"name": "frontend typecheck", "cmd": "cd frontend && npx tsc --noEmit", "expect_exit": 0},
+        {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
+        {"name": "secrets scan (gitleaks)", "cmd": "gitleaks detect --no-banner --redact", "expect_exit": 0}
+      ]
+    },
+    "02.6": {"commands": [
+      {"name": "frontend unit", "cmd": "cd frontend && npm test --silent", "expect_exit": 0},
+      {"name": "e2e (playwright)", "cmd": "cd frontend && npx playwright test", "expect_exit": 0}
+    ]},
+    "02.7": {"commands": [
+      {"name": "adversarial foundation suite", "cmd": "python -m pytest backend/tests -q -m adversarial", "expect_exit": 0}
+    ]},
+    "02.8": {"commands": [
+      {"name": "zero warnings", "cmd": "python -m pytest backend/tests -q -W error", "expect_exit": 0},
+      {"name": "migrations up/down", "cmd": "cd backend && alembic upgrade head && alembic downgrade base && alembic upgrade head", "expect_exit": 0}
+    ]},
+    "03": {"commands": [
+      {"name": "sandbox escape suite", "cmd": "python -m pytest backend/tests -q -m sandbox_escape", "expect_exit": 0},
+      {"name": "execution denial for non-active engines", "cmd": "python -m pytest backend/tests -q -m execution_denial", "expect_exit": 0}
+    ]}
+  }
+}
