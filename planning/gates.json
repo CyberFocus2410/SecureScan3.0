@@ -4,7 +4,7 @@
     "backend_tests": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W default backend/tests",
     "cwd": ".",
     "require_clean_tree": true,
-    "require_zero_warnings": false
+    "require_zero_warnings": true
   },
   "deps": {
     "00": [],
@@ -53,7 +53,7 @@
     ]},
     "02.8": {"commands": [
       {"name": "zero warnings", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W error backend/tests", "expect_exit": 0},
-      {"name": "migrations up/down", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_migrations.py -q -p no:cacheprovider", "expect_exit": 0}
+      {"name": "migrations up/down", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_migrations.py -q -p no:cacheprovider -W error", "expect_exit": 0}
     ]},
     "03": {"commands": [
       {"name": "sandbox escape suite", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m sandbox_escape", "expect_exit": 0},

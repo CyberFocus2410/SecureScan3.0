@@ -232,7 +232,7 @@ def test_api_session_endpoints_csrf_origin_isolation_and_fail_closed(tmp_path, m
 
         # /me & /session succeed with cookie, fail without
         assert client.get("/api/v1/auth/me").status_code == 401
-        me = client.get("/api/v1/auth/me", cookies={cookie_name: sess_a.raw_credential})
+        me = client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_a.raw_credential}"})
         assert me.status_code == 200
         assert me.json()["user_id"] == user_a_id
         assert me.headers.get("cache-control") == "no-store"
@@ -240,48 +240,43 @@ def test_api_session_endpoints_csrf_origin_isolation_and_fail_closed(tmp_path, m
         # Untrusted Origin or forwarded host bypass rejected
         assert client.post(
             "/api/v1/auth/session/renew",
-            cookies={cookie_name: sess_a.raw_credential},
-            headers={"Origin": "https://evil.example.com", "X-Forwarded-Host": "localhost:3000", "X-CSRF-Token": sess_a.csrf_token},
+            headers={"Cookie": f"{cookie_name}={sess_a.raw_credential}", "Origin": "https://evil.example.com", "X-Forwarded-Host": "localhost:3000", "X-CSRF-Token": sess_a.csrf_token},
         ).status_code == 403
 
         # Missing or wrong CSRF rejected
         assert client.post(
             "/api/v1/auth/session/renew",
-            cookies={cookie_name: sess_a.raw_credential},
-            headers={"Origin": "http://localhost:3000"},
+            headers={"Cookie": f"{cookie_name}={sess_a.raw_credential}", "Origin": "http://localhost:3000"},
         ).status_code == 403
 
         # Valid CSRF + Origin rotates credential and invalidates old credential
         renew_resp = client.post(
             "/api/v1/auth/session/renew",
-            cookies={cookie_name: sess_a.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": sess_a.csrf_token},
+            headers={"Cookie": f"{cookie_name}={sess_a.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": sess_a.csrf_token},
         )
         assert renew_resp.status_code == 200
         new_csrf = renew_resp.json()["csrf_token"]
         new_cookie = renew_resp.cookies.get(cookie_name)
         assert new_cookie and new_cookie != sess_a.raw_credential
         assert sess_a.raw_credential not in renew_resp.text
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: sess_a.raw_credential}).status_code == 401
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_a.raw_credential}"}).status_code == 401
 
         # Cross-user revocation rejected (404)
         assert client.post(
             f"/api/v1/auth/sessions/{sess_b.session.id}/revoke",
-            cookies={cookie_name: new_cookie},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": new_csrf},
+            headers={"Cookie": f"{cookie_name}={new_cookie}", "Origin": "http://localhost:3000", "X-CSRF-Token": new_csrf},
         ).status_code == 404
 
         # User-wide revocation revokes sess_a + sess_a2, leaves sess_b active
         rev_all = client.post(
             "/api/v1/auth/sessions/revoke-all",
-            cookies={cookie_name: new_cookie},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": new_csrf},
+            headers={"Cookie": f"{cookie_name}={new_cookie}", "Origin": "http://localhost:3000", "X-CSRF-Token": new_csrf},
         )
         assert rev_all.status_code == 200
         assert rev_all.json()["revoked_count"] == 2
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: new_cookie}).status_code == 401
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: sess_a2.raw_credential}).status_code == 401
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: sess_b.raw_credential}).status_code == 200
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={new_cookie}"}).status_code == 401
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_a2.raw_credential}"}).status_code == 401
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_b.raw_credential}"}).status_code == 200
 
         # Disabled user rejected even with active session
         db2 = Session()
@@ -289,7 +284,7 @@ def test_api_session_endpoints_csrf_origin_isolation_and_fail_closed(tmp_path, m
         u_b.status = "DISABLED"
         db2.commit()
         db2.close()
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: sess_b.raw_credential}).status_code == 403
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_b.raw_credential}"}).status_code == 403
 
         # Unavailable assessment capabilities remain denied
         assert execution_capabilities() == {
@@ -308,7 +303,7 @@ def test_api_session_endpoints_csrf_origin_isolation_and_fail_closed(tmp_path, m
             yield _Broken()
 
         fastapi_app.dependency_overrides[get_db] = _broken_db
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: sess_b.raw_credential}).status_code == 401
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={sess_b.raw_credential}"}).status_code == 401
     finally:
         fastapi_app.dependency_overrides.clear()
         engine.dispose()

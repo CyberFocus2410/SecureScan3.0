@@ -286,7 +286,7 @@ def update_finding_status(
         raise SecureScanException(
             code=ErrorCode.ERR_VALIDATION_ERROR,
             message=f"Invalid status '{payload.status}'. Must be one of: {sorted(list(valid_statuses))}",
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
         )
 
     if payload.status in {"accepted-risk", "false-positive"}:
@@ -294,7 +294,7 @@ def update_finding_status(
             raise SecureScanException(
                 code=ErrorCode.ERR_VALIDATION_ERROR,
                 message=f"Status '{payload.status}' requires a justification reason of at least 5 characters.",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
             )
 
     expires_at_dt = None
@@ -305,7 +305,7 @@ def update_finding_status(
             raise SecureScanException(
                 code=ErrorCode.ERR_VALIDATION_ERROR,
                 message=f"Invalid expires_at format '{payload.expires_at}'. Must be ISO-8601.",
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
             )
 
     finding.status = payload.status

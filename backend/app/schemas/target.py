@@ -25,8 +25,7 @@ class TargetResponse(BaseModel):
     verified_at: Optional[datetime]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VerificationChallengeRequest(BaseModel):
@@ -44,8 +43,7 @@ class VerificationChallengeResponse(BaseModel):
     expires_at: Optional[datetime]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VerifyChallengeRequest(BaseModel):
@@ -79,8 +77,7 @@ class ScopeResponse(BaseModel):
     max_rps: int
     max_crawl_depth: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ConsentRequest(BaseModel):
@@ -97,5 +94,4 @@ class ConsentResponse(BaseModel):
     scope_hash: str
     accepted_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
