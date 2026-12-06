@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     OIDC_AUTO_PROVISION_USERS: bool = False
     OIDC_ALLOWED_RETURN_HOSTS: list[str] = []
 
+    # Authenticated Session Lifecycle & CSRF (Phase 02.3)
+    SESSION_IDLE_TTL_SECONDS: int = 1800
+    SESSION_ABSOLUTE_TTL_SECONDS: int = 28800
+    SESSION_CSRF_HEADER_NAME: str = "X-CSRF-Token"
+    SESSION_TRUSTED_ORIGINS: list[str] = []
+
     # Paths
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent
     POLICY_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "policies"

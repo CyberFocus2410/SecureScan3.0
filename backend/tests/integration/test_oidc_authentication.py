@@ -341,8 +341,9 @@ def test_oidc_pkce_flow_replay_concurrency_and_identity_resolution(tmp_path):
         assert res.principal.user_id == active_user.id
         assert res.principal.issuer == cfg.issuer
         assert res.principal.subject == "sub-active"
-        assert res.session_issued is False
-        assert res.session_status == "PENDING_PHASE_02_3"
+        assert res.principal.session is not None
+        assert res.session_issued is True
+        assert res.session_status == "ACTIVE"
         assert res.return_to == "/audits"
         assert db.query(OrganizationMembershipModel).filter_by(user_id=active_user.id).count() == 0
 

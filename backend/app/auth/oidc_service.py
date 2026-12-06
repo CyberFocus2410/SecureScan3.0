@@ -24,8 +24,13 @@ from app.auth.oidc_verifier import (
     _DEFAULT_JWKS_CACHE,
     verify_id_token,
 )
-from app.authorization.interfaces import AuthenticatedPrincipal
+from app.auth.session_service import (
+    SessionSecurityError,
+    issue_authenticated_session,
+)
+from app.authorization.interfaces import AuthenticatedPrincipal, SessionReference
 from app.authorization.permissions import PrincipalType
+from app.core.config import Settings, settings as default_settings
 from app.core.security import is_safe_redirect_url
 from app.models.platform import OidcAuthTransactionModel, UserModel
 from app.services.platform_foundation import (
@@ -51,12 +56,15 @@ class OidcLoginInitiation:
 
 @dataclass(frozen=True)
 class OidcCallbackResult:
-    """Verified identity principal produced by an OIDC callback (Phase 02.2)."""
+    """Verified identity principal and durable server-side session produced by OIDC callback."""
 
     principal: AuthenticatedPrincipal
     return_to: str
-    session_issued: bool = False
-    session_status: str = "PENDING_PHASE_02_3"
+    session_id: str
+    raw_credential: str
+    csrf_token: str
+    session_issued: bool = True
+    session_status: str = "ACTIVE"
 
 
 def _sha256_hex(value: str) -> str:
@@ -181,6 +189,7 @@ def complete_oidc_callback(
     provider_error_description: str | None = None,
     jwks_cache: JwksCache = _DEFAULT_JWKS_CACHE,
     transport: httpx.BaseTransport | None = None,
+    app_settings: Settings = default_settings,
 ) -> OidcCallbackResult:
     """Atomically consume OIDC transaction, verify ID token, and build AuthenticatedPrincipal."""
     if provider_error:
@@ -256,17 +265,38 @@ def complete_oidc_callback(
         raise OidcAuthenticationError(f"ID token verification failed: {exc}") from exc
 
     user = resolve_verified_identity(db, claims=claims, config=config)
+    try:
+        issued = issue_authenticated_session(
+            db,
+            user=user,
+            issuer=claims.iss,
+            subject=claims.sub,
+            provider_name=config.provider_name,
+            cfg=app_settings,
+        )
+    except SessionSecurityError as exc:
+        raise OidcAuthenticationError(f"Session issuance failed: {exc}") from exc
+
+    effective_expiry = min(issued.session.idle_expires_at, issued.session.absolute_expires_at)
     principal = AuthenticatedPrincipal(
         user_id=user.id,
         principal_type=PrincipalType.HUMAN_USER,
         issuer=claims.iss,
         subject=claims.sub,
-        session=None,
+        session=SessionReference(
+            session_id=issued.session.id,
+            issued_at=issued.session.created_at,
+            expires_at=effective_expiry,
+            revoked=False,
+        ),
         is_active=True,
     )
     return OidcCallbackResult(
         principal=principal,
         return_to=tx.return_to or "/",
-        session_issued=False,
-        session_status="PENDING_PHASE_02_3",
+        session_id=issued.session.id,
+        raw_credential=issued.raw_credential,
+        csrf_token=issued.csrf_token,
+        session_issued=True,
+        session_status="ACTIVE",
     )

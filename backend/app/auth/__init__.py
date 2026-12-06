@@ -13,6 +13,16 @@ from app.auth.oidc_service import (
     complete_oidc_callback,
     initiate_oidc_login,
 )
+from app.auth.session_service import (
+    IssuedSessionResult,
+    SessionSecurityError,
+    ValidatedSession,
+    issue_authenticated_session,
+    renew_and_rotate_session,
+    revoke_all_user_sessions,
+    revoke_session,
+    validate_authenticated_session,
+)
 
 __all__ = [
     "OidcConfigError",
@@ -27,4 +37,12 @@ __all__ = [
     "OidcLoginInitiation",
     "initiate_oidc_login",
     "complete_oidc_callback",
+    "IssuedSessionResult",
+    "SessionSecurityError",
+    "ValidatedSession",
+    "issue_authenticated_session",
+    "validate_authenticated_session",
+    "renew_and_rotate_session",
+    "revoke_session",
+    "revoke_all_user_sessions",
 ]

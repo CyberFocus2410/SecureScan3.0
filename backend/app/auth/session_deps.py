@@ -1,0 +1,126 @@
+"""FastAPI session cookie, CSRF synchronizer-token, and Origin/Referer dependencies (Phase 02.3)."""
+import hmac
+from urllib.parse import urlparse
+
+from fastapi import Depends, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+
+from app.auth.session_service import (
+    SessionSecurityError,
+    ValidatedSession,
+    sha256_hex,
+    validate_authenticated_session,
+)
+from app.authorization.interfaces import AuthenticatedPrincipal
+from app.core.config import Settings, settings
+from app.core.db import get_db
+
+
+def session_cookie_name(cfg: Settings = settings) -> str:
+    if cfg.ENVIRONMENT.lower() in ("development", "test"):
+        return "securescan_session"
+    return "__Host-securescan_session"
+
+
+def set_session_cookie(
+    response: Response,
+    raw_credential: str,
+    *,
+    cfg: Settings = settings,
+) -> None:
+    is_prod_like = cfg.ENVIRONMENT.lower() not in ("development", "test")
+    response.set_cookie(
+        key=session_cookie_name(cfg),
+        value=raw_credential,
+        max_age=max(60, int(cfg.SESSION_ABSOLUTE_TTL_SECONDS)),
+        httponly=True,
+        secure=is_prod_like,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, *, cfg: Settings = settings) -> None:
+    is_prod_like = cfg.ENVIRONMENT.lower() not in ("development", "test")
+    response.delete_cookie(
+        key=session_cookie_name(cfg),
+        path="/",
+        httponly=True,
+        secure=is_prod_like,
+        samesite="lax",
+    )
+
+
+def _extract_origin_from_headers(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin.strip())
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        return None
+    referer = request.headers.get("referer")
+    if referer:
+        parsed = urlparse(referer.strip())
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        return None
+    return None
+
+
+def validate_trusted_origin(request: Request, *, cfg: Settings = settings) -> None:
+    """Validate Origin/Referer against configured trusted origins (never trust forwarded headers)."""
+    trusted = {
+        o.strip().rstrip("/").lower()
+        for o in (cfg.SESSION_TRUSTED_ORIGINS or cfg.CORS_ORIGINS)
+        if o and o.strip()
+    }
+    req_origin = _extract_origin_from_headers(request)
+    if not req_origin or req_origin not in trusted:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Untrusted or missing request Origin.",
+        )
+
+
+def get_validated_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ValidatedSession:
+    """Centralized session validation dependency producing ValidatedSession."""
+    raw_credential = request.cookies.get(session_cookie_name(settings))
+    try:
+        return validate_authenticated_session(
+            db,
+            raw_credential=raw_credential,
+            cfg=settings,
+            touch_activity=True,
+        )
+    except SessionSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def get_authenticated_principal(
+    validated: ValidatedSession = Depends(get_validated_session),
+) -> AuthenticatedPrincipal:
+    """Return AuthenticatedPrincipal derived exclusively from validated server-side session."""
+    return validated.principal
+
+
+def require_csrf_and_origin(
+    request: Request,
+    validated: ValidatedSession = Depends(get_validated_session),
+) -> ValidatedSession:
+    """Enforce trusted Origin/Referer AND synchronizer CSRF token for state-changing routes."""
+    validate_trusted_origin(request, cfg=settings)
+    csrf_header = (request.headers.get(settings.SESSION_CSRF_HEADER_NAME) or "").strip()
+    if not csrf_header:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing CSRF token.",
+        )
+    if not hmac.compare_digest(sha256_hex(csrf_header), validated.session.csrf_token_hash):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid CSRF token.",
+        )
+    return validated

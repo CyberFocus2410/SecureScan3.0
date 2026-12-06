@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     String,
     UniqueConstraint,
 )
@@ -251,3 +252,73 @@ class OidcAuthTransactionModel(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
     consumed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AuthenticatedSessionModel(Base):
+    """Server-side opaque authenticated session with rotation and revocation metadata."""
+
+    __tablename__ = "authenticated_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ACTIVE', 'REVOKED', 'EXPIRED')",
+            name="ck_authenticated_sessions_status",
+        ),
+        CheckConstraint(
+            "credential_hash <> '' AND csrf_token_hash <> ''",
+            name="ck_authenticated_sessions_nonempty",
+        ),
+        CheckConstraint(
+            "rotation_count >= 0",
+            name="ck_authenticated_sessions_rotation_count",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    credential_hash = Column(String(64), nullable=False, unique=True, index=True)
+    csrf_token_hash = Column(String(64), nullable=False)
+    status = Column(String(20), nullable=False, default="ACTIVE")
+    auth_provider = Column(String(64), nullable=False)
+    issuer = Column(String(512), nullable=False)
+    subject = Column(String(255), nullable=False)
+    rotation_count = Column(Integer, nullable=False, default=0)
+    last_rotated_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_activity_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    idle_expires_at = Column(DateTime, nullable=False, index=True)
+    absolute_expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, nullable=True)
+    revocation_reason = Column(String(255), nullable=True)
+
+    user = relationship("UserModel")
+    audit_events = relationship(
+        "SessionAuditEventModel",
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+
+
+class SessionAuditEventModel(Base):
+    """Security-sensitive session lifecycle audit events (never stores raw secrets)."""
+
+    __tablename__ = "session_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('ISSUED', 'RENEWED', 'EXPIRED', 'REVOKED', 'LOGOUT', 'REJECTED')",
+            name="ck_session_audit_events_type",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    session_id = Column(
+        String(36),
+        ForeignKey("authenticated_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = Column(String(32), nullable=False)
+    reason = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    session = relationship("AuthenticatedSessionModel", back_populates="audit_events")

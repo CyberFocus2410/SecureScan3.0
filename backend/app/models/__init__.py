@@ -23,6 +23,8 @@ from app.models.platform import (
     ProjectModel,
     ProjectMembershipModel,
     OidcAuthTransactionModel,
+    AuthenticatedSessionModel,
+    SessionAuditEventModel,
 )
 
 __all__ = [
@@ -47,5 +49,7 @@ __all__ = [
     "ProjectModel",
     "ProjectMembershipModel",
     "OidcAuthTransactionModel",
+    "AuthenticatedSessionModel",
+    "SessionAuditEventModel",
 ]
 
