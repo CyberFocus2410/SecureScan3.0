@@ -51,7 +51,7 @@ export const SessionsPage: React.FC = () => {
     setMessage(null);
     try {
       await revokeOwnSession(sessionId);
-      if (session && sessionId === session.id) {
+      if (session && sessionId === session.session_id) {
         await refreshAuth();
         return;
       }
@@ -164,12 +164,12 @@ export const SessionsPage: React.FC = () => {
         ) : (
           <div className="divide-y divide-slate-200">
             {sessions.map((item) => {
-              const isCurrent = session?.id === item.id;
+              const isCurrent = session?.session_id === item.session_id;
               return (
-                <div key={item.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div key={item.session_id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
                   <div>
                     <div className="flex items-center space-x-2">
-                      <span className="font-mono text-xs text-slate-800">{item.id}</span>
+                      <span className="font-mono text-xs text-slate-800">{item.session_id}</span>
                       {isCurrent && (
                         <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                           Current
@@ -185,7 +185,7 @@ export const SessionsPage: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => void handleRevokeSession(item.id)}
+                    onClick={() => void handleRevokeSession(item.session_id)}
                     disabled={busyId !== null}
                     className="inline-flex items-center space-x-1 text-xs font-medium text-rose-700 hover:text-rose-800 border border-rose-200 px-2.5 py-1.5 rounded-md"
                   >

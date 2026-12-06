@@ -22,14 +22,16 @@ import {
   fetchHealth,
   getOrgDashboard,
   listAudits,
+  listOrgAuditLogs,
   listOrgMembers,
   listProjectMembers,
+  listScopedRepositories,
   listTargets,
   revokeOrgMember,
 } from '../../services/api';
 
-const ORG_ROLES = ['org_owner', 'org_admin', 'org_auditor', 'org_viewer'] as const;
-const PROJECT_ROLES = ['project_admin', 'project_operator', 'project_reviewer', 'project_viewer'] as const;
+const ORG_ROLES = ['org_owner', 'org_admin', 'security_engineer', 'developer', 'auditor', 'viewer'] as const;
+const PROJECT_ROLES = ['org_admin', 'security_engineer', 'developer', 'auditor', 'viewer'] as const;
 
 export const WorkspacePage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -51,9 +53,9 @@ export const WorkspacePage: React.FC = () => {
   const [projName, setProjName] = useState('');
   const [projSlug, setProjSlug] = useState('');
   const [memberUserId, setMemberUserId] = useState('');
-  const [memberRole, setMemberRole] = useState<string>('org_viewer');
+  const [memberRole, setMemberRole] = useState<string>('viewer');
   const [projMemberUserId, setProjMemberUserId] = useState('');
-  const [projMemberRole, setProjMemberRole] = useState<string>('project_viewer');
+  const [projMemberRole, setProjMemberRole] = useState<string>('viewer');
   const [confirmRevokeUser, setConfirmRevokeUser] = useState<string | null>(null);
 
   const [claimType, setClaimType] = useState<'repository' | 'target' | 'audit'>('audit');
@@ -96,6 +98,20 @@ export const WorkspacePage: React.FC = () => {
     queryKey: ['tenant', activeOrgId, activeProjectId, 'targets'],
     queryFn: () => listTargets(workspaceSignal),
     enabled: Boolean(activeOrgId),
+  });
+
+  const { data: repositories = [] } = useQuery({
+    queryKey: ['tenant', activeOrgId, activeProjectId, 'repositories'],
+    queryFn: () => listScopedRepositories(activeOrgId!, activeProjectId, workspaceSignal),
+    enabled: Boolean(activeOrgId),
+    retry: false,
+  });
+
+  const { data: auditLogs = [], isError: auditLogsDenied } = useQuery({
+    queryKey: ['tenant', activeOrgId, 'audit-logs'],
+    queryFn: () => listOrgAuditLogs(activeOrgId!, 50, workspaceSignal),
+    enabled: Boolean(activeOrgId),
+    retry: false,
   });
 
   const handleCreateOrg = async (e: React.FormEvent) => {
@@ -406,6 +422,7 @@ export const WorkspacePage: React.FC = () => {
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
             />
             <select
+              aria-label="Organization member role"
               value={memberRole}
               onChange={(e) => setMemberRole(e.target.value)}
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
@@ -450,6 +467,7 @@ export const WorkspacePage: React.FC = () => {
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm disabled:bg-slate-100"
             />
             <select
+              aria-label="Project member role"
               value={projMemberRole}
               onChange={(e) => setProjMemberRole(e.target.value)}
               disabled={!activeOrgId || !activeProjectId}
@@ -474,9 +492,11 @@ export const WorkspacePage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">Tenant Audits ({audits.length}) &amp; Targets ({targets.length})</h2>
-          {audits.length === 0 ? (
-            <p className="text-sm text-slate-500">No audits in the selected tenant scope.</p>
+          <h2 className="text-base font-semibold text-slate-900">
+            Tenant Audits ({audits.length}), Targets ({targets.length}) &amp; Repositories ({repositories.length})
+          </h2>
+          {audits.length === 0 && repositories.length === 0 ? (
+            <p className="text-sm text-slate-500">No audits or repositories in the selected tenant scope.</p>
           ) : (
             <div className="divide-y divide-slate-100">
               {audits.slice(0, 10).map((a) => (
@@ -485,6 +505,36 @@ export const WorkspacePage: React.FC = () => {
                     {a.id}
                   </Link>
                   <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">{a.status}</span>
+                </div>
+              ))}
+              {repositories.slice(0, 10).map((r) => (
+                <div key={r.id} className="py-2 flex items-center justify-between text-sm">
+                  <span className="font-mono text-xs text-slate-700">
+                    {r.github_owner}/{r.github_repo} ({r.default_branch})
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">repo</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <h2 className="text-base font-semibold text-slate-900">Authorization Audit Log ({auditLogs.length})</h2>
+          {auditLogsDenied ? (
+            <p className="text-sm text-slate-500">Audit log access requires organization auditor or admin permissions.</p>
+          ) : auditLogs.length === 0 ? (
+            <p className="text-sm text-slate-500">No authorization audit events recorded for this organization.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+              {auditLogs.slice(0, 20).map((ev) => (
+                <div key={ev.id} className="py-2 flex items-center justify-between text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-800">{ev.decision}</span>{' '}
+                    <span className="text-slate-600">{ev.permission}</span>{' '}
+                    <span className="font-mono text-slate-500">{ev.reason_code}</span>
+                  </div>
+                  <span className="text-slate-400">{ev.created_at ?? ''}</span>
                 </div>
               ))}
             </div>
@@ -502,6 +552,7 @@ export const WorkspacePage: React.FC = () => {
           <form onSubmit={handleClaimLegacy} className="space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <select
+                aria-label="Legacy resource type"
                 value={claimType}
                 onChange={(e) => setClaimType(e.target.value as 'repository' | 'target' | 'audit')}
                 className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"

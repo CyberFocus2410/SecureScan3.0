@@ -137,7 +137,7 @@ def get_audit_findings(
     """
     audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
-    if audit.session_id != session_id:
+    if principal is None and audit.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access.")
 
     query = db.query(FindingModel).filter(FindingModel.audit_id == audit_id)

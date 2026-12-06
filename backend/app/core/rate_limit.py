@@ -45,6 +45,10 @@ limiter = RateLimiter(
     max_requests=settings.RATE_LIMIT_REQUESTS_PER_MINUTE,
     window_seconds=60
 )
+auth_limiter = RateLimiter(
+    max_requests=min(30, settings.RATE_LIMIT_REQUESTS_PER_MINUTE),
+    window_seconds=60
+)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -59,8 +63,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         client_ip = request.client.host if request.client else "127.0.0.1"
 
         key = f"ip:{client_ip}"
+        is_auth_path = request.url.path.startswith("/api/v1/auth/")
+        active_limiter = auth_limiter if is_auth_path else limiter
+        active_key = f"auth:{key}" if is_auth_path else key
 
-        is_limited, retry_after = limiter.is_rate_limited(key)
+        is_limited, retry_after = active_limiter.is_rate_limited(active_key)
         if is_limited:
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -73,7 +80,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 },
                 headers={
                     "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(limiter.max_requests),
+                    "X-RateLimit-Limit": str(active_limiter.max_requests),
                     "X-RateLimit-Remaining": "0"
                 }
             )

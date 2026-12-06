@@ -26,6 +26,49 @@ from app.services.repo_upload import (
 router = APIRouter(prefix="/repositories", tags=["Repositories"])
 
 
+@router.get("", response_model=list[Repository])
+def list_repositories(
+    organization_id: str | None = None,
+    project_id: str | None = None,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
+    session_id: str = Depends(get_session_id),
+    db: Session = Depends(get_db),
+):
+    """List repositories scoped to the caller's tenant/project or legacy session."""
+    if principal is not None:
+        if not organization_id:
+            raise HTTPException(status_code=400, detail="organization_id is required for authenticated repository listing.")
+        try:
+            require_authorized(
+                db,
+                AuthorizationRequest(
+                    principal=principal,
+                    permission=Permission.REPOSITORY_READ,
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    resource_type="repository",
+                ),
+                not_found_on_deny=True,
+            )
+        except AuthorizationDeniedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+        q = db.query(RepositoryModel).filter(RepositoryModel.organization_id == organization_id)
+        if project_id:
+            q = q.filter(RepositoryModel.project_id == project_id)
+        return q.order_by(RepositoryModel.created_at.desc()).all()
+
+    return (
+        db.query(RepositoryModel)
+        .join(RepositoryAccessModel)
+        .filter(
+            RepositoryModel.organization_id.is_(None),
+            RepositoryAccessModel.session_id == session_id,
+        )
+        .order_by(RepositoryModel.created_at.desc())
+        .all()
+    )
+
+
 @router.post("", response_model=Repository, status_code=status.HTTP_200_OK)
 def create_or_get_repository(
     payload: RepositoryCreate,
@@ -118,6 +161,7 @@ def create_or_get_repository(
 @router.post("/upload", response_model=Repository, status_code=status.HTTP_201_CREATED)
 async def upload_repository(
     request: Request,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
 ):

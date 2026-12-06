@@ -18,13 +18,15 @@ from app.core.db import SessionLocal
 @pytest.fixture(autouse=True)
 def isolate_rate_limit_requests():
     """Give each test its own request history while keeping rate limiting active."""
-    from app.core.rate_limit import limiter
+    from app.core.rate_limit import auth_limiter, limiter
 
     limiter.reset()
+    auth_limiter.reset()
     try:
         yield
     finally:
         limiter.reset()
+        auth_limiter.reset()
 
 
 @pytest.fixture

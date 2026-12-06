@@ -19,7 +19,8 @@ export class ApiError extends Error {
 }
 
 export function resolveTrustedApiBaseUrl(rawOverride?: string): string {
-  const raw = (rawOverride ?? import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL ?? '')
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const raw = (rawOverride ?? env?.VITE_API_BASE_URL ?? env?.VITE_API_URL ?? '')
     .trim()
     .replace(/\/api\/v1\/?$/, '')
     .replace(/\/+$/, '');
