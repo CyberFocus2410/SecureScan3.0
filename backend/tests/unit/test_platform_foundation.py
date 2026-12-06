@@ -318,7 +318,16 @@ def test_migration_009_to_010_legacy_preservation_and_safe_downgrade(tmp_path):
 
             command.upgrade(config, "010_platform_foundation")
             inspector = inspect(engine)
-            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+            actual_tables = set(inspector.get_table_names()) - {"alembic_version"}
+            assert {
+                "users",
+                "external_identities",
+                "organizations",
+                "organization_memberships",
+                "projects",
+                "project_memberships",
+            } <= actual_tables
+            assert actual_tables <= set(Base.metadata.tables)
             assert {item["name"] for item in inspector.get_indexes("evidence")} >= {
                 "ix_evidence_finding_id",
                 "ix_evidence_control_result_id",

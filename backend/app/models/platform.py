@@ -221,3 +221,33 @@ class ProjectMembershipModel(Base):
         "OrganizationMembershipModel",
         overlaps="memberships,project",
     )
+
+
+class OidcAuthTransactionModel(Base):
+    """Short-lived, single-use OIDC Authorization Code + PKCE transaction state."""
+
+    __tablename__ = "oidc_auth_transactions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'CONSUMED', 'EXPIRED', 'FAILED')",
+            name="ck_oidc_auth_transactions_status",
+        ),
+        CheckConstraint(
+            "state_hash <> '' AND nonce_hash <> '' AND pkce_verifier <> '' AND client_binding_hash <> ''",
+            name="ck_oidc_auth_transactions_nonempty",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    state_hash = Column(String(64), nullable=False, unique=True, index=True)
+    nonce_hash = Column(String(64), nullable=False)
+    pkce_verifier = Column(String(128), nullable=False)
+    client_binding_hash = Column(String(64), nullable=False)
+    provider_name = Column(String(64), nullable=False)
+    issuer = Column(String(512), nullable=False)
+    redirect_uri = Column(String(512), nullable=False)
+    return_to = Column(String(512), nullable=True)
+    status = Column(String(20), nullable=False, default="PENDING")
+    expires_at = Column(DateTime, nullable=False, index=True)
+    consumed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

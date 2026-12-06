@@ -110,7 +110,7 @@ def test_incompatible_downgrade_is_atomic(tmp_path):
                 assert (indexes, fks, constraints) == (current_indexes, current_fks, current_constraints)
             assert before.keys() == after.keys()
             with engine.connect() as conn:
-                assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "010_platform_foundation"
+                assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "011_oidc_auth_transactions"
                 assert conn.execute(text("SELECT id FROM repositories ORDER BY id")).scalars().all() == ["r1", "r2"]
                 assert conn.execute(text("SELECT repository_id, session_id FROM repository_access ORDER BY repository_id")).all() == [
                     ("r1", "s1"), ("r2", "s2"),
@@ -177,7 +177,7 @@ def test_sbom_scope_upgrade_and_safe_downgrade(tmp_path):
             with pytest.raises(RuntimeError, match="discard validated SBOM"):
                 command.downgrade(config, "008_evidence_indexes")
             with engine.connect() as conn:
-                assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "010_platform_foundation"
+                assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "011_oidc_auth_transactions"
                 assert conn.execute(text("SELECT audit_id, scope, depth, vulnerabilities_count "
                                          "FROM sbom_components")).one() == ("a", "optional", 1, 3)
             current = inspect(engine)

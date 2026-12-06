@@ -22,6 +22,7 @@ from app.models.platform import (
     OrganizationMembershipModel,
     ProjectModel,
     ProjectMembershipModel,
+    OidcAuthTransactionModel,
 )
 
 __all__ = [
@@ -45,5 +46,6 @@ __all__ = [
     "OrganizationMembershipModel",
     "ProjectModel",
     "ProjectMembershipModel",
+    "OidcAuthTransactionModel",
 ]
 

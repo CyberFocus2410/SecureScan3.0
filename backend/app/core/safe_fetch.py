@@ -1,5 +1,6 @@
 """Safe URL validation and SSRF defense helper (Architecture §5, ADR-002)."""
 import ipaddress
+import re
 import socket
 from urllib.parse import urlparse
 from typing import Sequence, Optional, Dict, Any
@@ -38,10 +39,37 @@ BLOCKED_DOMAIN_SUFFIXES = [
 ]
 
 
+def _unwrap_ip(ip_str: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Parse an IP address string and unwrap IPv4-mapped IPv6 addresses."""
+    ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def is_noncanonical_numeric_ip(hostname: str) -> bool:
+    """Return True if hostname is an ambiguous decimal, hex, or octal IP literal."""
+    cleaned = hostname.strip().rstrip(".")
+    if not cleaned or ":" in cleaned:
+        return False
+    try:
+        ipaddress.IPv4Address(cleaned)
+        return False  # Canonical dotted-quad IPv4
+    except ValueError:
+        pass
+    parts = cleaned.split(".")
+    if len(parts) not in (1, 2, 3, 4):
+        return False
+    for part in parts:
+        if not part or not re.fullmatch(r"(?:0[0-7]+|0x[0-9a-fA-F]+|[0-9]+)", part):
+            return False
+    return True
+
+
 def is_private_ip(ip_str: str) -> bool:
     """Return True if an IP address string belongs to private, loopback, or metadata ranges."""
     try:
-        ip = ipaddress.ip_address(ip_str)
+        ip = _unwrap_ip(ip_str)
         if not ip.is_global or ip.is_multicast or ip.is_reserved:
             return True
         for net in BLOCKED_NETWORKS:
@@ -87,7 +115,10 @@ def is_safe_url(
     if parsed.username is not None or parsed.password is not None or port == 0:
         return False, "Credentials in URL are strictly prohibited."
 
-    # 4. Block loopback aliases and government/military domains (Safe Mode §4)
+    # 4. Reject non-canonical numeric IP literals and loopback/government aliases
+    if is_noncanonical_numeric_ip(hostname_clean):
+        return False, f"Non-canonical numeric IP literal '{hostname_clean}' is prohibited."
+
     if hostname_clean in ("localhost", "127.0.0.1", "::1"):
         return False, f"Loopback address '{hostname_clean}' is strictly blocked."
 
@@ -130,24 +161,48 @@ def assert_safe_target_url(url: str, allowed_hosts: Sequence[str] | None = None)
         raise SSRFBlockedError(reason)
 
 
-def safe_fetch(
+def resolve_and_pin_destination(
     url: str,
-    method: str = "GET",
+    *,
+    allowed_schemes: Sequence[str] = ("https", "http"),
     allowed_hosts: Sequence[str] | None = None,
-    timeout: float = 10.0,
-    headers: Optional[Dict[str, str]] = None,
-    max_response_bytes: int = 1_000_000,
-    content: bytes | None = None,
-) -> tuple[int, str, Dict[str, str]]:
-    """Connect only to an address returned by this request's policy-checked lookup."""
+    allow_localhost_loopback: bool = False,
+) -> tuple[httpx.URL, httpx.URL, str]:
+    """Validate URL, resolve DNS, block non-public IPs, and return pinned destination URL."""
     try:
         origin = httpx.URL(url)
     except (httpx.InvalidURL, ValueError) as exc:
         raise SSRFBlockedError("Malformed outbound URL.") from exc
-    permitted, reason = is_safe_url(str(origin), allowed_hosts=allowed_hosts, block_private_ips=False)
+
+    if origin.fragment or origin.username or origin.password:
+        raise SSRFBlockedError("Outbound URL must not contain credentials or fragments.")
+
+    host = origin.raw_host.decode("ascii").rstrip(".").lower()
+    if is_noncanonical_numeric_ip(host):
+        raise SSRFBlockedError(f"Non-canonical numeric IP literal '{host}' is prohibited.")
+
+    if allow_localhost_loopback and host in ("localhost", "127.0.0.1"):
+        if origin.scheme.lower() not in [s.lower() for s in allowed_schemes]:
+            raise SSRFBlockedError(f"Scheme '{origin.scheme}' not allowed.")
+        port = origin.port or (443 if origin.scheme == "https" else 80)
+        try:
+            answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        except OSError as exc:
+            raise SSRFBlockedError("Localhost resolution failed.") from exc
+        addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
+        if not addresses or not all(_unwrap_ip(ip).is_loopback for ip in addresses):
+            raise SSRFBlockedError("Localhost resolved to a non-loopback address.")
+        return origin, origin.copy_with(host=addresses[0]), host
+
+    permitted, reason = is_safe_url(
+        str(origin),
+        allowed_schemes=allowed_schemes,
+        allowed_hosts=allowed_hosts,
+        block_private_ips=False,
+    )
     if not permitted:
         raise SSRFBlockedError(reason)
-    host = origin.raw_host.decode("ascii").rstrip(".")
+
     port = origin.port or (443 if origin.scheme == "https" else 80)
     try:
         answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
@@ -159,19 +214,57 @@ def safe_fetch(
 
     # A numeric URL prevents a second hostname lookup. Keep the original HTTP authority
     # and TLS certificate hostname, including when a virtual host shares the address.
-    destination = origin.copy_with(host=addresses[0])
+    return origin, origin.copy_with(host=addresses[0]), host
+
+
+def safe_fetch_bytes(
+    url: str,
+    *,
+    method: str = "GET",
+    allowed_schemes: Sequence[str] = ("https", "http"),
+    allowed_hosts: Sequence[str] | None = None,
+    allow_localhost_loopback: bool = False,
+    timeout: float = 10.0,
+    headers: Optional[Dict[str, str]] = None,
+    max_response_bytes: int = 1_000_000,
+    content: bytes | None = None,
+    data: Dict[str, str] | None = None,
+    transport: httpx.BaseTransport | None = None,
+    reject_compressed: bool = True,
+) -> tuple[int, bytes, Dict[str, str]]:
+    """Connect only to a validated, DNS-pinned address with strict redirect/size/proxy controls."""
+    origin, destination, host = resolve_and_pin_destination(
+        url,
+        allowed_schemes=allowed_schemes,
+        allowed_hosts=allowed_hosts,
+        allow_localhost_loopback=allow_localhost_loopback,
+    )
     req_headers = httpx.Headers(headers)
     req_headers["Host"] = origin.netloc.decode("ascii")
     req_headers.setdefault("User-Agent", "SecureScan-Verifier/2.0")
-    req_headers["Accept-Encoding"] = "identity"
-    with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+    if reject_compressed:
+        req_headers["Accept-Encoding"] = "identity"
+
+    client_kwargs: dict[str, Any] = {
+        "timeout": timeout,
+        "follow_redirects": False,
+        "trust_env": False,
+    }
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
+    with httpx.Client(**client_kwargs) as client:
         with client.stream(
-            method, destination, headers=req_headers, content=content,
+            method,
+            destination,
+            headers=req_headers,
+            content=content,
+            data=data,
             extensions={"sni_hostname": host},
         ) as response:
             if response.is_redirect:
                 raise SSRFBlockedError("Redirect blocked by outbound request policy.")
-            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            if reject_compressed and response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise SSRFBlockedError("Encoded outbound response rejected.")
             body = bytearray()
             chunks = (response.content,) if response.is_stream_consumed else response.iter_raw(chunk_size=8192)
@@ -179,4 +272,27 @@ def safe_fetch(
                 if len(body) + len(chunk) > max_response_bytes:
                     raise SSRFBlockedError("Outbound response exceeded the configured limit.")
                 body.extend(chunk)
-            return response.status_code, redact_text(body.decode("utf-8", errors="replace")), dict(response.headers)
+            return response.status_code, bytes(body), dict(response.headers)
+
+
+def safe_fetch(
+    url: str,
+    method: str = "GET",
+    allowed_hosts: Sequence[str] | None = None,
+    timeout: float = 10.0,
+    headers: Optional[Dict[str, str]] = None,
+    max_response_bytes: int = 1_000_000,
+    content: bytes | None = None,
+) -> tuple[int, str, Dict[str, str]]:
+    """Connect only to an address returned by this request's policy-checked lookup."""
+    status_code, raw_body, resp_headers = safe_fetch_bytes(
+        url,
+        method=method,
+        allowed_hosts=allowed_hosts,
+        timeout=timeout,
+        headers=headers,
+        max_response_bytes=max_response_bytes,
+        content=content,
+        reject_compressed=True,
+    )
+    return status_code, redact_text(raw_body.decode("utf-8", errors="replace")), resp_headers

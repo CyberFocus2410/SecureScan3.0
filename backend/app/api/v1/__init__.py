@@ -9,6 +9,7 @@ from app.api.v1.dpdp import router as dpdp_router
 from app.api.v1.reports import router as reports_router
 from app.api.v1.admin import router as admin_router
 from app.api.v1.targets import router as targets_router
+from app.api.v1.auth import router as auth_router
 
 api_v1_router = APIRouter()
 api_v1_router.include_router(health_router, tags=["Health"])
@@ -20,3 +21,4 @@ api_v1_router.include_router(dpdp_router)
 api_v1_router.include_router(reports_router)
 api_v1_router.include_router(admin_router)
 api_v1_router.include_router(targets_router)
+api_v1_router.include_router(auth_router)

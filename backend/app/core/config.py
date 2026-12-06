@@ -74,6 +74,24 @@ class Settings(BaseSettings):
     WEBHOOK_ALLOWED_HOSTS: list[str] = []
     ADMIN_TOOLS_TOKEN: str | None = None
 
+    # OpenID Connect (OIDC) Authentication (Phase 02.2)
+    OIDC_ENABLED: bool = False
+    OIDC_PROVIDER_NAME: str = "oidc"
+    OIDC_ISSUER: str | None = None
+    OIDC_CLIENT_ID: str | None = None
+    OIDC_CLIENT_SECRET: str | None = None
+    OIDC_REDIRECT_URI: str | None = None
+    OIDC_ALLOWED_ALGORITHMS: list[str] = ["RS256", "ES256", "PS256"]
+    OIDC_ALLOW_INSECURE_HTTP_LOCALHOST: bool = False
+    OIDC_HTTP_TIMEOUT_SECONDS: float = 5.0
+    OIDC_MAX_RESPONSE_BYTES: int = 262144
+    OIDC_CLOCK_SKEW_SECONDS: int = 60
+    OIDC_JWKS_CACHE_TTL_SECONDS: int = 300
+    OIDC_UNKNOWN_KID_MIN_REFRESH_INTERVAL_SECONDS: int = 30
+    OIDC_AUTH_TRANSACTION_TTL_SECONDS: int = 300
+    OIDC_AUTO_PROVISION_USERS: bool = False
+    OIDC_ALLOWED_RETURN_HOSTS: list[str] = []
+
     # Paths
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent
     POLICY_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "policies"
