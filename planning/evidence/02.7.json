@@ -1,0 +1,23 @@
+{
+  "gate": "02.7",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "adversarial foundation suite",
+      "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m adversarial",
+      "exit": 0,
+      "passed": true,
+      "secs": 37.9,
+      "output_sha256": "807cae0886f5ecddd62c8e5720b04a2faff89760d7767b853a4755341d4748ef",
+      "output_tail": "    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]\n\n.venv\\Lib\\site-packages\\pydantic\\_internal\\_config.py:295\n.venv\\Lib\\site-packages\\pydantic\\_internal\\_config.py:295\n.venv\\Lib\\site-packages\\pydantic\\_internal\\_config.py:295\n.venv\\Lib\\site-packages\\pydantic\\_internal\\_config.py:295\n  C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\.venv\\Lib\\site-packages\\pydantic\\_internal\\_config.py:295: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.10/migration/\n    warnings.warn(DEPRECATION_MESSAGE, DeprecationWarning)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n21 passed, 404 deselected, 5 warnings in 34.26s\nC:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\.venv\\Lib\\site-packages\\pytest_asyncio\\plugin.py:207: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to function scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))"
+    }
+  ],
+  "git": "641b1769df640d87dc3bb8a2cf5c8b34d881b974",
+  "ts": "2026-12-06T23:54:39+0530",
+  "prev_digest": "",
+  "digest": "220290f0890246682fb2027acbdca41c1d0d6997a496ac36af32f78d23034f31"
+}
