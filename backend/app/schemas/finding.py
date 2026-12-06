@@ -63,6 +63,7 @@ class FindingBase(BaseModel):
 
 class FindingStatusUpdate(BaseModel):
     """Payload for finding lifecycle state transitions."""
+    model_config = ConfigDict(extra="forbid")
     status: str = Field(..., description="Target state: open, fixed, accepted-risk, false-positive")
     reason: str | None = Field(None, description="Justification reason (mandatory for accepted-risk and false-positive)")
     expires_at: str | None = Field(None, description="ISO-8601 expiry timestamp for accepted risks")

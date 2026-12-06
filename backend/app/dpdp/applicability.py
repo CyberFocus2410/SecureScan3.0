@@ -1,9 +1,10 @@
 """DPDP Applicability questionnaire and profile management (FR-DPD-01, FR-DPD-10)."""
 from typing import Any, Dict, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DpdpQuestionnaire(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     processes_personal_data: Optional[bool] = None
     in_territory_of_india: Optional[bool] = None
     targeting_data_principals_in_india: Optional[bool] = None

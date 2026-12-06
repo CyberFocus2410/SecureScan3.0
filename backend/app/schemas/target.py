@@ -1,10 +1,11 @@
 """Pydantic schemas for Target Management, Verification, Scope, and Consent (Step 3)."""
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TargetCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     url: str = Field(..., description="Target URL, hostname, or Git repo URL.")
     target_type: str = Field("WEBSITE", description="Target type: WEBSITE, API, REPOSITORY, IP_CIDR, CLOUD_ASSET.")
     name: Optional[str] = Field(None, description="Friendly name for the target.")
@@ -29,6 +30,7 @@ class TargetResponse(BaseModel):
 
 
 class VerificationChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     method: str = Field("DNS_TXT", description="Supported verification method: DNS_TXT.")
 
 
@@ -47,6 +49,7 @@ class VerificationChallengeResponse(BaseModel):
 
 
 class VerifyChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     verification_id: Optional[str] = None
     proof: Optional[Dict[str, Any]] = None
 
@@ -59,6 +62,7 @@ class VerifyChallengeResponse(BaseModel):
 
 
 class ScopeConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     allowed_hosts: Optional[List[str]] = None
     allowed_paths: Optional[List[str]] = None
     excluded_paths: Optional[List[str]] = None
@@ -80,6 +84,7 @@ class ScopeResponse(BaseModel):
 
 
 class ConsentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     user_id: str = Field(..., description="Identity of the consenting party.")
     terms_version: str = Field("2.0", description="Version of Terms of Authorization accepted.")
 

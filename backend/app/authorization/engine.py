@@ -164,6 +164,13 @@ def authorize(
     record_audit: bool = False,
 ) -> AuthorizationDecision:
     """Authoritative default-deny policy evaluation against persisted state."""
+    decision = _authorize_eval(db, request)
+    if record_audit:
+        _record_authz_event(db, decision, decision_label="ALLOW" if decision.allowed else "DENY")
+    return decision
+
+
+def _authorize_eval(db: Session, request: AuthorizationRequest) -> AuthorizationDecision:
     principal = request.principal
     if principal is None or not principal.user_id or not principal.is_active:
         return _deny(request, reason_code="PRINCIPAL_INACTIVE", reason="Principal is missing or inactive.")
@@ -210,7 +217,7 @@ def authorize(
                 proj = db.get(ProjectModel, request.project_id)
                 if proj is None or proj.organization_id != request.organization_id or proj.status != "ACTIVE":
                     return _deny(request, reason_code="PROJECT_SCOPE_MISMATCH_OR_INACTIVE", reason="Invalid project scope.")
-            decision = AuthorizationDecision(
+            return AuthorizationDecision(
                 allowed=True,
                 permission=perm,
                 reason="Authorized for service principal.",
@@ -224,9 +231,6 @@ def authorize(
                 policy_revision=POLICY_REVISION,
                 requires_execution_capability=requires_exec,
             )
-            if record_audit:
-                _record_authz_event(db, decision, decision_label="ALLOW")
-            return decision
 
         if principal.principal_type == PrincipalType.AGENT_PRINCIPAL:
             agent_ceiling = permissions_for_role(RoleKey.AGENT_RESTRICTED.value)
@@ -273,7 +277,7 @@ def authorize(
                     reason="Delegated agent cannot exceed delegator effective permissions.",
                     requires_execution_capability=requires_exec,
                 )
-            decision = AuthorizationDecision(
+            return AuthorizationDecision(
                 allowed=True,
                 permission=perm,
                 reason="Authorized within bounded agent delegation.",
@@ -287,9 +291,6 @@ def authorize(
                 policy_revision=POLICY_REVISION,
                 requires_execution_capability=requires_exec,
             )
-            if record_audit:
-                _record_authz_event(db, decision, decision_label="ALLOW")
-            return decision
 
         # Human user evaluation: verify active user and non-revoked session in DB
         user = db.get(UserModel, principal.user_id)
@@ -326,28 +327,22 @@ def authorize(
             perm=perm,
         )
         if err_code:
-            decision = _deny(
+            return _deny(
                 request,
                 reason_code=err_code,
                 reason=f"Access denied ({err_code}).",
                 requires_execution_capability=requires_exec,
             )
-            if record_audit:
-                _record_authz_event(db, decision, decision_label="DENY")
-            return decision
 
         if perm not in effective_perms:
-            decision = _deny(
+            return _deny(
                 request,
                 reason_code="PERMISSION_DENIED",
                 reason="Principal lacks required permission in scope.",
                 requires_execution_capability=requires_exec,
             )
-            if record_audit:
-                _record_authz_event(db, decision, decision_label="DENY")
-            return decision
 
-        decision = AuthorizationDecision(
+        return AuthorizationDecision(
             allowed=True,
             permission=perm,
             reason="Authorized.",
@@ -361,9 +356,6 @@ def authorize(
             policy_revision=POLICY_REVISION,
             requires_execution_capability=requires_exec,
         )
-        if record_audit:
-            _record_authz_event(db, decision, decision_label="ALLOW")
-        return decision
     except SQLAlchemyError:
         db.rollback()
         return _deny(

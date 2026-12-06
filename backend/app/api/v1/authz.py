@@ -1,7 +1,7 @@
 """Scoped organization & membership governance endpoints (Phase 02.4)."""
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_authenticated_principal, require_csrf_and_origin
@@ -39,6 +39,7 @@ router = APIRouter(prefix="/organizations", tags=["Organizations & RBAC"])
 
 
 class OrgCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(min_length=1, max_length=100)
 
@@ -51,6 +52,7 @@ class OrgResponse(BaseModel):
 
 
 class RoleAssignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     role_key: str = Field(min_length=1, max_length=64)
 
 
@@ -190,6 +192,7 @@ def admin_revoke_org_user_sessions(
 
 
 class ProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(min_length=1, max_length=100)
 
@@ -203,6 +206,7 @@ class ProjectResponse(BaseModel):
 
 
 class LegacyClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     resource_type: str = Field(pattern="^(repository|target|audit)$")
     resource_id: str = Field(min_length=1, max_length=64)
     legacy_session_id: str = Field(min_length=1, max_length=64)
