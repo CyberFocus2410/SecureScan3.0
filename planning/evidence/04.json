@@ -1,0 +1,32 @@
+{
+  "gate": "04",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "evidence engine suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m evidence -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 21.9,
+      "output_sha256": "136f57a37f7cb86da7ded840990f9343745e440b019cf7006c5cf81ec5b903b5",
+      "output_tail": ".................................                                        [100%]\n33 passed, 441 deselected in 13.36s"
+    },
+    {
+      "name": "evidence benchmark (dedupe >= 80%, provenance 100%)",
+      "cmd": ".venv\\Scripts\\python.exe scripts/benchmark_evidence.py",
+      "exit": 0,
+      "passed": true,
+      "secs": 2.1,
+      "output_sha256": "e6a681a802a811393258ba718b35393bd45f1e7264df01f23c7c2678a112c306",
+      "output_tail": "{\n  \"input_findings\": 48,\n  \"deduplicated_findings\": 8,\n  \"duplicate_reduction_ratio\": 0.8333,\n  \"duplicate_reduction_pct\": 83.33,\n  \"provenance_coverage_ratio\": 1.0,\n  \"provenance_coverage_pct\": 100.0,\n  \"schema_validity_ratio\": 1.0,\n  \"schema_validity_pct\": 100.0,\n  \"contradictions_detected\": 1\n}"
+    }
+  ],
+  "git": "4624ffb6664baa7d35e738f754f9eb646c0226ae",
+  "ts": "2026-12-07T01:23:01+0530",
+  "prev_digest": "",
+  "digest": "9fc30937b3fccea2e3a9f0dc6d7f04639559480ed1fcdee73d2cd26412f3db7a"
+}

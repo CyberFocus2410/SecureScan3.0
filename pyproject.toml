@@ -4,4 +4,7 @@ markers = [
     "sandbox_escape: Sandbox escape and containment tests (WO-03)",
     "execution_denial: Execution denial tests for non-active engines (WO-03)",
     "evidence: Universal Evidence Engine tests (WO-04)",
+    "atlas: Repository Intelligence & Atlas tests (WO-05)",
+    "security_engines: Cybersecurity scanner adapter tests (WO-08)",
+    "compliance: DPDP & global compliance tests (WO-11)",
 ]

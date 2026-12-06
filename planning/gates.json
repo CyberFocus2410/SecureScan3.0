@@ -62,6 +62,15 @@
     "04": {"commands": [
       {"name": "evidence engine suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m evidence -p no:cacheprovider -W error", "expect_exit": 0},
       {"name": "evidence benchmark (dedupe >= 80%, provenance 100%)", "cmd": ".venv\\Scripts\\python.exe scripts/benchmark_evidence.py", "expect_exit": 0}
+    ]},
+    "05": {"commands": [
+      {"name": "atlas intelligence suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m atlas -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "08": {"commands": [
+      {"name": "cybersecurity engines suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m security_engines -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "11": {"commands": [
+      {"name": "compliance & DPDP suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m compliance -p no:cacheprovider -W error", "expect_exit": 0}
     ]}
   }
 }
