@@ -1,0 +1,13 @@
+openapi: "3.0.3"
+info:
+  title: Ground Truth API
+  version: "1.0.0"
+paths:
+  /api/orders:
+    post:
+      summary: Create order
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Created

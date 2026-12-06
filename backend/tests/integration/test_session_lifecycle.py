@@ -331,6 +331,8 @@ def test_migration_011_to_012_sqlite_and_postgres(tmp_path):
                 "canonical_findings",
                 "finding_history",
                 "evidence_links",
+                "atlas_nodes",
+                "atlas_edges",
             }
 
             # Safe downgrade when empty

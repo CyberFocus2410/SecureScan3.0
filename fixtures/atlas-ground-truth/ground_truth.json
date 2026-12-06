@@ -1,0 +1,79 @@
+{
+  "expected_languages": ["JSON", "JavaScript", "Python", "YAML"],
+  "expected_frameworks": ["Express", "FastAPI", "SQLAlchemy"],
+  "expected_components": ["app", "app/routes", "root", "web"],
+  "expected_dependencies": [
+    {"ecosystem": "pypi", "package": "fastapi"},
+    {"ecosystem": "pypi", "package": "sqlalchemy"},
+    {"ecosystem": "pypi", "package": "stripe"},
+    {"ecosystem": "npm", "package": "express"},
+    {"ecosystem": "npm", "package": "axios"}
+  ],
+  "expected_routes": [
+    {"method": "GET", "path": "/api/users/{user_id}", "source_file": "app/routes/users.py"},
+    {"method": "POST", "path": "/api/orders", "source_file": "app/routes/orders.py"},
+    {"method": "POST", "path": "/checkout", "source_file": "web/checkout.js"}
+  ],
+  "expected_db_models": [
+    {"model": "UserModel", "table": "users", "source_file": "app/models.py"}
+  ],
+  "expected_auth_boundaries": ["get_current_user"],
+  "expected_external_services": ["api.stripe.com", "stripe", "webhook_url"],
+  "expected_pii_categories": ["email", "phone"],
+  "expected_edges": [
+    {
+      "source_key": "file:app/routes/users.py",
+      "target_key": "component:app/routes",
+      "relation_type": "implements",
+      "label": "observed"
+    },
+    {
+      "source_key": "file:app/routes/users.py",
+      "target_key": "route:GET:/api/users/{user_id}",
+      "relation_type": "exposes",
+      "label": "observed"
+    },
+    {
+      "source_key": "route:GET:/api/users/{user_id}",
+      "target_key": "auth:get_current_user",
+      "relation_type": "protected_by",
+      "label": "observed"
+    },
+    {
+      "source_key": "file:app/models.py",
+      "target_key": "db_model:UserModel",
+      "relation_type": "defines_model",
+      "label": "observed"
+    },
+    {
+      "source_key": "db_model:UserModel",
+      "target_key": "db_table:users",
+      "relation_type": "persists_to",
+      "label": "observed"
+    },
+    {
+      "source_key": "file:app/routes/users.py",
+      "target_key": "file:app/models.py",
+      "relation_type": "imports",
+      "label": "observed"
+    },
+    {
+      "source_key": "component:app/routes",
+      "target_key": "db_model:UserModel",
+      "relation_type": "uses_model",
+      "label": "inferred"
+    },
+    {
+      "source_key": "route:POST:/api/orders",
+      "target_key": "auth:openapi_security_contract",
+      "relation_type": "contradicts",
+      "label": "contradicted"
+    },
+    {
+      "source_key": "file:web/checkout.js",
+      "target_key": "ext:webhook_url",
+      "relation_type": "calls_external",
+      "label": "inferred"
+    }
+  ]
+}

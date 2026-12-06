@@ -400,6 +400,8 @@ def test_migration_012_to_013_sqlite_and_postgres(tmp_path):
                 "canonical_findings",
                 "finding_history",
                 "evidence_links",
+                "atlas_nodes",
+                "atlas_edges",
             }
 
             command.downgrade(config, "012_authenticated_sessions")

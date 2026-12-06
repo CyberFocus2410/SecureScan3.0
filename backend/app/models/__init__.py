@@ -34,6 +34,10 @@ from app.models.evidence import (
     FindingHistoryModel,
     EvidenceLinkModel,
 )
+from app.models.atlas import (
+    AtlasNode,
+    AtlasEdge,
+)
 
 __all__ = [
     "RepositoryModel",
@@ -65,5 +69,7 @@ __all__ = [
     "CanonicalFindingModel",
     "FindingHistoryModel",
     "EvidenceLinkModel",
+    "AtlasNode",
+    "AtlasEdge",
 ]
 
