@@ -1203,6 +1203,8 @@ def test_adversarial_migrations_014_upgrade_downgrade_010_reupgrade_sqlite(tmp_p
             "canonical_findings",
             "finding_history",
             "evidence_links",
+            "atlas_nodes",
+            "atlas_edges",
         }
         assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - tables_015
         for name, table in Base.metadata.tables.items():
