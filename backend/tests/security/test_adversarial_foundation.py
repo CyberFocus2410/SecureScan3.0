@@ -1344,13 +1344,18 @@ def test_adversarial_unhandled_exceptions_masked_no_leakage(tmp_path: Path, monk
 
         monkeypatch.setattr("app.api.v1.authz.bootstrap_organization_with_owner", _boom)
 
-        client = TestClient(fastapi_app, raise_server_exceptions=False)
+        import asyncio
+        async def _call():
+            transport = httpx.ASGITransport(app=fastapi_app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as aclient:
+                return await aclient.post(
+                    "/api/v1/organizations",
+                    json={"name": "Boom", "slug": "boom"},
+                    headers=_cookie_headers(ck, sess.raw_credential, sess.csrf_token),
+                )
+
         ck = session_cookie_name(app_settings)
-        res = client.post(
-            "/api/v1/organizations",
-            json={"name": "Boom", "slug": "boom"},
-            headers=_cookie_headers(ck, sess.raw_credential, sess.csrf_token),
-        )
+        res = asyncio.run(_call())
         assert res.status_code == 500
         body = res.json()
         assert body == {
@@ -1513,60 +1518,66 @@ def test_adversarial_bulk_list_and_remaining_scoped_endpoints_isolated(tmp_path:
         db.commit()
         db.close()
 
-        with TestClient(fastapi_app, raise_server_exceptions=False) as client:
-            ck = session_cookie_name(app_settings)
-            h_a = _cookie_headers(ck, s_a.raw_credential, s_a.csrf_token)
-            h_b = _cookie_headers(ck, s_b.raw_credential, s_b.csrf_token)
+        import asyncio
 
-            # List endpoints never leak other tenant's resources
-            assert all(o["id"] != org_a_id for o in client.get("/api/v1/organizations", headers=h_b).json())
-            assert all(a["id"] != audit_id for a in client.get("/api/v1/audits", headers=h_b).json())
-            assert all(t["id"] != target_id for t in client.get("/api/v1/targets", headers=h_b).json())
-            assert client.get(f"/api/v1/repositories?organization_id={org_a_id}&project_id={proj_a_id}", headers=h_b).status_code == 404
+        async def _run_checks() -> None:
+            transport = httpx.ASGITransport(app=fastapi_app, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                ck = session_cookie_name(app_settings)
+                h_a = _cookie_headers(ck, s_a.raw_credential, s_a.csrf_token)
+                h_b = _cookie_headers(ck, s_b.raw_credential, s_b.csrf_token)
 
-            # Remaining scoped endpoints reject cross-tenant B
-            for method, path, body in [
-                ("GET", f"/api/v1/audits/{audit_id}/compare?base_audit_id={audit_b_id}", None),
-                ("GET", f"/api/v1/audits/{audit_id}/security/controls", None),
-                ("GET", f"/api/v1/audits/{audit_id}/security/coverage", None),
-                ("GET", f"/api/v1/audits/{audit_id}/remediations", None),
-                ("GET", f"/api/v1/audits/{audit_id}/dpdp/controls", None),
-                ("GET", f"/api/v1/audits/{audit_id}/dpdp/data-flows", None),
-                ("GET", f"/api/v1/audits/{audit_id}/dpdp/readiness", None),
-                ("GET", f"/api/v1/audits/{audit_id}/legal-exposure", None),
-                ("POST", f"/api/v1/audits/{audit_id}/dpdp/profile", {"processes_personal_data": True}),
-                ("POST", f"/api/v1/findings/{finding_id}/explain", {}),
-                ("POST", f"/api/v1/findings/{finding_id}/create-pr", {}),
-            ]:
-                r = client.request(method, path, json=body, headers=h_b)
-                assert r.status_code in (403, 404), f"Cross-tenant {method} {path} returned {r.status_code}"
+                # List endpoints never leak other tenant's resources
+                assert all(o["id"] != org_a_id for o in (await client.get("/api/v1/organizations", headers=h_b)).json())
+                assert all(a["id"] != audit_id for a in (await client.get("/api/v1/audits", headers=h_b)).json())
+                assert all(t["id"] != target_id for t in (await client.get("/api/v1/targets", headers=h_b)).json())
+                assert (await client.get(f"/api/v1/repositories?organization_id={org_a_id}&project_id={proj_a_id}", headers=h_b)).status_code == 404
 
-            # DpdpQuestionnaire extra="forbid"
-            r_extra = client.post(
-                f"/api/v1/audits/{audit_id}/dpdp/profile",
-                json={"processes_personal_data": True, "injected_admin": True},
-                headers=h_a,
-            )
-            assert r_extra.status_code == 422
+                # Remaining scoped endpoints reject cross-tenant B
+                for method, path, body in [
+                    ("GET", f"/api/v1/audits/{audit_id}/compare?base_audit_id={audit_b_id}", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/security/controls", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/security/coverage", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/remediations", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/dpdp/controls", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/dpdp/data-flows", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/dpdp/readiness", None),
+                    ("GET", f"/api/v1/audits/{audit_id}/legal-exposure", None),
+                    ("POST", f"/api/v1/audits/{audit_id}/dpdp/profile", {"processes_personal_data": True}),
+                    ("POST", f"/api/v1/findings/{finding_id}/explain", {}),
+                    ("POST", f"/api/v1/findings/{finding_id}/create-pr", {}),
+                ]:
+                    r = await client.request(method, path, json=body, headers=h_b)
+                    assert r.status_code in (403, 404), f"Cross-tenant {method} {path} returned {r.status_code}"
 
-            # Report path traversal blocked even for owner
-            r_trav = client.get(f"/api/v1/reports/{report_id}/download", headers=h_a)
-            assert r_trav.status_code in (403, 404)
+                # DpdpQuestionnaire extra="forbid"
+                r_extra = await client.post(
+                    f"/api/v1/audits/{audit_id}/dpdp/profile",
+                    json={"processes_personal_data": True, "injected_admin": True},
+                    headers=h_a,
+                )
+                assert r_extra.status_code == 422
 
-            # Legacy claim existence oracle eliminated: claimed-by-other-tenant == nonexistent UUID (both 404)
-            r_claimed = client.post(
-                f"/api/v1/organizations/{org_b_id}/projects/{proj_b_id}/legacy/claim",
-                json={"resource_type": "audit", "resource_id": audit_id, "legacy_session_id": "legacy-s"},
-                headers=h_b,
-            )
-            r_missing = client.post(
-                f"/api/v1/organizations/{org_b_id}/projects/{proj_b_id}/legacy/claim",
-                json={"resource_type": "audit", "resource_id": str(uuid.uuid4()), "legacy_session_id": "legacy-s"},
-                headers=h_b,
-            )
-            assert r_claimed.status_code == 404
-            assert r_missing.status_code == 404
-            assert r_claimed.json() == r_missing.json()
+                # Report path traversal blocked even for owner
+                r_trav = await client.get(f"/api/v1/reports/{report_id}/download", headers=h_a)
+                assert r_trav.status_code in (403, 404)
+
+                # Legacy claim existence oracle eliminated: claimed-by-other-tenant == nonexistent UUID (both 404)
+                r_claimed = await client.post(
+                    f"/api/v1/organizations/{org_b_id}/projects/{proj_b_id}/legacy/claim",
+                    json={"resource_type": "audit", "resource_id": audit_id, "legacy_session_id": "legacy-s"},
+                    headers=h_b,
+                )
+                r_missing = await client.post(
+                    f"/api/v1/organizations/{org_b_id}/projects/{proj_b_id}/legacy/claim",
+                    json={"resource_type": "audit", "resource_id": str(uuid.uuid4()), "legacy_session_id": "legacy-s"},
+                    headers=h_b,
+                )
+                assert r_claimed.status_code == 404
+                assert r_missing.status_code == 404
+                assert r_claimed.json() == r_missing.json()
+
+        asyncio.run(_run_checks())
     finally:
         fastapi_app.dependency_overrides.clear()
         engine.dispose()

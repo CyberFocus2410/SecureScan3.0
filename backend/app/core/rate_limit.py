@@ -1,9 +1,9 @@
 """Rate limiting middleware and IP/Session throttling (Playbook §16)."""
 import time
 from collections import defaultdict
-from fastapi import Request, status
+from fastapi import status
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import settings
 from app.core.errors import ErrorCode
@@ -51,25 +51,33 @@ auth_limiter = RateLimiter(
 )
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """FastAPI middleware enforcing global IP and session rate limits."""
+class RateLimitMiddleware:
+    """Pure ASGI middleware enforcing global IP and session rate limits."""
     EXEMPT_PREFIXES = ("/docs", "/redoc", "/openapi.json", "/api/v1/health", "/static")
 
-    async def dispatch(self, request: Request, call_next):
-        if not settings.RATE_LIMIT_ENABLED or request.url.path in ("/", "") or any(request.url.path.startswith(p) for p in self.EXEMPT_PREFIXES):
-            return await call_next(request)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-        # Use the client address supplied by the ASGI server.
-        client_ip = request.client.host if request.client else "127.0.0.1"
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
+        path = scope.get("path", "")
+        if not settings.RATE_LIMIT_ENABLED or path in ("/", "") or any(path.startswith(p) for p in self.EXEMPT_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+
+        client = scope.get("client")
+        client_ip = client[0] if client else "127.0.0.1"
         key = f"ip:{client_ip}"
-        is_auth_path = request.url.path.startswith("/api/v1/auth/")
+        is_auth_path = path.startswith("/api/v1/auth/")
         active_limiter = auth_limiter if is_auth_path else limiter
         active_key = f"auth:{key}" if is_auth_path else key
 
         is_limited, retry_after = active_limiter.is_rate_limited(active_key)
         if is_limited:
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
                     "error": {
@@ -84,6 +92,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     "X-RateLimit-Remaining": "0"
                 }
             )
+            await response(scope, receive, send)
+            return
 
-        response = await call_next(request)
-        return response
+        await self.app(scope, receive, send)
