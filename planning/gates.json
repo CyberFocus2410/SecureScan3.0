@@ -34,7 +34,7 @@
   "phases": {
     "00": {
       "commands": [
-        {"name": "alembic single head", "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output(['..\\\\.venv\\\\Scripts\\\\alembic.exe', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"", "expect_exit": 0},
+        {"name": "alembic single head", "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output([sys.executable, '-m', 'alembic', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"", "expect_exit": 0},
         {"name": "backend tests collect", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests --collect-only -q", "expect_exit": 0},
         {"name": "frontend typecheck", "cmd": "cd frontend && npx tsc --noEmit", "expect_exit": 0},
         {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
