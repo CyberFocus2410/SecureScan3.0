@@ -3,4 +3,5 @@ markers = [
     "adversarial: Adversarial security verification tests (WO-02.7+)",
     "sandbox_escape: Sandbox escape and containment tests (WO-03)",
     "execution_denial: Execution denial tests for non-active engines (WO-03)",
+    "evidence: Universal Evidence Engine tests (WO-04)",
 ]

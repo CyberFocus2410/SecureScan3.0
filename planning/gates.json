@@ -56,8 +56,12 @@
       {"name": "migrations up/down", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_migrations.py -q -p no:cacheprovider -W error", "expect_exit": 0}
     ]},
     "03": {"commands": [
-      {"name": "sandbox escape suite", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m sandbox_escape", "expect_exit": 0},
-      {"name": "execution denial for non-active engines", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m execution_denial", "expect_exit": 0}
+      {"name": "sandbox escape suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m sandbox_escape -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "execution denial for non-active engines", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m execution_denial -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "04": {"commands": [
+      {"name": "evidence engine suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m evidence -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "evidence benchmark (dedupe >= 80%, provenance 100%)", "cmd": ".venv\\Scripts\\python.exe scripts/benchmark_evidence.py", "expect_exit": 0}
     ]}
   }
 }
