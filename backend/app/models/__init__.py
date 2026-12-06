@@ -15,6 +15,14 @@ from app.models.models import (
     ReportArtifactModel,
     AuditEventModel
 )
+from app.models.platform import (
+    UserModel,
+    ExternalIdentityModel,
+    OrganizationModel,
+    OrganizationMembershipModel,
+    ProjectModel,
+    ProjectMembershipModel,
+)
 
 __all__ = [
     "RepositoryModel",
@@ -30,6 +38,12 @@ __all__ = [
     "PenaltyCategoryModel",
     "RemediationActionModel",
     "ReportArtifactModel",
-    "AuditEventModel"
+    "AuditEventModel",
+    "UserModel",
+    "ExternalIdentityModel",
+    "OrganizationModel",
+    "OrganizationMembershipModel",
+    "ProjectModel",
+    "ProjectMembershipModel",
 ]
 
