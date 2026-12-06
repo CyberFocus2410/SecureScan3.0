@@ -322,3 +322,37 @@ class SessionAuditEventModel(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     session = relationship("AuthenticatedSessionModel", back_populates="audit_events")
+
+
+class AuthorizationAuditEventModel(Base):
+    """Security-sensitive authorization, role-change, and admin revocation audit log."""
+
+    __tablename__ = "authorization_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('ALLOW', 'DENY', 'ROLE_CHANGE', 'REVOCATION')",
+            name="ck_authz_audit_events_decision",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    actor_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    principal_type = Column(String(32), nullable=False)
+    organization_id = Column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    project_id = Column(
+        String(36),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    permission = Column(String(64), nullable=False)
+    resource_type = Column(String(64), nullable=True)
+    resource_id = Column(String(64), nullable=True)
+    decision = Column(String(16), nullable=False)
+    reason_code = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

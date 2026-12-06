@@ -10,10 +10,17 @@ from app.authorization.interfaces import (
     AgentCapabilityReference,
     AuthenticatedPrincipal,
     AuthorizationDecision,
+    AuthorizationRequest,
     OrganizationContext,
     ProjectContext,
     ServicePrincipal,
     SessionReference,
+)
+from app.authorization.engine import (
+    AuthorizationDeniedError,
+    POLICY_REVISION,
+    authorize,
+    require_authorized,
 )
 
 __all__ = [
@@ -25,8 +32,13 @@ __all__ = [
     "AgentCapabilityReference",
     "AuthenticatedPrincipal",
     "AuthorizationDecision",
+    "AuthorizationRequest",
     "OrganizationContext",
     "ProjectContext",
     "ServicePrincipal",
     "SessionReference",
+    "AuthorizationDeniedError",
+    "POLICY_REVISION",
+    "authorize",
+    "require_authorized",
 ]

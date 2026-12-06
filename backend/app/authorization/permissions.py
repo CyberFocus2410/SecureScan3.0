@@ -117,3 +117,55 @@ def permissions_for_role(role_key: str) -> frozenset[Permission]:
         return ROLE_PERMISSION_CATALOG[RoleKey(role_key)]
     except ValueError:
         return frozenset()
+
+
+HUMAN_ROLE_KEYS: frozenset[RoleKey] = frozenset({
+    RoleKey.ORG_OWNER,
+    RoleKey.ORG_ADMIN,
+    RoleKey.SECURITY_ENGINEER,
+    RoleKey.DEVELOPER,
+    RoleKey.AUDITOR,
+    RoleKey.VIEWER,
+})
+
+NON_HUMAN_ROLE_KEYS: frozenset[RoleKey] = frozenset({
+    RoleKey.SERVICE_WORKER,
+    RoleKey.AGENT_RESTRICTED,
+})
+
+ORG_SCOPED_PERMISSIONS: frozenset[Permission] = frozenset({
+    Permission.ORG_READ,
+    Permission.ORG_ADMIN,
+    Permission.MEMBERSHIP_MANAGE,
+    Permission.CREDENTIAL_ADMIN,
+    Permission.INTEGRATION_ADMIN,
+    Permission.AUDIT_LOG_READ,
+})
+
+PROJECT_SCOPED_PERMISSIONS: frozenset[Permission] = frozenset({
+    Permission.PROJECT_READ,
+    Permission.PROJECT_ADMIN,
+    Permission.REPOSITORY_READ,
+    Permission.REPOSITORY_INGEST,
+    Permission.ASSESSMENT_READ,
+    Permission.ASSESSMENT_EXECUTE,
+    Permission.EVIDENCE_READ,
+    Permission.EVIDENCE_EXPORT,
+    Permission.REPORT_READ,
+    Permission.REMEDIATION_PROPOSE,
+    Permission.REMEDIATION_APPROVE,
+})
+
+# Org owners/admins can govern project lifecycle & memberships in their own org,
+# but operational project permissions (repos, assessments, evidence, remediation)
+# require explicit ProjectMembershipModel assignment.
+ORG_GOVERNANCE_PROJECT_PERMISSIONS: frozenset[Permission] = frozenset({
+    Permission.PROJECT_READ,
+    Permission.PROJECT_ADMIN,
+    Permission.MEMBERSHIP_MANAGE,
+})
+
+EXECUTION_GATED_PERMISSIONS: frozenset[Permission] = frozenset({
+    Permission.ASSESSMENT_EXECUTE,
+    Permission.REPOSITORY_INGEST,
+})

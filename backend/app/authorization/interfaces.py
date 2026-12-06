@@ -56,15 +56,34 @@ class ProjectContext:
 
 
 @dataclass(frozen=True)
+class AuthorizationRequest:
+    """Typed authorization evaluation request."""
+
+    principal: AuthenticatedPrincipal
+    permission: Permission | str
+    organization_id: Optional[str] = None
+    project_id: Optional[str] = None
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    delegated_permissions: Optional[frozenset[Permission]] = None
+    delegator_user_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class AuthorizationDecision:
     """Result of evaluating a principal, permission, and target context."""
 
     allowed: bool
-    permission: Permission
+    permission: Permission | str
     reason: str
     principal_id: str
+    principal_type: PrincipalType = PrincipalType.HUMAN_USER
     organization_id: Optional[str] = None
     project_id: Optional[str] = None
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    reason_code: str = "DENIED"
+    policy_revision: str = "02.4"
     requires_execution_capability: bool = False
 
 

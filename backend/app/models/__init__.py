@@ -25,6 +25,7 @@ from app.models.platform import (
     OidcAuthTransactionModel,
     AuthenticatedSessionModel,
     SessionAuditEventModel,
+    AuthorizationAuditEventModel,
 )
 
 __all__ = [
@@ -51,5 +52,6 @@ __all__ = [
     "OidcAuthTransactionModel",
     "AuthenticatedSessionModel",
     "SessionAuditEventModel",
+    "AuthorizationAuditEventModel",
 ]
 
