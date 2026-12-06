@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-06
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-02.6 (L1 + L7)
-- Last green SHA: d3d96b4       Evidence digest: 2b57574c11a2
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-02.7 (QA)
+- Last green SHA: ac738a6       Evidence digest: ff89df2509c9
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 398 |
-| Passed | 374 | 376 | 376 |
+| Collected | 396 | 398 | 404 |
+| Passed | 374 | 376 | 382 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | target 0 by WO-02.8 |
@@ -20,7 +20,7 @@
 | WO | Title | Status | Branch | Checkpoint SHA | Reviewer | Evidence file |
 |---|---|---|---|---|---|---|
 | 00 | Ground truth, claims audit, issue sweep | VERIFIED | feature/phase02-platform-foundation | d3d96b4 | qa-reviewer | planning/evidence/00.json |
-| 02.6 | API + frontend integration | NOT_STARTED | | | | |
+| 02.6 | API + frontend integration | VERIFIED | wo/02.6-api-frontend-integration | ac738a6 | qa-reviewer | planning/evidence/02.6.json |
 | 02.7 | Adversarial foundation verification | NOT_STARTED | | | | |
 | 02.8 | Foundation acceptance | NOT_STARTED | | | | |
 | 03 | Secure execution infrastructure | NOT_STARTED | | | | |
@@ -55,7 +55,8 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Start WO-02.6 (API and frontend integration).
+Start WO-02.7 (Adversarial foundation verification — QA lane).
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
+2026-12-06 | 02.6 | OpenAPI TS contracts, route-inventory 401/CSRF tests, audit-logs & scoped repos API/UI, Playwright+mock OIDC+axe e2e | 382 passed / 22 deferred | ac738a6 (evidence: ff89df2509c9)
