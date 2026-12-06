@@ -1,0 +1,20 @@
+{
+  "gate": "baseline",
+  "ok": true,
+  "exit": 0,
+  "counts": {
+    "passed": 376,
+    "failed": 0,
+    "skipped": 22,
+    "deselected": 0,
+    "xfailed": 0,
+    "xpassed": 0,
+    "errors": 0,
+    "warnings": 12
+  },
+  "problems": [],
+  "output_sha256": "462df8ac637dc127b87a37c228c593efb21f5f46c67f2ffc2730c4b71db23872",
+  "git": "d3d96b44107c5f1d55b6127776cec1ff49d37339",
+  "secs": 267.7,
+  "ts": "2026-12-06T22:16:18+0530"
+}

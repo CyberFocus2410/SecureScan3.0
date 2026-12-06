@@ -2,8 +2,8 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-06
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-00 (QA)
-- Last green SHA: fbf00d2       Evidence digest: pending WO-00 gate
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-02.6 (L1 + L7)
+- Last green SHA: d3d96b4       Evidence digest: 2b57574c11a2
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
@@ -19,7 +19,7 @@
 ## Work order ledger
 | WO | Title | Status | Branch | Checkpoint SHA | Reviewer | Evidence file |
 |---|---|---|---|---|---|---|
-| 00 | Ground truth, claims audit, issue sweep | IN_PROGRESS | feature/phase02-platform-foundation | | | |
+| 00 | Ground truth, claims audit, issue sweep | VERIFIED | feature/phase02-platform-foundation | d3d96b4 | qa-reviewer | planning/evidence/00.json |
 | 02.6 | API + frontend integration | NOT_STARTED | | | | |
 | 02.7 | Adversarial foundation verification | NOT_STARTED | | | | |
 | 02.8 | Foundation acceptance | NOT_STARTED | | | | |
@@ -55,7 +55,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Complete independent review for WO-00 (`planning/reviews/00.md`), run `gate_check.py phase 00`, then start WO-02.6.
+Start WO-02.6 (API and frontend integration).
 
 ## Session log (append-only, one line per checkpoint)
-(date | WO | what changed | tests passed/deferred | SHA)
+2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
