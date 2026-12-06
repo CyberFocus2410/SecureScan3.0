@@ -3,6 +3,11 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Request, status, HTTPException
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.engine import AuthorizationDeniedError, require_authorized
+from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationRequest
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import apply_tenant_scope_filter, authorize_target_access
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.errors import (
@@ -54,10 +59,41 @@ def _get_target_for_session(db: Session, target_id: str, session_id: str) -> Tar
 @router.post("", response_model=TargetResponse, status_code=status.HTTP_201_CREATED)
 def create_target(
     payload: TargetCreate,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Register a new target with SSRF and private-network checks (ADR-002, Step 3)."""
+    if principal is not None:
+        if not payload.organization_id or not payload.project_id:
+            raise HTTPException(status_code=400, detail="organization_id and project_id are required for authenticated target creation.")
+        try:
+            require_authorized(
+                db,
+                AuthorizationRequest(
+                    principal=principal,
+                    permission=Permission.PROJECT_ADMIN,
+                    organization_id=payload.organization_id,
+                    project_id=payload.project_id,
+                    resource_type="target",
+                ),
+                not_found_on_deny=True,
+            )
+        except AuthorizationDeniedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+        target = register_target(
+            db=db,
+            session_id=f"tenant:{payload.project_id}",
+            url=payload.url,
+            target_type=payload.target_type,
+            name=payload.name,
+        )
+        target.organization_id = payload.organization_id
+        target.project_id = payload.project_id
+        db.commit()
+        db.refresh(target)
+        return target
+
     return register_target(
         db=db,
         session_id=session_id,
@@ -69,34 +105,42 @@ def create_target(
 
 @router.get("", response_model=List[TargetResponse])
 def list_targets(
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """List all registered targets for the current session."""
+    """List all registered targets for the current tenant scope or legacy session."""
+    if principal is not None:
+        return apply_tenant_scope_filter(
+            db.query(TargetModel), TargetModel, db, principal, Permission.PROJECT_READ
+        ).order_by(TargetModel.created_at.desc()).all()
     return db.query(TargetModel).filter(
-        TargetModel.session_id == session_id
+        TargetModel.organization_id.is_(None),
+        TargetModel.session_id == session_id,
     ).order_by(TargetModel.created_at.desc()).all()
 
 
 @router.get("/{target_id}", response_model=TargetResponse)
 def get_target(
     target_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """Retrieve target details for current session."""
-    return _get_target_for_session(db, target_id, session_id)
+    """Retrieve target details for current tenant scope or legacy session."""
+    return authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_READ)
 
 
 @router.post("/{target_id}/challenges", response_model=VerificationChallengeResponse, status_code=status.HTTP_201_CREATED)
 def request_verification_challenge(
     target_id: str,
     payload: VerificationChallengeRequest,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Generate a 30-day DNS TXT verification challenge."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
     return create_verification_challenge(
         db=db,
         target_id=target_id,
@@ -108,11 +152,12 @@ def request_verification_challenge(
 def verify_target(
     target_id: str,
     payload: VerifyChallengeRequest,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Attempt ownership verification for a target."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
     verified = verify_target_ownership(
         db=db,
         target_id=target_id,
@@ -138,11 +183,12 @@ def verify_target(
 def set_target_scope(
     target_id: str,
     payload: ScopeConfigRequest,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Configure allowed/excluded URL paths, crawl limits, and rate limits."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
     return configure_scan_scope(
         db=db,
         target_id=target_id,
@@ -157,11 +203,12 @@ def set_target_scope(
 @router.get("/{target_id}/scope", response_model=Optional[ScopeResponse])
 def get_target_scope(
     target_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Get the active scope configuration for a target."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_READ)
     scope = db.query(ScanScopeModel).filter(ScanScopeModel.target_id == target_id).first()
     return scope
 
@@ -171,11 +218,12 @@ def record_consent(
     target_id: str,
     payload: ConsentRequest,
     request: Request,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Record immutable legal consent before scan execution."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
     client_ip = request.client.host if request.client else "127.0.0.1"
     return record_scan_consent(
         db=db,
@@ -189,11 +237,12 @@ def record_consent(
 @router.get("/{target_id}/consent", response_model=List[ConsentResponse])
 def list_consent_records(
     target_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve recorded consent records for a target."""
-    _get_target_for_session(db, target_id, session_id)
+    authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_READ)
     return db.query(ConsentRecordModel).filter(
         ConsentRecordModel.target_id == target_id
     ).order_by(ConsentRecordModel.accepted_at.desc()).all()

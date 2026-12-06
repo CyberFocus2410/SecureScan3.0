@@ -4,6 +4,10 @@ from fastapi import APIRouter, Depends, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.interfaces import AuthenticatedPrincipal
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import authorize_audit_access, authorize_report_access
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.errors import AuditNotFoundError, UnauthorizedSessionError
@@ -25,6 +29,7 @@ router = APIRouter(tags=["Reports"])
 def request_report_generation(
     audit_id: str,
     payload: ReportCreateRequest,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -32,10 +37,11 @@ def request_report_generation(
     Generate an auditor-grade report artifact (PDF or JSON).
     Returns 202 Accepted with the report identifier.
     """
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_EXPORT)
     report = create_or_run_report(
         audit_id=audit_id,
         format_str=payload.format,
-        session_id=session_id,
+        session_id=audit.session_id,
         db=db
     )
     return {
@@ -48,11 +54,13 @@ def request_report_generation(
 @router.get("/reports/{report_id}", response_model=ReportResponse)
 def get_report_status(
     report_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve metadata, status, and download URL for a generated report."""
-    report, _, _ = get_report_artifact(report_id=report_id, session_id=session_id, db=db)
+    _, audit = authorize_report_access(db, report_id=report_id, principal=principal, session_id=session_id, permission=Permission.REPORT_READ)
+    report, _, _ = get_report_artifact(report_id=report_id, session_id=audit.session_id, db=db)
     return ReportResponse(
         id=report.id,
         audit_id=report.audit_id,
@@ -68,14 +76,16 @@ def get_report_status(
 @router.get("/reports/{report_id}/download")
 def download_report(
     report_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """
     Download the generated report artifact.
-    Enforces session capability ID and safe filename.
+    Enforces tenant/project or legacy session capability ID and safe filename.
     """
-    report, file_path, filename = get_report_artifact(report_id=report_id, session_id=session_id, db=db)
+    _, audit = authorize_report_access(db, report_id=report_id, principal=principal, session_id=session_id, permission=Permission.REPORT_READ)
+    report, file_path, filename = get_report_artifact(report_id=report_id, session_id=audit.session_id, db=db)
     media_type = "application/pdf" if report.format == "pdf" else "application/json"
 
     return FileResponse(
@@ -90,12 +100,8 @@ def download_report(
     )
 
 
-def _export_sbom(db, audit_id, session_id, response, generate):
-    audit = db.get(AuditModel, audit_id)
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+def _export_sbom(db, audit_id, principal, session_id, response, generate):
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_EXPORT)
 
     repo = db.get(RepositoryModel, audit.repository_id)
     components = [
@@ -132,32 +138,33 @@ def _export_sbom(db, audit_id, session_id, response, generate):
 
 @router.get("/audits/{audit_id}/sbom/cyclonedx")
 def get_cyclonedx_sbom(
-    audit_id: str, response: Response, session_id: str = Depends(get_session_id),
+    audit_id: str, response: Response,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
+    session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
 ):
-    return _export_sbom(db, audit_id, session_id, response, generate_cyclonedx_1_6_json)
+    return _export_sbom(db, audit_id, principal, session_id, response, generate_cyclonedx_1_6_json)
 
 
 @router.get("/audits/{audit_id}/sbom/spdx")
 def get_spdx_sbom(
-    audit_id: str, response: Response, session_id: str = Depends(get_session_id),
+    audit_id: str, response: Response,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
+    session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
 ):
-    return _export_sbom(db, audit_id, session_id, response, generate_spdx_2_3_json)
+    return _export_sbom(db, audit_id, principal, session_id, response, generate_spdx_2_3_json)
 
 
 @router.get("/audits/{audit_id}/sarif")
 def get_sarif_export(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Export standard OASIS SARIF 2.1.0 JSON representation for GitHub Code Scanning."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_EXPORT)
 
     sarif_str = generate_sarif_report(audit_id=audit_id, db=db)
     return Response(content=sarif_str, media_type="application/sarif+json")
@@ -166,15 +173,12 @@ def get_sarif_export(
 @router.get("/audits/{audit_id}/markdown")
 def get_markdown_export(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Export comprehensive Developer Markdown audit report."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.REPORT_READ)
 
     md_str = generate_markdown_report(audit_id=audit_id, db=db)
     return Response(content=md_str, media_type="text/markdown")
@@ -184,15 +188,12 @@ def get_markdown_export(
 def get_fix_pack_export(
     audit_id: str,
     format: str = "json",
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Export self-contained remediation Fix Pack (checklist, diffs, agent prompts)."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_EXPORT)
 
     repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
     target_name = repo.canonical_url if repo else "target"

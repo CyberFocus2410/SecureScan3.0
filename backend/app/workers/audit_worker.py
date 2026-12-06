@@ -141,11 +141,34 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             return
 
         denial = None
-        if execution_capabilities()["static"] != "AVAILABLE":
+        if audit.organization_id is not None or audit.project_id is not None:
+            from app.models.platform import OrganizationModel, ProjectModel
+            from app.models.models import TargetModel
+
+            org = db.get(OrganizationModel, audit.organization_id) if audit.organization_id else None
+            proj = db.get(ProjectModel, audit.project_id) if audit.project_id else None
+            repo_row = db.get(RepositoryModel, audit.repository_id)
+            target_row = db.get(TargetModel, audit.target_id) if audit.target_id else None
+            if (
+                org is None
+                or org.status != "ACTIVE"
+                or proj is None
+                or proj.status != "ACTIVE"
+                or proj.organization_id != audit.organization_id
+                or repo_row is None
+                or repo_row.organization_id != audit.organization_id
+                or repo_row.project_id != audit.project_id
+                or (
+                    target_row is not None
+                    and (target_row.organization_id != audit.organization_id or target_row.project_id != audit.project_id)
+                )
+            ):
+                denial = "Tenant or project worker ownership validation failed."
+        if denial is None and execution_capabilities()["static"] != "AVAILABLE":
             denial = UNAVAILABLE_MESSAGE
-        elif audit.target_id or "DAST" in (audit.scopes or []):
+        elif denial is None and (audit.target_id or "DAST" in (audit.scopes or [])):
             denial = "Dynamic assessment is unavailable."
-        elif not db.get(RepositoryAccessModel, (audit.repository_id, audit.session_id)):
+        elif denial is None and audit.organization_id is None and not db.get(RepositoryAccessModel, (audit.repository_id, audit.session_id)):
             denial = "Assessment authorization is unavailable."
         if denial:
             rejected = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({

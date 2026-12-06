@@ -10,12 +10,16 @@ from app.schemas.enums import AuditStatus, AuditScope
 class RepositoryCreate(BaseModel):
     github_url: HttpUrl
     branch: str = "main"
+    organization_id: str | None = None
+    project_id: str | None = None
 
     model_config = ConfigDict(extra="forbid")
 
 
 class Repository(BaseModel):
     id: UUID = Field(default_factory=uuid4)
+    organization_id: str | None = None
+    project_id: str | None = None
     github_owner: str
     github_repo: str
     canonical_url: str
@@ -32,6 +36,8 @@ class AuditCreate(BaseModel):
     scopes: list[AuditScope] = [AuditScope.SECURITY, AuditScope.DPDP]
     commit_sha: str | None = None
     target_id: str | None = None
+    organization_id: str | None = None
+    project_id: str | None = None
 
     model_config = ConfigDict(extra="forbid")
 

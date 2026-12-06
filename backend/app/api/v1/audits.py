@@ -5,6 +5,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.engine import AuthorizationDeniedError, require_authorized
+from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationRequest
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import (
+    apply_tenant_scope_filter,
+    authorize_audit_access,
+    authorize_repository_access,
+    authorize_target_access,
+)
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.config import settings
@@ -14,7 +24,7 @@ from app.core.errors import (
     AuditNotFoundError,
     UnauthorizedSessionError
 )
-from app.models.models import RepositoryAccessModel, AuditModel, RepositoryModel, AuditEventModel, FindingModel
+from app.models.models import RepositoryAccessModel, AuditModel, RepositoryModel, AuditEventModel, FindingModel, TargetModel
 from app.schemas.audit import Audit, AuditCreate, AuditEvent, MandatoryCoverage
 from app.workers.audit_worker import (
     check_session_quotas_and_dedupe,
@@ -34,19 +44,50 @@ router = APIRouter(prefix="/audits", tags=["Audits"])
 
 @router.get("")
 def list_session_audits(
+    q: Optional[str] = Query(default=None, max_length=120),
+    organization_id: Optional[str] = Query(default=None),
+    project_id: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """List all audits belonging to the active session."""
-    audits = db.query(AuditModel).filter(
-        AuditModel.session_id == session_id
-    ).order_by(AuditModel.created_at.desc()).all()
+    """List all audits belonging to the authorized tenant scope or legacy session."""
+    if principal is not None:
+        query = apply_tenant_scope_filter(db.query(AuditModel), AuditModel, db, principal, Permission.ASSESSMENT_READ)
+        if organization_id:
+            query = query.filter(AuditModel.organization_id == organization_id)
+        if project_id:
+            query = query.filter(AuditModel.project_id == project_id)
+        if q:
+            like = f"%{q.strip()}%"
+            query = query.join(RepositoryModel, RepositoryModel.id == AuditModel.repository_id).filter(
+                RepositoryModel.canonical_url.ilike(like)
+            )
+        audits = query.order_by(AuditModel.created_at.desc()).all()
+    else:
+        audits = (
+            db.query(AuditModel)
+            .join(RepositoryModel, RepositoryModel.id == AuditModel.repository_id)
+            .outerjoin(TargetModel, TargetModel.id == AuditModel.target_id)
+            .filter(
+                AuditModel.organization_id.is_(None),
+                AuditModel.project_id.is_(None),
+                AuditModel.session_id == session_id,
+                RepositoryModel.organization_id.is_(None),
+                RepositoryModel.project_id.is_(None),
+                (AuditModel.target_id.is_(None)) | (TargetModel.organization_id.is_(None)),
+            )
+            .order_by(AuditModel.created_at.desc())
+            .all()
+        )
 
     res = []
     for a in audits:
         repo = db.query(RepositoryModel).filter(RepositoryModel.id == a.repository_id).first()
         res.append({
             "id": a.id,
+            "organization_id": a.organization_id,
+            "project_id": a.project_id,
             "repository_id": a.repository_id,
             "target_url": repo.canonical_url if repo else (repo.github_repo if repo else "Target"),
             "commit_sha": a.commit_sha,
@@ -65,27 +106,53 @@ def list_session_audits(
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def start_audit(
     payload: AuditCreate,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """
     Queue a new audit for the specified repository (FR-AUD-01, D-11).
-    Enforces per-session quotas and deduplication.
+    Enforces tenant/project isolation or legacy per-session quotas and deduplication.
     """
-    repo = db.query(RepositoryModel).filter(
-        RepositoryModel.id == str(payload.repository_id)
-    ).first()
+    repo = authorize_repository_access(
+        db,
+        repo_id=str(payload.repository_id),
+        principal=principal,
+        session_id=session_id,
+        permission=Permission.REPOSITORY_READ,
+    )
 
-    if not repo:
-        raise RepoNotFoundError(f"Repository ID '{payload.repository_id}' does not exist.")
-
-    if not db.get(RepositoryAccessModel, (repo.id, session_id)):
-        raise UnauthorizedSessionError("Unauthorized session access to repository.")
+    if principal is not None:
+        if payload.organization_id and payload.organization_id != repo.organization_id:
+            raise HTTPException(status_code=404, detail="Resource not found.")
+        if payload.project_id and payload.project_id != repo.project_id:
+            raise HTTPException(status_code=404, detail="Resource not found.")
+        try:
+            require_authorized(
+                db,
+                AuthorizationRequest(
+                    principal=principal,
+                    permission=Permission.ASSESSMENT_EXECUTE,
+                    organization_id=repo.organization_id,
+                    project_id=repo.project_id,
+                    resource_type="repository",
+                    resource_id=repo.id,
+                ),
+                not_found_on_deny=True,
+            )
+        except AuthorizationDeniedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail="Assessment execution is unavailable or forbidden.") from exc
 
     if payload.target_id:
-        from app.api.v1.targets import _get_target_for_session
-
-        target = _get_target_for_session(db, str(payload.target_id), session_id)
+        target = authorize_target_access(
+            db,
+            target_id=str(payload.target_id),
+            principal=principal,
+            session_id=session_id,
+            permission=Permission.PROJECT_READ,
+        )
+        if principal is not None and (target.organization_id != repo.organization_id or target.project_id != repo.project_id):
+            raise HTTPException(status_code=404, detail="Resource not found.")
         assert_target_can_be_scanned(db, target.id, requires_active_testing=True)
 
     require_static_execution()
@@ -154,19 +221,12 @@ def start_audit(
 @router.get("/{audit_id}", response_model=Audit)
 def get_audit(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """
-    Retrieve audit lifecycle status and coverage summary (FR-ACC-01).
-    Session-scoped: returns 403 on session mismatch.
-    """
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit with ID '{audit_id}' not found.")
-
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
+    """Retrieve audit lifecycle status and coverage summary (FR-ACC-01)."""
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     result = Audit.model_validate(audit)
     if audit.mandatory_coverage is not None:
@@ -177,19 +237,12 @@ def get_audit(
 @router.get("/{audit_id}/events", response_model=list[AuditEvent])
 def get_audit_events(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """
-    Retrieve ordered pipeline execution event stream for audit.
-    Session-scoped: returns 403 on session mismatch.
-    """
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit with ID '{audit_id}' not found.")
-
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
+    """Retrieve ordered pipeline execution event stream for audit."""
+    authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     events = db.query(AuditEventModel).filter(
         AuditEventModel.audit_id == audit_id
@@ -201,16 +254,12 @@ def get_audit_events(
 @router.post("/{audit_id}/cancel")
 def cancel_audit(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Prevent a queued audit from starting. Running work is unaffected."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit with ID '{audit_id}' not found.")
-
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
 
     cancelled = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
         "status": "FAILED",
@@ -235,16 +284,12 @@ def cancel_audit(
 @router.get("/{audit_id}/risk-intelligence")
 def get_audit_risk_intelligence(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve multi-dimensional risk scores (Security, Privacy, Infra, Supply Chain, DPDP) and compound attack chains."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit with ID '{audit_id}' not found.")
-
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     findings_raw = [
         {
@@ -297,15 +342,12 @@ def get_audit_risk_intelligence(
 @router.get("/{audit_id}/attack-surface")
 def get_attack_surface(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve visual attack surface topology map (nodes and edges) for the audit."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit with ID '{audit_id}' does not exist.")
-    if audit.session_id != session_id:
-        raise AuditForbiddenError("Access forbidden: audit belongs to another session.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     findings_raw = [
         {
@@ -331,21 +373,15 @@ def get_attack_surface(
 def compare_audits(
     audit_id: str,
     base_audit_id: str = Query(..., description="ID of baseline audit to compare against"),
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Compare two audit runs: identify new, fixed, unchanged, and regressed vulnerabilities."""
-    curr_audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not curr_audit:
-        raise AuditNotFoundError(f"Target audit '{audit_id}' not found.")
-    if curr_audit.session_id != session_id:
-        raise UnauthorizedSessionError("Target audit belongs to another session.")
-
-    base_audit = db.query(AuditModel).filter(AuditModel.id == base_audit_id).first()
-    if not base_audit:
-        raise AuditNotFoundError(f"Base audit '{base_audit_id}' not found.")
-    if base_audit.session_id != session_id:
-        raise UnauthorizedSessionError("Base audit belongs to another session.")
+    curr_audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
+    base_audit = authorize_audit_access(db, audit_id=base_audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
+    if principal is not None and (curr_audit.organization_id != base_audit.organization_id or curr_audit.project_id != base_audit.project_id):
+        raise HTTPException(status_code=404, detail="Resource not found.")
 
     base_findings = db.query(FindingModel).filter(FindingModel.audit_id == base_audit_id).all()
     curr_findings = db.query(FindingModel).filter(FindingModel.audit_id == audit_id).all()

@@ -3,6 +3,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Header, status
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal
+from app.authorization.interfaces import AuthenticatedPrincipal
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import authorize_audit_access
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.models.models import AuditModel, ControlResultModel, RemediationActionModel
@@ -20,14 +24,11 @@ router = APIRouter(tags=["Security Controls"])
 @router.get("/audits/{audit_id}/security/controls", response_model=list[ControlResult])
 def get_security_controls(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     controls = db.query(ControlResultModel).filter(
         ControlResultModel.audit_id == str(audit_id),
@@ -55,14 +56,11 @@ def get_security_controls(
 @router.get("/audits/{audit_id}/security/coverage", response_model=SecurityCoverageResponse)
 def get_security_coverage(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    audit = authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     control_models = db.query(ControlResultModel).filter(
         ControlResultModel.audit_id == str(audit_id),
@@ -111,14 +109,11 @@ def get_security_coverage(
 @router.get("/audits/{audit_id}/remediations", response_model=list[RemediationAction])
 def get_remediations(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     remediations = db.query(RemediationActionModel).filter(
         RemediationActionModel.audit_id == str(audit_id)

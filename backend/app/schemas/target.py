@@ -8,10 +8,14 @@ class TargetCreate(BaseModel):
     url: str = Field(..., description="Target URL, hostname, or Git repo URL.")
     target_type: str = Field("WEBSITE", description="Target type: WEBSITE, API, REPOSITORY, IP_CIDR, CLOUD_ASSET.")
     name: Optional[str] = Field(None, description="Friendly name for the target.")
+    organization_id: Optional[str] = Field(None, description="Owning organization ID for tenant-scoped targets.")
+    project_id: Optional[str] = Field(None, description="Owning project ID for tenant-scoped targets.")
 
 
 class TargetResponse(BaseModel):
     id: str
+    organization_id: Optional[str] = None
+    project_id: Optional[str] = None
     session_id: str
     name: Optional[str]
     target_type: str

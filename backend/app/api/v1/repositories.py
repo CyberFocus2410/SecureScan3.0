@@ -1,9 +1,14 @@
 """Repository submission, local upload, and discovery endpoints."""
 import shutil
 import uuid
-from fastapi import APIRouter, Depends, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.engine import AuthorizationDeniedError, require_authorized
+from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationRequest
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import authorize_repository_access
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.assessment_execution import require_static_execution
@@ -24,6 +29,7 @@ router = APIRouter(prefix="/repositories", tags=["Repositories"])
 @router.post("", response_model=Repository, status_code=status.HTTP_200_OK)
 def create_or_get_repository(
     payload: RepositoryCreate,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -35,9 +41,49 @@ def create_or_get_repository(
     owner, repo_name, canonical_url = parse_and_validate_github_url(raw_url)
     branch = validate_branch(payload.branch)
 
-    # The same public URL can be submitted by separate sessions without
-    # exposing another session's branch, revision, or derived metadata.
+    if principal is not None:
+        if not payload.organization_id or not payload.project_id:
+            raise HTTPException(status_code=400, detail="organization_id and project_id are required for authenticated repository creation.")
+        try:
+            require_authorized(
+                db,
+                AuthorizationRequest(
+                    principal=principal,
+                    permission=Permission.REPOSITORY_INGEST,
+                    organization_id=payload.organization_id,
+                    project_id=payload.project_id,
+                    resource_type="repository",
+                ),
+                not_found_on_deny=True,
+            )
+        except AuthorizationDeniedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+        existing = db.query(RepositoryModel).filter(
+            RepositoryModel.organization_id == payload.organization_id,
+            RepositoryModel.project_id == payload.project_id,
+            RepositoryModel.canonical_url == canonical_url,
+        ).first()
+        if existing:
+            return existing
+        new_repo = RepositoryModel(
+            id=str(uuid.uuid4()),
+            organization_id=payload.organization_id,
+            project_id=payload.project_id,
+            github_owner=owner,
+            github_repo=repo_name,
+            canonical_url=canonical_url,
+            default_branch=branch,
+            detected_languages=[],
+            detected_frameworks=[],
+        )
+        db.add(new_repo)
+        db.commit()
+        db.refresh(new_repo)
+        return new_repo
+
+    # Legacy session-scoped flow (organization_id=None, project_id=None)
     existing = db.query(RepositoryModel).join(RepositoryAccessModel).filter(
+        RepositoryModel.organization_id.is_(None),
         RepositoryModel.canonical_url == canonical_url,
         RepositoryAccessModel.session_id == session_id,
     ).order_by(RepositoryModel.created_at).first()
@@ -150,14 +196,16 @@ async def upload_repository(
 @router.get("/{repo_id}", response_model=Repository)
 def get_repository(
     repo_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve repository metadata and detected frameworks."""
-    repo = db.query(RepositoryModel).filter(RepositoryModel.id == repo_id).first()
-    if not repo:
-        raise RepoNotFoundError(f"Repository with ID '{repo_id}' not found.")
-    if not db.get(RepositoryAccessModel, (repo_id, session_id)):
-        raise UnauthorizedSessionError("Unauthorized session access to repository.")
-    return repo
+    return authorize_repository_access(
+        db,
+        repo_id=repo_id,
+        principal=principal,
+        session_id=session_id,
+        permission=Permission.REPOSITORY_READ,
+    )
 

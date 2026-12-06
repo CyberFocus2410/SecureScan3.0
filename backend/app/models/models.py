@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy import (
     Column,
     CheckConstraint,
+    ForeignKeyConstraint,
     String,
     Integer,
     DateTime,
@@ -27,8 +28,24 @@ def generate_uuid() -> str:
 
 class RepositoryModel(Base):
     __tablename__ = "repositories"
+    __table_args__ = (
+        CheckConstraint(
+            "(organization_id IS NULL AND project_id IS NULL) OR "
+            "(organization_id IS NOT NULL AND project_id IS NOT NULL)",
+            name="ck_repositories_tenant_pair",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_repositories_project_org",
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), nullable=True, index=True)
+    project_id = Column(String(36), nullable=True, index=True)
+    claimed_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     github_owner = Column(String(255), nullable=False)
     github_repo = Column(String(255), nullable=False)
     canonical_url = Column(String(512), nullable=False, index=True)
@@ -50,8 +67,24 @@ class RepositoryAccessModel(Base):
 
 class AuditModel(Base):
     __tablename__ = "audits"
+    __table_args__ = (
+        CheckConstraint(
+            "(organization_id IS NULL AND project_id IS NULL) OR "
+            "(organization_id IS NOT NULL AND project_id IS NOT NULL)",
+            name="ck_audits_tenant_pair",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_audits_project_org",
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), nullable=True, index=True)
+    project_id = Column(String(36), nullable=True, index=True)
+    claimed_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     repository_id = Column(String(36), ForeignKey("repositories.id"), nullable=False, index=True)
     session_id = Column(String(64), nullable=False, index=True)
     target_id = Column(String(36), ForeignKey("targets.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -350,8 +383,24 @@ class AuditEventModel(Base):
 class TargetModel(Base):
     """Owner-verified testing target (repositories, websites, APIs)."""
     __tablename__ = "targets"
+    __table_args__ = (
+        CheckConstraint(
+            "(organization_id IS NULL AND project_id IS NULL) OR "
+            "(organization_id IS NOT NULL AND project_id IS NOT NULL)",
+            name="ck_targets_tenant_pair",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_targets_project_org",
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), nullable=True, index=True)
+    project_id = Column(String(36), nullable=True, index=True)
+    claimed_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     session_id = Column(String(64), nullable=False, index=True)
     name = Column(String(255), nullable=True)
     target_type = Column(String(20), nullable=False)  # REPOSITORY, WEBSITE, API

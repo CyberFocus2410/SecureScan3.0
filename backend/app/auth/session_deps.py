@@ -106,6 +106,44 @@ def get_authenticated_principal(
     return validated.principal
 
 
+def get_optional_authenticated_principal(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthenticatedPrincipal | None:
+    """Return AuthenticatedPrincipal when session cookie is present; None for legacy X-Session-ID."""
+    raw_credential = request.cookies.get(session_cookie_name(settings))
+    if raw_credential is None:
+        return None
+    try:
+        validated = validate_authenticated_session(
+            db,
+            raw_credential=raw_credential,
+            cfg=settings,
+            touch_activity=True,
+        )
+        return validated.principal
+    except SessionSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def get_optional_mutation_principal(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> AuthenticatedPrincipal | None:
+    """Enforce CSRF+Origin when session cookie is present on state-changing routes; None otherwise."""
+    raw_credential = request.cookies.get(session_cookie_name(settings))
+    if raw_credential is None:
+        return None
+    validated = get_validated_session(request, db)
+    validate_trusted_origin(request, cfg=settings)
+    csrf_header = (request.headers.get(settings.SESSION_CSRF_HEADER_NAME) or "").strip()
+    if not csrf_header:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing CSRF token.")
+    if not hmac.compare_digest(sha256_hex(csrf_header), validated.session.csrf_token_hash):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
+    return validated.principal
+
+
 def require_csrf_and_origin(
     request: Request,
     validated: ValidatedSession = Depends(get_validated_session),

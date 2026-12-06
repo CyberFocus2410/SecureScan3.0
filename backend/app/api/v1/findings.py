@@ -4,6 +4,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.interfaces import AuthenticatedPrincipal
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import authorize_audit_access, authorize_finding_access
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.errors import (
@@ -99,16 +103,12 @@ def _model_to_finding(f: FindingModel, ev_schema: Optional[Evidence], rem_schema
 @router.get("/audits/{audit_id}/scanner-runs", response_model=list[ScannerRun])
 def get_audit_scanner_runs(
     audit_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve scanner execution logs and tool versions for an audit."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     runs = db.query(ScannerRunModel).filter(
         ScannerRunModel.audit_id == audit_id
@@ -127,6 +127,7 @@ def get_audit_findings(
     file_path: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -134,9 +135,7 @@ def get_audit_findings(
     Retrieve normalized findings for an audit with filtering and pagination.
     Secrets are guaranteed redacted in the output.
     """
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
+    audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     if audit.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access.")
@@ -196,22 +195,12 @@ def get_audit_findings(
 @router.get("/findings/{finding_id}", response_model=Finding)
 def get_finding_detail(
     finding_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve complete finding details with evidence and remediation steps."""
-    finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
-    if not finding:
-        raise SecureScanException(
-            code=ErrorCode.ERR_AUDIT_NOT_FOUND,
-            message=f"Finding '{finding_id}' not found.",
-            status_code=status.HTTP_404_NOT_FOUND
-        )
-
-    # Verify audit session ownership
-    audit = db.query(AuditModel).filter(AuditModel.id == finding.audit_id).first()
-    if not audit or audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    finding, audit = authorize_finding_access(db, finding_id=finding_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_READ)
 
     ev_model = db.query(EvidenceModel).filter(EvidenceModel.finding_id == finding.id).first()
     ev_schema = None
@@ -241,6 +230,7 @@ def get_finding_detail(
 def request_finding_explanation(
     finding_id: str,
     payload: AIExplainRequest = AIExplainRequest(),
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -248,18 +238,7 @@ def request_finding_explanation(
     Generate an AI-assisted explanation for a finding.
     Enforces untrusted-source isolation, schema validation, and deterministic fallback.
     """
-    finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
-    if not finding:
-        raise SecureScanException(
-            code=ErrorCode.ERR_AUDIT_NOT_FOUND,
-            message=f"Finding '{finding_id}' not found.",
-            status_code=status.HTTP_404_NOT_FOUND
-        )
-
-    # Verify audit session ownership
-    audit = db.query(AuditModel).filter(AuditModel.id == finding.audit_id).first()
-    if not audit or audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    authorize_finding_access(db, finding_id=finding_id, principal=principal, session_id=session_id, permission=Permission.EVIDENCE_READ)
 
     explanation = explain_finding(
         finding_id=finding_id,
@@ -272,23 +251,14 @@ def request_finding_explanation(
 @router.post("/findings/{finding_id}/create-pr")
 def create_finding_fix_pr(
     finding_id: str,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Report provider availability for an authorized finding."""
     from app.services.github_pr import PullRequestResult
 
-    finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
-    if not finding:
-        raise SecureScanException(
-            code=ErrorCode.ERR_AUDIT_NOT_FOUND,
-            message=f"Finding '{finding_id}' not found.",
-            status_code=status.HTTP_404_NOT_FOUND
-        )
-
-    audit = db.query(AuditModel).filter(AuditModel.id == finding.audit_id).first()
-    if not audit or audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    finding, _ = authorize_finding_access(db, finding_id=finding_id, principal=principal, session_id=session_id, permission=Permission.REMEDIATION_APPROVE)
 
     return PullRequestResult(
         status="SKIPPED",
@@ -304,21 +274,12 @@ def create_finding_fix_pr(
 def update_finding_status(
     finding_id: str,
     payload: FindingStatusUpdate,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Update finding lifecycle state: open, fixed, accepted-risk, false-positive (Step 15)."""
-    finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
-    if not finding:
-        raise SecureScanException(
-            code=ErrorCode.ERR_AUDIT_NOT_FOUND,
-            message=f"Finding '{finding_id}' not found.",
-            status_code=status.HTTP_404_NOT_FOUND
-        )
-
-    audit = db.query(AuditModel).filter(AuditModel.id == finding.audit_id).first()
-    if not audit or audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
+    finding, audit = authorize_finding_access(db, finding_id=finding_id, principal=principal, session_id=session_id, permission=Permission.REMEDIATION_APPROVE)
 
     valid_statuses = {"open", "fixed", "accepted-risk", "false-positive"}
     if payload.status not in valid_statuses:

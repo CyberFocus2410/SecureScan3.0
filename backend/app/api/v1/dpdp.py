@@ -4,6 +4,10 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
+from app.authorization.interfaces import AuthenticatedPrincipal
+from app.authorization.permissions import Permission
+from app.authorization.resource_isolation import authorize_audit_access
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.models.models import AuditModel, ControlResultModel, DpdpProfileModel
@@ -22,14 +26,11 @@ router = APIRouter(tags=["DPDP Compliance & Readiness"])
 @router.get("/audits/{audit_id}/dpdp/controls", response_model=list[ControlResult])
 def get_dpdp_controls(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     controls = db.query(ControlResultModel).filter(
         ControlResultModel.audit_id == str(audit_id),
@@ -78,6 +79,7 @@ def get_dpdp_controls(
 def submit_dpdp_profile(
     audit_id: UUID,
     questionnaire: DpdpQuestionnaire,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -85,11 +87,7 @@ def submit_dpdp_profile(
     Submits or updates organizational answers to the applicability questionnaire.
     Refreshes DPDP readiness evaluation (202 Accepted).
     """
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
 
     profile_dict = questionnaire.model_dump()
 
@@ -121,14 +119,11 @@ def submit_dpdp_profile(
 def get_dpdp_data_flows(
     audit_id: UUID,
     response: Response,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    audit = authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
     flows = (audit.coverage_json or {}).get("dpdp_data_flows")
     if not isinstance(flows, list):
@@ -140,14 +135,11 @@ def get_dpdp_data_flows(
 @router.get("/audits/{audit_id}/legal-exposure", response_model=LegalExposureResponse)
 def get_legal_exposure(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.REPORT_READ)
 
     items = evaluate_penalty_exposure(db, str(audit_id))
     return LegalExposureResponse(items=items)
@@ -156,15 +148,12 @@ def get_legal_exposure(
 @router.get("/audits/{audit_id}/dpdp/readiness")
 def get_dpdp_readiness(
     audit_id: UUID,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """Retrieve a persisted readiness snapshot without reevaluating source."""
-    audit = db.query(AuditModel).filter(AuditModel.id == str(audit_id)).first()
-    if not audit:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    if audit.session_id != session_id:
-        raise HTTPException(status_code=403, detail="Access forbidden: audit belongs to another session")
+    audit = authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.REPORT_READ)
 
     snapshot = (audit.coverage_json or {}).get("dpdp_readiness")
     if not isinstance(snapshot, dict):
