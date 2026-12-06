@@ -1,0 +1,754 @@
+{
+  "pack_id": "dpdp_india_v1",
+  "version": "1.0.0",
+  "schema_version": "1.0.0",
+  "jurisdiction": "India",
+  "title": "Digital Personal Data Protection Act, 2023 & DPDP Rules, 2025 Policy Pack",
+  "last_verified_at": "2026-12-06",
+  "verification_note": "Commencement dates and provisions verified against Gazette of India / MeitY Notifications G.S.R. 843(E) and G.S.R. 846(E) dated 13 November 2025.",
+  "authoritative_sources": [
+    {
+      "source_id": "DPDP_ACT_2023",
+      "document": "The Digital Personal Data Protection Act, 2023 (Act No. 22 of 2023)",
+      "version": "Act No. 22 of 2023 (assented 2023-08-11)",
+      "issuing_authority": "Ministry of Law and Justice / Parliament of India",
+      "url": "https://www.indiacode.nic.in/",
+      "verified_at": "2026-12-06"
+    },
+    {
+      "source_id": "GSR_843_E",
+      "document": "MeitY Commencement Notification G.S.R. 843(E) under Section 1(2) of DPDP Act, 2023",
+      "version": "G.S.R. 843(E) (notified 2025-11-13)",
+      "issuing_authority": "Ministry of Electronics and Information Technology (MeitY)",
+      "url": "https://egazette.gov.in/",
+      "verified_at": "2026-12-06"
+    },
+    {
+      "source_id": "GSR_846_E",
+      "document": "Digital Personal Data Protection Rules, 2025 (G.S.R. 846(E) under Section 40)",
+      "version": "G.S.R. 846(E) (notified 2025-11-13)",
+      "issuing_authority": "Ministry of Electronics and Information Technology (MeitY)",
+      "url": "https://www.meity.gov.in/",
+      "verified_at": "2026-12-06"
+    },
+    {
+      "source_id": "PIB_DPDP_2025",
+      "document": "Press Information Bureau Release on Notification of DPDP Rules, 2025",
+      "version": "PIB Release Nov 2025",
+      "issuing_authority": "Press Information Bureau, Government of India",
+      "url": "https://pib.gov.in/",
+      "verified_at": "2026-12-06"
+    }
+  ],
+  "commencement_phases": [
+    {
+      "phase_id": "phase_1",
+      "title": "Phase 1 — Immediate Institutional & DPBI Commencement",
+      "effective_date": "2025-11-13",
+      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "act_sections": [
+        "Section 1(2)",
+        "Section 2",
+        "Sections 18-26",
+        "Section 35",
+        "Sections 38-43",
+        "Section 44(1)",
+        "Section 44(3)"
+      ],
+      "rules_provisions": [
+        "Rule 1",
+        "Rule 2",
+        "Rule 17",
+        "Rule 18",
+        "Rule 19",
+        "Rule 20",
+        "Rule 21"
+      ],
+      "summary": "Short title, definitions, and Data Protection Board of India (DPBI) establishment, search-cum-selection, service conditions, digital office functioning, and meetings.",
+      "source_citation": {
+        "document": "G.S.R. 843(E) & G.S.R. 846(E) Rule 1(2)",
+        "version": "2025-11-13",
+        "clause": "Rule 1(2), Rules 2, 17-21; Act Sections 1(2), 2, 18-26, 35, 38-43, 44(1), 44(3)",
+        "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
+        "url": "https://egazette.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "phase_id": "phase_2",
+      "title": "Phase 2 — Consent Manager Framework (1 Year Post-Notification)",
+      "effective_date": "2026-11-13",
+      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "act_sections": [
+        "Section 6(9)",
+        "Section 27(1)(d)"
+      ],
+      "rules_provisions": [
+        "Rule 4"
+      ],
+      "summary": "Registration, eligibility, interoperability, and operational obligations of Consent Managers and related DPBI inquiry powers.",
+      "source_citation": {
+        "document": "G.S.R. 843(E) & G.S.R. 846(E) Rule 1(3)",
+        "version": "2025-11-13",
+        "clause": "Rule 4; Act Sections 6(9), 27(1)(d)",
+        "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "phase_id": "phase_3",
+      "title": "Phase 3 — Substantive Data Fiduciary Duties & Data Principal Rights (18 Months Post-Notification)",
+      "effective_date": "2027-05-13",
+      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "act_sections": [
+        "Sections 3-5",
+        "Section 6(1)-(8)",
+        "Section 6(10)",
+        "Sections 7-17",
+        "Section 27(1)(a)-(c)",
+        "Section 27(2)",
+        "Sections 28-34",
+        "Section 36",
+        "Section 37",
+        "Section 44(2)"
+      ],
+      "rules_provisions": [
+        "Rule 3",
+        "Rule 5",
+        "Rule 6",
+        "Rule 7",
+        "Rule 8",
+        "Rule 9",
+        "Rule 10",
+        "Rule 11",
+        "Rule 12",
+        "Rule 13",
+        "Rule 14",
+        "Rule 15",
+        "Rule 16",
+        "Rule 22",
+        "Rule 23"
+      ],
+      "summary": "Core Data Fiduciary obligations: notice, consent, reasonable security safeguards, breach intimation, retention/erasure, contact details, children & disability safeguards, SDF duties, Data Principal rights, cross-border transfers, appeals, and statutory penalties.",
+      "source_citation": {
+        "document": "G.S.R. 843(E) & G.S.R. 846(E) Rule 1(4)",
+        "version": "2025-11-13",
+        "clause": "Rules 3, 5-16, 22, 23; Act Sections 3-5, 6(1)-(8), 6(10), 7-17, 27-34, 36, 37, 44(2)",
+        "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    }
+  ],
+  "penalty_policy": {
+    "summation_prohibited": true,
+    "prediction_prohibited": true,
+    "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+    "determination_factors_section": "Section 33(2) of DPDP Act, 2023"
+  },
+  "statutory_penalties": [
+    {
+      "schedule_item": 1,
+      "related_act_section": "Section 8(5)",
+      "breach_description": "Breach in observing the obligation of Data Fiduciary to take reasonable security safeguards to prevent personal data breach under section 8(5).",
+      "statutory_ceiling_inr_display": "Up to INR 250 crore",
+      "statutory_ceiling_inr_numeric": 2500000000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-006", "DPDP-016", "DPDP-018"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 1 (read with Section 33(1) and Section 8(5))",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 2,
+      "related_act_section": "Section 8(6)",
+      "breach_description": "Breach in observing the obligation to give the Board or affected Data Principal notice of a personal data breach under section 8(6).",
+      "statutory_ceiling_inr_display": "Up to INR 200 crore",
+      "statutory_ceiling_inr_numeric": 2000000000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-007"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 2 (read with Section 33(1) and Section 8(6))",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 3,
+      "related_act_section": "Section 9",
+      "breach_description": "Breach in observance of additional obligations in relation to children under section 9.",
+      "statutory_ceiling_inr_display": "Up to INR 200 crore",
+      "statutory_ceiling_inr_numeric": 2000000000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-011", "DPDP-012"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 3 (read with Section 33(1) and Section 9)",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 4,
+      "related_act_section": "Section 10",
+      "breach_description": "Breach in observance of additional obligations of Significant Data Fiduciary under section 10.",
+      "statutory_ceiling_inr_display": "Up to INR 150 crore",
+      "statutory_ceiling_inr_numeric": 1500000000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-013"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 4 (read with Section 33(1) and Section 10)",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 5,
+      "related_act_section": "Section 15",
+      "breach_description": "Breach in observance of the duties of Data Principal under section 15.",
+      "statutory_ceiling_inr_display": "Up to INR 10,000",
+      "statutory_ceiling_inr_numeric": 10000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-010"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 5 (read with Section 33(1) and Section 15)",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 6,
+      "related_act_section": "Section 32",
+      "breach_description": "Breach of any term of voluntary undertaking accepted by the Board under section 32.",
+      "statutory_ceiling_inr_display": "Up to the extent of penalty applicable to the underlying breach",
+      "statutory_ceiling_inr_numeric": null,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": ["DPDP-001"],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 6 (read with Section 33(1) and Section 32)",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "schedule_item": 7,
+      "related_act_section": "Residual provisions",
+      "breach_description": "Breach of any other provision of the Act or the rules made thereunder.",
+      "statutory_ceiling_inr_display": "Up to INR 50 crore",
+      "statutory_ceiling_inr_numeric": 500000000,
+      "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
+      "linked_controls": [
+        "DPDP-002",
+        "DPDP-003",
+        "DPDP-004",
+        "DPDP-005",
+        "DPDP-008",
+        "DPDP-009",
+        "DPDP-014",
+        "DPDP-015",
+        "DPDP-017",
+        "DPDP-019"
+      ],
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023 - Schedule",
+        "version": "Act No. 22 of 2023",
+        "clause": "Schedule, Entry 7 (read with Section 33(1))",
+        "gazette_id": "Act No. 22 of 2023",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    }
+  ],
+  "modules": [
+    {
+      "module_id": "DPDP-MOD-A",
+      "name": "A. Personal Data Discovery & Scoping",
+      "controls": ["DPDP-001", "DPDP-005"]
+    },
+    {
+      "module_id": "DPDP-MOD-B",
+      "name": "B. Reasonable Security Safeguards",
+      "controls": ["DPDP-006", "DPDP-016", "DPDP-018"]
+    },
+    {
+      "module_id": "DPDP-MOD-C",
+      "name": "C. Notice & Transparency",
+      "controls": ["DPDP-002", "DPDP-017"]
+    },
+    {
+      "module_id": "DPDP-MOD-D",
+      "name": "D. Consent Architecture & Consent Managers",
+      "controls": ["DPDP-003", "DPDP-004", "DPDP-019"]
+    },
+    {
+      "module_id": "DPDP-MOD-E",
+      "name": "E. Retention & Erasure",
+      "controls": ["DPDP-008"]
+    },
+    {
+      "module_id": "DPDP-MOD-F",
+      "name": "F. Personal Data Breach Readiness",
+      "controls": ["DPDP-007"]
+    },
+    {
+      "module_id": "DPDP-MOD-G",
+      "name": "G. Data Principal Rights & Grievance Redressal",
+      "controls": ["DPDP-009", "DPDP-010"]
+    },
+    {
+      "module_id": "DPDP-MOD-H",
+      "name": "H. Children & Persons with Disability Data",
+      "controls": ["DPDP-011", "DPDP-012"]
+    },
+    {
+      "module_id": "DPDP-MOD-I",
+      "name": "I. Third-Party Processors & Cross-Border Transfers",
+      "controls": ["DPDP-014", "DPDP-015"]
+    },
+    {
+      "module_id": "DPDP-MOD-J",
+      "name": "J. Significant Data Fiduciary (SDF) Governance",
+      "controls": ["DPDP-013"]
+    }
+  ],
+  "controls": [
+    {
+      "id": "DPDP-001",
+      "module_id": "DPDP-MOD-A",
+      "title": "Statutory applicability, territorial nexus, and Data Fiduciary role scoping",
+      "act_section": "Sections 3-4",
+      "rules_ref": "Rule 1",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Codebase inspection detects data fields and endpoints, but territorial nexus and statutory exemptions under Sections 3 and 17 require legal review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Sections 3, 4",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-002",
+      "module_id": "DPDP-MOD-C",
+      "title": "Standalone itemised privacy notice and withdrawal/complaint links",
+      "act_section": "Section 5",
+      "rules_ref": "Rule 3",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E3_SUPPLIED_DOCS",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Static checks verify notice file presence and structural keywords, not legal adequacy or Eighth Schedule language equivalence.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 3 (read with Act Section 5)",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-003",
+      "module_id": "DPDP-MOD-D",
+      "title": "Free, specific, informed, unconditional, and unambiguous consent capture",
+      "act_section": "Sections 4, 6(1)-(3), 7",
+      "rules_ref": "Rule 3",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "technical",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "AST/UI pattern analysis detects pre-ticked checkboxes or missing consent flags, but runtime dark patterns and legitimate-use reliance require review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Section 6(1)-(3) and Section 7",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-004",
+      "module_id": "DPDP-MOD-D",
+      "title": "Consent withdrawal mechanism as accessible as consent giving",
+      "act_section": "Section 6(4)-(6)",
+      "rules_ref": "Rule 3",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "technical",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Static scan checks UI/API revocation routes; end-to-end cessation of downstream processor processing requires operational verification.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Section 6(4)-(6)",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-005",
+      "module_id": "DPDP-MOD-A",
+      "title": "Purpose limitation and personal data minimization across schemas and DTOs",
+      "act_section": "Sections 4, 6(1)",
+      "rules_ref": "Rule 3",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Code inspection identifies candidate PII fields (Aadhaar/PAN/GSTIN/IFSC/UPI/phone/health), while lawful purpose necessity requires human attestation.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Sections 4 and 6(1)",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-006",
+      "module_id": "DPDP-MOD-B",
+      "title": "Reasonable security safeguards (encryption, obfuscation, access control, backup)",
+      "act_section": "Section 8(5)",
+      "rules_ref": "Rule 6",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "technical",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 1,
+      "coverage_limitation": "Technical findings map to safeguard posture; private infrastructure, KMS, and physical controls are outside source-only scope.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 6(1)(a)-(g) (read with Act Section 8(5))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-007",
+      "module_id": "DPDP-MOD-F",
+      "title": "Personal data breach intimation to DPBI (72-hour detailed report) and Data Principals",
+      "act_section": "Section 8(6)",
+      "rules_ref": "Rule 7",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 2,
+      "coverage_limitation": "Incident-response playbooks, DPBI reporting templates, and 72-hour escalation workflows require organizational verification.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 7 (read with Act Section 8(6))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-008",
+      "module_id": "DPDP-MOD-E",
+      "title": "Data erasure, storage limitation, and inactivity-based purge rules",
+      "act_section": "Section 8(7)-(8)",
+      "rules_ref": "Rule 8",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "technical",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Static checks detect erasure APIs and purge jobs; Third Schedule class thresholds and legal-retention overrides require counsel review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 8 & Third Schedule (read with Act Section 8(7)-(8))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-009",
+      "module_id": "DPDP-MOD-G",
+      "title": "Accuracy, completeness, consistency, and correction/updating of personal data",
+      "act_section": "Sections 8(3), 12",
+      "rules_ref": "Rule 14",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Automated checks look for correction endpoints; operational SLA adherence and downstream sync require organizational evidence.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Sections 8(3) and 12",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-010",
+      "module_id": "DPDP-MOD-G",
+      "title": "Data Principal rights (access, correction, erasure, grievance redressal, nomination)",
+      "act_section": "Sections 11-14",
+      "rules_ref": "Rule 14",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Grievance turnaround timelines (max 90 days) and nominee workflows require organizational and procedural verification.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 14 (read with Act Sections 11-14)",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-011",
+      "module_id": "DPDP-MOD-H",
+      "title": "Verifiable parental or lawful guardian consent for children (<18) and persons with disability",
+      "act_section": "Section 9(1)-(2)",
+      "rules_ref": "Rules 10-11",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 3,
+      "coverage_limitation": "Age-gating and virtual-token verification reliability cannot be proven solely from static repository files.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rules 10 and 11 (read with Act Section 9(1)-(2))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-012",
+      "module_id": "DPDP-MOD-H",
+      "title": "Prohibition of tracking, behavioural monitoring, and targeted advertising to children",
+      "act_section": "Section 9(3)-(5)",
+      "rules_ref": "Rule 12",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 3,
+      "coverage_limitation": "SDK inventory identifies analytics/ad trackers; Fourth Schedule statutory exemptions require legal determination.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 12 & Fourth Schedule (read with Act Section 9(3)-(5))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-013",
+      "module_id": "DPDP-MOD-J",
+      "title": "Significant Data Fiduciary (SDF) duties (India-based DPO, annual DPIA, independent audit, algorithmic due diligence)",
+      "act_section": "Section 10",
+      "rules_ref": "Rule 13",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 4,
+      "coverage_limitation": "SDF status depends on Central Government notification under Section 10(1); DPIA and audit completion require organizational attestation.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 13 (read with Act Section 10)",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-014",
+      "module_id": "DPDP-MOD-I",
+      "title": "Engagement of Data Processors under valid binding contracts with safeguard terms",
+      "act_section": "Section 8(2)",
+      "rules_ref": "Rule 6(1)(f)",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Codebase dependency inspection discovers third-party SDKs/services, but executed DPA validity requires legal review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Section 8(2) (read with Rule 6(1)(f))",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-015",
+      "module_id": "DPDP-MOD-I",
+      "title": "Cross-border personal data transfer compliance and Central Government restrictions",
+      "act_section": "Section 16",
+      "rules_ref": "Rule 15",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "organizational",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Country/vendor tagging is indicative; Central Government restricted-territory notifications under Section 16(1) and localization mandates require legal review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 15 (read with Act Section 16)",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-016",
+      "module_id": "DPDP-MOD-B",
+      "title": "Access logging, unauthorized-access monitoring, and 1-year log retention",
+      "act_section": "Section 8(5)",
+      "rules_ref": "Rule 6(1)(d)-(e)",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 1,
+      "coverage_limitation": "Source code shows logging hooks; live log retention duration (minimum 1 year under Rule 6) and log integrity require runtime/infra evidence.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 6(1)(d)-(e) (read with Act Section 8(5))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-017",
+      "module_id": "DPDP-MOD-C",
+      "title": "Publication of business contact details of DPO or authorized grievance contact",
+      "act_section": "Sections 8(9), 13",
+      "rules_ref": "Rule 9",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E3_SUPPLIED_DOCS",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "Static scan verifies published contact syntax; operational responsiveness of the designated contact requires human review.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 9 (read with Act Section 8(9))",
+        "gazette_id": "G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-018",
+      "module_id": "DPDP-MOD-B",
+      "title": "Personal data exposure linkage from confirmed technical security vulnerabilities",
+      "act_section": "Section 8(5)",
+      "rules_ref": "Rule 6",
+      "commencement_phase": "phase_3",
+      "effective_date": "2027-05-13",
+      "evidence_tier": "E1_SOURCE_CODE",
+      "control_nature": "technical",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 1,
+      "coverage_limitation": "Links technical findings to potential safeguard gaps; legal materiality of a technical flaw under Section 8(5) requires counsel evaluation.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Act, 2023",
+        "version": "Act No. 22 of 2023",
+        "clause": "Section 8(5)",
+        "gazette_id": "G.S.R. 843(E)",
+        "url": "https://www.indiacode.nic.in/",
+        "verified_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "DPDP-019",
+      "module_id": "DPDP-MOD-D",
+      "title": "Consent Manager registration, interoperability, and First Schedule obligations",
+      "act_section": "Sections 6(7)-(9), 27(1)(d)",
+      "rules_ref": "Rule 4 & First Schedule",
+      "commencement_phase": "phase_2",
+      "effective_date": "2026-11-13",
+      "evidence_tier": "E4_ORG_ATTESTATION",
+      "control_nature": "hybrid",
+      "legal_review_required_on_gap": true,
+      "linked_penalty_item": 7,
+      "coverage_limitation": "In force since 13 November 2026. DPBI Consent Manager registration eligibility (India incorporation, net worth, interoperable platform) requires formal registration evidence.",
+      "source_citation": {
+        "document": "Digital Personal Data Protection Rules, 2025",
+        "version": "G.S.R. 846(E)",
+        "clause": "Rule 4 & First Schedule (read with Act Sections 6(9), 27(1)(d))",
+        "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
+        "url": "https://www.meity.gov.in/",
+        "verified_at": "2026-12-06"
+      }
+    }
+  ]
+}
