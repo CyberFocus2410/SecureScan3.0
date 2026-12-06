@@ -394,7 +394,13 @@ def test_migration_012_to_013_sqlite_and_postgres(tmp_path):
             command.upgrade(config, "012_authenticated_sessions")
             command.upgrade(config, "013_authorization_foundation")
             inspector = inspect(engine)
-            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - {
+                "evidence_artifacts",
+                "evidence_chain_entries",
+                "canonical_findings",
+                "finding_history",
+                "evidence_links",
+            }
 
             command.downgrade(config, "012_authenticated_sessions")
             assert "authorization_audit_events" not in inspect(engine).get_table_names()

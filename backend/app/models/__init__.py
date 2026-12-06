@@ -27,6 +27,13 @@ from app.models.platform import (
     SessionAuditEventModel,
     AuthorizationAuditEventModel,
 )
+from app.models.evidence import (
+    EvidenceArtifactModel,
+    EvidenceChainEntryModel,
+    CanonicalFindingModel,
+    FindingHistoryModel,
+    EvidenceLinkModel,
+)
 
 __all__ = [
     "RepositoryModel",
@@ -53,5 +60,10 @@ __all__ = [
     "AuthenticatedSessionModel",
     "SessionAuditEventModel",
     "AuthorizationAuditEventModel",
+    "EvidenceArtifactModel",
+    "EvidenceChainEntryModel",
+    "CanonicalFindingModel",
+    "FindingHistoryModel",
+    "EvidenceLinkModel",
 ]
 
