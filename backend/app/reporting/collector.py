@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import (
     AuditModel,
+    HISTORICAL_EVIDENCE_NOTICE,
     RepositoryModel,
     FindingModel,
     EvidenceModel,
@@ -19,6 +20,9 @@ from app.models.models import (
     PenaltyCategoryModel
 )
 from app.services.policy_loader import load_and_validate_policies
+from app.schemas.enums import Confidence, ScannerName
+from app.services.evidence_provenance import classify_evidence, classify_finding, known_version, serialize_scanner_run
+from app.services.assessment_outcome import reconcile_assessment
 from app.dpdp.commencement import compute_effective_date_status, parse_date
 
 AS_OF_DATE_DEFAULT = parse_date(None)
@@ -34,16 +38,10 @@ def collect_audit_report_data(audit_id: str, db: Session) -> dict[str, Any]:
 
     # Load scanner runs and versions
     runs = db.query(ScannerRunModel).filter(ScannerRunModel.audit_id == audit_id).all()
+    reconciliation = reconcile_assessment(db, audit)
     scanner_runs_data = [
-        {
-            "scanner": getattr(r, "scanner", None) or getattr(r, "scanner_name", ""),
-            "version": getattr(r, "version", None) or getattr(r, "scanner_version", ""),
-            "status": r.status,
-            "duration_ms": r.duration_ms,
-            "findings_count": r.findings_count,
-            "error_code": getattr(r, "error_code", None)
-        }
-        for r in runs
+        serialize_scanner_run(run, audit.evidence_status, reconciliation.accepted_scanners)
+        for run in runs
     ]
 
     # Load findings with evidence
@@ -58,7 +56,7 @@ def collect_audit_report_data(audit_id: str, db: Session) -> dict[str, Any]:
         if sev in severity_counts:
             severity_counts[sev] += 1
 
-        conf = f.confidence.upper() if f.confidence else "LOW"
+        conf = f.confidence if f.confidence in Confidence._value2member_map_ else None
         if conf == "CONFIRMED":
             confirmed_count += 1
         else:
@@ -80,13 +78,15 @@ def collect_audit_report_data(audit_id: str, db: Session) -> dict[str, Any]:
             "id": f.id,
             "fingerprint": f.fingerprint,
             "rule_id": f.rule_id,
-            "scanner_name": f.scanner_name,
-            "scanner_version": f.scanner_version,
+            "scanner_name": f.scanner_name if f.scanner_name in ScannerName._value2member_map_ else None,
+            "scanner_version": known_version(f.scanner_version),
+            "evidence_classification": classify_finding(f, ev, audit, reconciliation),
             "title": f.title,
             "description": f.description,
             "category": f.category,
             "severity": f.severity,
-            "confidence": f.confidence,
+            "confidence": conf,
+            "evidence_status": audit.evidence_status,
             "file_path": f.file_path,
             "start_line": f.start_line,
             "end_line": f.end_line,
@@ -272,6 +272,10 @@ def collect_audit_report_data(audit_id: str, db: Session) -> dict[str, Any]:
     return {
         "metadata": {
             "audit_id": audit.id,
+            "evidence_status": audit.evidence_status,
+            "mandatory_coverage": reconciliation.coverage,
+            "evidence_classification": classify_evidence(audit.evidence_status, status=audit.status),
+            "evidence_notice": HISTORICAL_EVIDENCE_NOTICE if audit.evidence_status == "REASSESSMENT_REQUIRED" else None,
             "created_at": audit.created_at.isoformat() if audit.created_at else datetime.utcnow().isoformat(),
             "status": audit.status,
             "stage": getattr(audit, "current_stage", None) or getattr(audit, "stage", "QUEUED"),

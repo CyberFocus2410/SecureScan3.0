@@ -91,41 +91,21 @@ def test_get_sandbox_engine_production_fail_closed(monkeypatch):
         settings.ENVIRONMENT = orig_env
 
 
-def test_hosted_container_sandbox_execution():
-    """Verify HostedContainerSandbox executes commands when enabled for PaaS environments."""
-    orig_env = settings.ENVIRONMENT
-    orig_allow = settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS
-    try:
-        settings.ENVIRONMENT = "production"
-        settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS = True
-        engine = HostedContainerSandbox()
-        assert engine.is_available() is True
-        assert engine.name == "hosted-container"
-
-        code, stdout, stderr, dur = engine.execute(
-            ["python", "-c", "print('hello hosted container')"],
-            Path.cwd()
-        )
-        assert code == 0
-        assert "hello hosted container" in stdout
-    finally:
-        settings.ENVIRONMENT = orig_env
-        settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS = orig_allow
+def test_hosted_container_sandbox_execution(monkeypatch):
+    """Hosted process execution is refused even with the previous opt-in."""
+    monkeypatch.setattr(settings, "SANDBOX_ALLOW_HOSTED_SUBPROCESS", True)
+    monkeypatch.setenv("RENDER", "true")
+    engine = HostedContainerSandbox()
+    assert not engine.is_available()
+    with pytest.raises(SandboxUnavailableError):
+        engine.execute(["unused"], Path.cwd())
 
 
 def test_get_sandbox_engine_hosted_in_production(monkeypatch):
-    """Verify get_sandbox_engine selects HostedContainerSandbox in production when permitted."""
-    orig_env = settings.ENVIRONMENT
-    orig_allow = settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS
-    try:
-        settings.ENVIRONMENT = "production"
-        settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS = True
-        monkeypatch.setattr(DockerSandbox, "is_available", lambda self: False)
-        monkeypatch.setattr(BubblewrapSandbox, "is_available", lambda self: False)
-
-        engine = get_sandbox_engine("auto")
-        assert isinstance(engine, HostedContainerSandbox)
-        assert engine.name == "hosted-container"
-    finally:
-        settings.ENVIRONMENT = orig_env
-        settings.SANDBOX_ALLOW_HOSTED_SUBPROCESS = orig_allow
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "SANDBOX_ALLOW_HOSTED_SUBPROCESS", True)
+    monkeypatch.setattr(DockerSandbox, "is_available", lambda self: False)
+    monkeypatch.setattr(BubblewrapSandbox, "is_available", lambda self: False)
+    for backend in ("auto", "hosted-container"):
+        with pytest.raises(SandboxUnavailableError):
+            get_sandbox_engine(backend)

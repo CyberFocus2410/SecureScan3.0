@@ -49,64 +49,30 @@ from app.services.targets import (
 # ==============================================================================
 # Gate (a): Active scan is rejected for unverified target
 # ==============================================================================
-def test_gate_a_active_scan_rejected_for_unverified_target(db_session):
-    """Confirm active scanning is hard-rejected when target is unverified."""
-    session_id = f"test-sess-{uuid.uuid4().hex[:8]}"
-    target = register_target(
-        db=db_session,
-        session_id=session_id,
-        url="https://app.example.com",
-        target_type="WEBSITE"
-    )
-    assert target.verified is False
+def test_gate_a_blocks_active_scans_and_rejects_expired_or_mismatched_challenges(db_session, monkeypatch):
+    from app.core.config import settings
+    from app.core.errors import DastDisabledError
 
-    # Passive inspection allowed
-    assert_target_can_be_scanned(db_session, target.id, requires_active_testing=False)
+    session = str(uuid.uuid4())
+    target = register_target(db_session, session, "https://app.example.com")
+    other = register_target(db_session, session, "https://other.example.com")
+    challenge = create_verification_challenge(db_session, target.id)
 
-    # Active scanning MUST raise TargetNotVerifiedError
-    with pytest.raises(TargetNotVerifiedError) as exc_info:
-        assert_target_can_be_scanned(db_session, target.id, requires_active_testing=True)
-    assert "not ownership-verified" in str(exc_info.value).lower()
-
-    # Create verification challenge
-    challenge = create_verification_challenge(db_session, target.id, method="DNS_TXT")
-    assert challenge.token.startswith("securescan-")
-    assert challenge.status == "PENDING"
-
-    # Still rejected while PENDING
-    with pytest.raises(TargetNotVerifiedError):
+    with pytest.raises(DastDisabledError):
         assert_target_can_be_scanned(db_session, target.id, requires_active_testing=True)
 
-    # Verify ownership with valid proof
-    verified = verify_target_ownership(
-        db_session,
-        target.id,
-        verification_id=challenge.id,
-        mock_proof={"token": challenge.token}
-    )
-    assert verified is True
-    assert target.verified is True
-
-    # Even if verified, active testing still requires consent
-    with pytest.raises(ConsentRequiredError):
-        assert_target_can_be_scanned(db_session, target.id, requires_active_testing=True)
-
-    # Once consent is recorded, active scan is allowed
-    record_scan_consent(
-        db=db_session,
-        target_id=target.id,
-        user_id="sec-admin@example.com",
-        client_ip="198.51.100.1"
-    )
-    allowed_target = assert_target_can_be_scanned(db_session, target.id, requires_active_testing=True)
-    assert allowed_target.id == target.id
-
-    # 30-day currency expiration check
-    target.verified_at = datetime.utcnow() - timedelta(days=31)
+    monkeypatch.setattr(settings, "DAST_ENABLED", True)
+    assert not verify_target_ownership(db_session, other.id, verification_id=challenge.id)
+    challenge.expires_at = datetime.utcnow() - timedelta(seconds=1)
     db_session.commit()
-    with pytest.raises(TargetNotVerifiedError) as exp_info:
+    assert not verify_target_ownership(db_session, target.id, verification_id=challenge.id)
+    assert challenge.status == "EXPIRED"
+
+    target.verified = True  # A historical verification flag is insufficient to enable runtime execution.
+    db_session.commit()
+    with pytest.raises(DastDisabledError, match="isolated worker"):
         assert_target_can_be_scanned(db_session, target.id, requires_active_testing=True)
-    assert "expired" in str(exp_info.value).lower()
+    assert assert_target_can_be_scanned(db_session, target.id).id == target.id
 
 
 # ==============================================================================

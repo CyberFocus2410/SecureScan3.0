@@ -61,7 +61,7 @@ def test_verhoeff_and_pii_checksum_validation():
             assert d["masked_value"] == "XXXX-XXXX-0124"
 
 
-def test_processor_inventory_detection():
+def test_processor_inventory_detection(allow_inert_source_fixture):
     """Validates third-party SDK and data processor discovery and cross-border risk tagging."""
     processors = ProcessorInventoryScanner.scan_worktree(SDK_REPO_DIR)
     proc_names = [p.name for p in processors]
@@ -81,7 +81,7 @@ def test_processor_inventory_detection():
     assert openai_proc.country == "United States"
 
 
-def test_consent_and_grievance_policy_audit():
+def test_consent_and_grievance_policy_audit(allow_inert_source_fixture):
     """Audits notice transparency, grievance officer publication, and consent UI dark patterns."""
     report = ConsentPolicyAuditor.audit_worktree(SDK_REPO_DIR)
 
@@ -97,7 +97,7 @@ def test_consent_and_grievance_policy_audit():
     assert any(f["rule_id"] == "dpdp-consent-pre-ticked-checkbox" for f in report.findings)
 
 
-def test_retention_and_erasure_audit():
+def test_retention_and_erasure_audit(allow_inert_source_fixture):
     """Audits storage limitation, automated retention cleanup, and user erasure routes."""
     report = RetentionErasureAuditor.audit_worktree(SDK_REPO_DIR)
 
@@ -131,7 +131,7 @@ def test_phased_commencement_at_three_dates():
     assert st3_p3 == EffectiveDateStatus.IN_FORCE
 
 
-def test_dpdp_readiness_engine_and_hard_cap_rule():
+def test_dpdp_readiness_engine_and_hard_cap_rule(allow_inert_source_fixture):
     """Tests comprehensive readiness evaluation, scoring, hard-cap rule, and penalty ceilings."""
     # 1. Clean run without security findings
     clean_result = DpdpReadinessEngine.evaluate(
@@ -164,7 +164,7 @@ def test_dpdp_readiness_engine_and_hard_cap_rule():
     assert any(m["impacted_dpdp_control"] in ("DPDP-006", "DPDP-018") for m in capped_result["technical_findings_mapped"])
 
 
-def test_no_forbidden_compliant_strings_in_dpdp_engine_output():
+def test_no_forbidden_compliant_strings_in_dpdp_engine_output(allow_inert_source_fixture):
     """Repo-wide contract: Engine never outputs 'compliant' or 'non-compliant' verdicts."""
     result = DpdpReadinessEngine.evaluate(
         worktree_dir=SDK_REPO_DIR,

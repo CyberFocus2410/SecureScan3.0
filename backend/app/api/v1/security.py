@@ -9,6 +9,8 @@ from app.models.models import AuditModel, ControlResultModel, RemediationActionM
 from app.schemas.control import ControlResult, SecurityCoverageResponse, SecurityCoverageSummary
 from app.schemas.remediation import RemediationAction
 from app.schemas.enums import ControlState
+from app.services.evidence_provenance import classify_evidence
+from app.services.assessment_outcome import assess_coverage
 from app.services.policy_loader import get_policy_bundle
 from app.services.security_controls import calculate_security_coverage
 
@@ -99,7 +101,11 @@ def get_security_coverage(
         denominator=summary_data.applicable_controls
     )
 
-    return SecurityCoverageResponse(summary=summary, controls=controls)
+    return SecurityCoverageResponse(
+        summary=summary, controls=controls, evidence_status=audit.evidence_status,
+        evidence_classification=classify_evidence(audit.evidence_status, status=audit.status),
+        mandatory_coverage=assess_coverage(db, audit),
+    )
 
 
 @router.get("/audits/{audit_id}/remediations", response_model=list[RemediationAction])

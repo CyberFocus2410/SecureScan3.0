@@ -4,7 +4,9 @@ import logging
 from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
-from app.models.models import AuditModel, FindingModel
+from app.models.models import AuditModel, EvidenceModel, FindingModel, HISTORICAL_EVIDENCE_NOTICE
+from app.services.evidence_provenance import classify_evidence, classify_finding, known_confidence, known_engine, known_version
+from app.services.assessment_outcome import reconcile_assessment
 from app.core.security import redact_text
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,9 @@ def generate_sarif_report(audit_id: str, db: Session) -> str:
     audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
     findings = db.query(FindingModel).filter(FindingModel.audit_id == audit_id).all()
 
+    reconciliation = reconcile_assessment(db, audit) if audit else None
+    evidence = {row.finding_id: row for row in db.query(EvidenceModel).filter_by(audit_id=audit_id)}
+
     rules: Dict[str, Dict[str, Any]] = {}
     results: List[Dict[str, Any]] = []
 
@@ -46,7 +51,6 @@ def generate_sarif_report(audit_id: str, db: Session) -> str:
                 },
                 "properties": {
                     "tags": ["security", f.category or "sast"] + (f.cwe_ids or []),
-                    "precision": "high",
                 }
             }
 
@@ -58,6 +62,11 @@ def generate_sarif_report(audit_id: str, db: Session) -> str:
             "level": map_severity_to_sarif_level(f.severity),
             "message": {
                 "text": f.description or f.title
+            },
+            "properties": {
+                "scanner": known_engine(f.scanner_name) or "unknown",
+                "scannerVersion": known_version(f.scanner_version) or "unknown",
+                "confidence": known_confidence(f.confidence) or "unknown",
             },
             "locations": [
                 {
@@ -74,6 +83,10 @@ def generate_sarif_report(audit_id: str, db: Session) -> str:
                 }
             ]
         }
+        classification = classify_finding(f, evidence.get(f.id), audit, reconciliation) if audit else None
+        # The run-level marker carries legacy status, while findings with evidence links carry their own decision.
+        if classification and evidence.get(f.id) is not None:
+            result_entry["properties"]["evidenceClassification"] = classification
         results.append(result_entry)
 
     sarif_doc = {
@@ -88,6 +101,12 @@ def generate_sarif_report(audit_id: str, db: Session) -> str:
                         "informationUri": "https://github.com/CyberFocus2410/SecureScan",
                         "rules": list(rules.values())
                     }
+                },
+                "properties": {
+                    "evidenceStatus": audit.evidence_status if audit else "REASSESSMENT_REQUIRED",
+                    "evidenceClassification": classify_evidence(audit.evidence_status, status=audit.status) if audit else classify_evidence("REASSESSMENT_REQUIRED"),
+                    **({"evidenceNotice": HISTORICAL_EVIDENCE_NOTICE}
+                       if not audit or audit.evidence_status == "REASSESSMENT_REQUIRED" else {}),
                 },
                 "results": results
             }

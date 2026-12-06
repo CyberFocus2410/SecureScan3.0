@@ -69,5 +69,5 @@ def test_effective_date_status_enum():
 
 
 def test_scanner_name_enum():
-    assert {s.value for s in ScannerName} == {"semgrep", "gitleaks", "osv-scanner", "bandit", "custom"}
+    assert {s.value for s in ScannerName} == {"semgrep", "gitleaks", "trufflehog", "osv-scanner", "builtin_dependency_advisories", "bandit", "custom"}
 

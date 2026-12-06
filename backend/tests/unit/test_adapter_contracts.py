@@ -7,7 +7,8 @@ from app.scanners.osv import OsvScannerAdapter
 from app.scanners.bandit import BanditAdapter
 
 
-def test_gitleaks_adapter_contract(tmp_path: Path):
+def test_gitleaks_adapter_contract(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("app.scanners.gitleaks.find_cli_tool", lambda _: None)
     adapter = GitleaksAdapter()
     meta = adapter.metadata()
     assert meta.name.value == "gitleaks"
@@ -22,13 +23,17 @@ def test_gitleaks_adapter_contract(tmp_path: Path):
     assert res.status == "COMPLETED"
     assert len(res.raw_findings) >= 1
 
+    assert {finding.source_tool for finding in res.raw_findings} == {"builtin_secret_patterns"}
+
     # Verify normalize scrubbed secrets
     norm = adapter.normalize(res.raw_findings, str(uuid.uuid4()))
     assert len(norm) >= 1
     assert "AKIAIOSFODNN7EXAMPLEFAKETOKEN" not in norm[0].redacted_snippet
 
 
-def test_semgrep_adapter_contract(tmp_path: Path):
+def test_semgrep_adapter_contract(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("app.scanners.semgrep.find_cli_tool", lambda _: None)
+    monkeypatch.setattr("app.scanners.semgrep.shutil.which", lambda _: None)
     adapter = SemgrepAdapter()
     meta = adapter.metadata()
     assert meta.name.value == "semgrep"
@@ -43,6 +48,7 @@ def test_semgrep_adapter_contract(tmp_path: Path):
     res = adapter.execute(tmp_path, ctx)
     assert res.status == "COMPLETED"
     assert len(res.raw_findings) >= 1
+    assert {finding.source_tool for finding in res.raw_findings} == {"builtin_source_patterns"}
 
 
 def test_osv_adapter_contract(tmp_path: Path):

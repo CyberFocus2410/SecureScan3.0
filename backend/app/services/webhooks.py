@@ -10,6 +10,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 import httpx
+from urllib.parse import urlsplit
+
+from app.core.errors import SSRFBlockedError
+from app.core.safe_fetch import safe_fetch
 
 from app.core.config import settings
 
@@ -22,14 +26,16 @@ class WebhookService:
     @staticmethod
     def compute_signature(payload_bytes: bytes, secret: str | None = None) -> str:
         """Compute HMAC-SHA256 signature in the format 'sha256=<hex>'."""
-        active_secret = (secret or settings.WEBHOOK_SECRET).encode("utf-8")
-        mac = hmac.new(active_secret, payload_bytes, hashlib.sha256)
+        active_secret = secret or settings.WEBHOOK_SECRET
+        if not active_secret:
+            raise ValueError("Webhook signing secret is unavailable.")
+        mac = hmac.new(active_secret.encode("utf-8"), payload_bytes, hashlib.sha256)
         return f"sha256={mac.hexdigest()}"
 
     @staticmethod
     def verify_signature(payload_bytes: bytes, signature_header: str, secret: str | None = None) -> bool:
         """Constant-time verification of an incoming signature against the secret."""
-        if not signature_header or not signature_header.startswith("sha256="):
+        if not signature_header or not signature_header.startswith("sha256=") or not (secret or settings.WEBHOOK_SECRET):
             return False
         expected_sig = WebhookService.compute_signature(payload_bytes, secret)
         return hmac.compare_digest(expected_sig, signature_header)
@@ -53,6 +59,14 @@ class WebhookService:
         timeout: float = 5.0
     ) -> dict[str, Any]:
         """Format, sign, and deliver webhook payload over HTTP."""
+        if not settings.WEBHOOK_ALLOWED_HOSTS or not (secret or settings.WEBHOOK_SECRET):
+            return {"success": False, "error": "Webhook destination or signing unavailable.", "event": event_type}
+        try:
+            if urlsplit(url).scheme.lower() != "https":
+                return {"success": False, "error": "Webhook requires HTTPS.", "event": event_type}
+        except ValueError:
+            return {"success": False, "error": "Invalid webhook destination.", "event": event_type}
+
         event_payload = cls.format_event(event_type, data)
         payload_bytes = json.dumps(event_payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         signature = cls.compute_signature(payload_bytes, secret)
@@ -65,19 +79,12 @@ class WebhookService:
         }
 
         try:
-            with httpx.Client(timeout=timeout) as client:
-                resp = client.post(url, content=payload_bytes, headers=headers)
-                return {
-                    "success": resp.is_success,
-                    "status_code": resp.status_code,
-                    "signature": signature,
-                    "event": event_type
-                }
-        except Exception as e:
-            logger.warning(f"Webhook delivery to {url} failed: {e}")
-            return {
-                "success": False,
-                "error": str(e),
-                "signature": signature,
-                "event": event_type
-            }
+            code, _, _ = safe_fetch(
+                url, method="POST", headers=headers, content=payload_bytes,
+                timeout=timeout, max_response_bytes=65536,
+                allowed_hosts=settings.WEBHOOK_ALLOWED_HOSTS,
+            )
+        except (httpx.HTTPError, SSRFBlockedError, ValueError):
+            logger.warning("Webhook delivery failed or was blocked by outbound policy.")
+            return {"success": False, "error": "Webhook delivery failed.", "event": event_type}
+        return {"success": 200 <= code < 300, "status_code": code, "event": event_type}

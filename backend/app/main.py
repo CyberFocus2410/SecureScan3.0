@@ -29,7 +29,8 @@ from app.core.db import engine, Base
 import app.models  # ensure models are registered with Base.metadata
 
 # Create DB tables if not present (useful for SQLite test & local dev)
-Base.metadata.create_all(bind=engine)
+if settings.ENVIRONMENT.lower() in ("development", "test") and engine.dialect.name == "sqlite":
+    Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -45,33 +46,14 @@ app.add_middleware(SecurityHeadersMiddleware)
 # 2. Rate limiting middleware (Playbook §16)
 app.add_middleware(RateLimitMiddleware)
 
-# 3. CORS middleware with explicit origin allow-list and domain regex (Playbook §9)
-cors_origins = list(settings.CORS_ORIGINS)
-for domain in [
-    "https://securescanbox.xyz",
-    "https://www.securescanbox.xyz",
-    "http://securescanbox.xyz",
-    "http://www.securescanbox.xyz",
-    "https://secure-scan-two.vercel.app",
-]:
-    if domain not in cors_origins:
-        cors_origins.append(domain)
-
-default_cors_regex = r"^https?:\/\/(localhost|127\.0\.0\.1|.*\.vercel\.app|(.*\.)?securescanbox\.xyz)(:\d+)?$"
-combined_cors_regex = (
-    f"(?:{settings.CORS_ORIGIN_REGEX})|(?:{default_cors_regex})"
-    if settings.CORS_ORIGIN_REGEX and settings.CORS_ORIGIN_REGEX != default_cors_regex
-    else default_cors_regex
-)
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_origin_regex=combined_cors_regex,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"]
+    expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After", "X-SecureScan-Evidence-Status"]
 )
 
 # Custom typed error handlers and generic 500 error mask (Playbook §20)
@@ -81,14 +63,6 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 # Mount API v1 router
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)
-
-
-@app.on_event("startup")
-def startup_event():
-    """Bootstrap primary security tools and verify environment readiness."""
-    import threading
-    from app.core.tools import ensure_tools_installed
-    threading.Thread(target=ensure_tools_installed, daemon=True).start()
 
 
 @app.get("/")

@@ -1,13 +1,15 @@
 """Integration tests for Targets, Verification, Scope, and Consent API endpoints (Step 3)."""
+import json
 import uuid
 import pytest
 from fastapi.testclient import TestClient
+from app.core.rate_limit import limiter
 from app.main import app
 
 client = TestClient(app)
 
 
-def test_target_lifecycle_api():
+def test_target_lifecycle_api(monkeypatch):
     """Test full target registration, challenge creation, verification, scope, and consent flow."""
     session_id = str(uuid.uuid4())
     headers = {"X-Session-ID": session_id}
@@ -42,21 +44,28 @@ def test_target_lifecycle_api():
     assert "token" in challenge
     token = challenge["token"]
 
-    # 4. Attempt verification with invalid proof
-    fail_res = client.post(
-        f"/api/v1/targets/{target_id}/verify",
-        json={"verification_id": challenge["id"], "proof": {"token": "wrong-token"}},
-        headers=headers
-    )
-    assert fail_res.status_code == 200
-    assert fail_res.json()["verified"] is False
+    endpoint = f"/api/v1/targets/{target_id}/verify"
+    def no_txt(*args, **kwargs):
+        return 200, '{"Status": 0, "Answer": []}', {}
 
-    # 5. Successfully verify with mock token proof
-    verify_res = client.post(
-        f"/api/v1/targets/{target_id}/verify",
-        json={"verification_id": challenge["id"], "proof": {"token": token}},
-        headers=headers
-    )
+    monkeypatch.setattr("app.services.targets.safe_fetch", no_txt)
+    for proof in (None, {}, {"verified": True}, {"attestation": "self_attested"}, {"token": token}):
+        failed = client.post(endpoint, json={"verification_id": challenge["id"], "proof": proof}, headers=headers)
+        assert failed.status_code == 200
+        assert failed.json()["verified"] is False
+
+    def confirmed_txt(url, **kwargs):
+        assert kwargs["allowed_hosts"] == ("dns.google",)
+        return 200, json.dumps({"Status": 0, "Answer": [{
+            "type": 16, "name": "_securescan-verify.api.myapp.test.",
+            "data": json.dumps(f"securescan-verification={token}"),
+        }]}), {}
+
+    monkeypatch.setattr("app.services.targets.safe_fetch", confirmed_txt)
+    missing = client.post(endpoint, json={}, headers=headers)
+    assert missing.json()["verified"] is False
+
+    verify_res = client.post(endpoint, json={"verification_id": challenge["id"]}, headers=headers)
     assert verify_res.status_code == 200
     assert verify_res.json()["verified"] is True
 
@@ -115,6 +124,7 @@ def test_target_ssrf_blocking_via_api():
 
 def test_target_idor_cross_session_protection():
     """Verify cross-session access to another user's target is rejected with 403."""
+    assert not limiter.requests
     session_owner = str(uuid.uuid4())
     session_attacker = str(uuid.uuid4())
 
@@ -141,3 +151,21 @@ def test_target_idor_cross_session_protection():
         headers={"X-Session-ID": session_attacker}
     )
     assert res_chal.status_code == 403
+
+
+def test_authorized_target_requests_share_quota_only_within_test(monkeypatch):
+    """Exercise the enabled middleware across clients with fresh test state."""
+    assert not limiter.requests
+    monkeypatch.setattr(limiter, "max_requests", 3)
+    headers = {"X-Session-ID": str(uuid.uuid4())}
+
+    with TestClient(app) as first:
+        result = first.post("/api/v1/targets", json={"url": "https://quota.example.org"}, headers=headers)
+        assert result.status_code == 201
+        target_url = f"/api/v1/targets/{result.json()['id']}"
+        assert first.get(target_url, headers=headers).status_code == 200
+    with TestClient(app) as second:
+        assert second.get(target_url, headers=headers).status_code == 200
+        rejected = second.get(target_url, headers=headers)
+        assert rejected.status_code == 429
+        assert "Retry-After" in rejected.headers

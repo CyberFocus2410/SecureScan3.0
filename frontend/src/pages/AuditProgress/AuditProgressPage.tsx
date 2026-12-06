@@ -1,17 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
-  CheckCircle2,
   Clock,
   ArrowRight,
   StopCircle,
-  Cpu,
-  Globe,
-  KeyRound,
-  FileCheck2,
-  Layers
 } from 'lucide-react';
 import { getAudit, getAuditEvents, getScannerRuns, cancelAudit } from '../../services/api';
+import { ScannerRunStatus } from '../../components/ScannerRunStatus';
 import { Audit, AuditEvent, ScannerRun } from '../../types/contracts';
 
 export const AuditProgressPage: React.FC = () => {
@@ -63,14 +58,7 @@ export const AuditProgressPage: React.FC = () => {
   const isFinished = ['COMPLETED', 'PARTIAL', 'REPORT_READY'].includes(audit?.status || '');
   const isFailed = audit?.status === 'FAILED';
 
-  // Multi-engine stages status indicator
-  const stages = [
-    { id: 'STATIC', name: 'Static Worker', icon: Cpu, desc: 'SAST, Secrets, IaC, DB & AI' },
-    { id: 'DAST', name: 'DAST Worker', icon: Globe, desc: 'Crawler, TLS, Headers, CORS' },
-    { id: 'AUTHZ', name: 'API & Auth Matrix', icon: KeyRound, desc: 'BOLA, BFLA, Multi-Account' },
-    { id: 'DPDP', name: 'DPDP Engine', icon: FileCheck2, desc: 'PII, Processors, S.33 Ceilings' },
-    { id: 'RISK', name: 'Risk & Fix Pack', icon: Layers, desc: 'Attack Chains, SARIF, Fix Pack' },
-  ];
+  const incompleteCoverage = audit?.status === 'PARTIAL' || audit?.mandatory_coverage?.complete === false;
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 sm:py-10">
@@ -86,14 +74,18 @@ export const AuditProgressPage: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-2 mb-0.5">
                 <h1 className="text-xl sm:text-2xl font-bold truncate text-slate-900 dark:text-white">
-                  {isFinished
-                    ? 'Audit Complete'
+                  {incompleteCoverage
+                    ? 'Audit finished with incomplete coverage'
+                    : isFinished
+                    ? 'Audit finished'
                     : isFailed
                     ? 'Audit Aborted / Interrupted'
                     : 'Security Audit in Progress'}
                 </h1>
                 <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                  isFinished
+                  incompleteCoverage
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                    : isFinished
                     ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                     : isFailed
                     ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
@@ -108,14 +100,14 @@ export const AuditProgressPage: React.FC = () => {
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            {!isFinished && !isFailed && (
+            {audit?.status === 'QUEUED' && (
               <button
                 onClick={handleCancelAudit}
                 disabled={cancelling}
                 className="px-3.5 py-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-900/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
               >
                 <StopCircle className="w-3.5 h-3.5" />
-                <span>{cancelling ? 'Aborting...' : 'Kill-Switch / Cancel'}</span>
+                <span>{cancelling ? 'Cancelling?' : 'Cancel queued audit'}</span>
               </button>
             )}
 
@@ -147,35 +139,15 @@ export const AuditProgressPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Multi-Engine Pipeline Stage Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 mb-6">
-        {stages.map((st, i) => {
-          const Icon = st.icon;
-          const completedCount = scannerRuns.filter(r => r.status === 'COMPLETED').length;
-          const isDone = isFinished || completedCount >= (i + 1);
-          return (
-            <div
-              key={st.id}
-              className={`p-3.5 rounded-xl border transition ${
-                isDone
-                  ? 'bg-white dark:bg-slate-900 border-emerald-300 dark:border-emerald-800 shadow-2xs'
-                  : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 opacity-80'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <Icon className={`w-4 h-4 ${isDone ? 'text-emerald-600' : 'text-slate-400'}`} />
-                {isDone ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                )}
-              </div>
-              <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{st.name}</p>
-              <p className="text-[10px] text-slate-500 truncate">{st.desc}</p>
-            </div>
-          );
-        })}
-      </div>
+      {audit?.mandatory_coverage && (
+        <section className="mb-6" aria-label="Mandatory assessment coverage">
+          <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+            {Object.entries(audit.mandatory_coverage.components).map(([component, status]) => (
+              <li className="p-2 border rounded-lg" key={component}>{component} - {status.replace(/_/g, ' ')}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Scanner Runs Detail */}
       {scannerRuns.length > 0 && (
@@ -183,13 +155,10 @@ export const AuditProgressPage: React.FC = () => {
           {scannerRuns.map((run) => (
             <div key={run.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="font-semibold text-xs sm:text-sm capitalize text-slate-900 dark:text-white truncate">{run.scanner}</span>
-                <span className="text-[10px] font-mono text-slate-400">v{run.version}</span>
+                <span className="font-semibold text-xs sm:text-sm capitalize text-slate-900 dark:text-white truncate">{run.evidence_classification?.engine ?? 'Unknown engine'}</span>
+                <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version ?? 'Unknown version'}</span>
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 mb-1 font-medium">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{run.status}</span>
-              </div>
+              <ScannerRunStatus run={run} />
               <p className="text-xs text-slate-500">{run.findings_count} findings discovered</p>
             </div>
           ))}

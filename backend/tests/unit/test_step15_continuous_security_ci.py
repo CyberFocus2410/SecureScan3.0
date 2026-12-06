@@ -247,7 +247,7 @@ def test_hmac_webhook_signing_and_verification():
     assert WebhookService.verify_signature(payload, "invalid_header", secret=secret) is False
 
 
-def test_ci_gate_evaluator_pass_fail(db_session):
+def test_ci_gate_evaluator_pass_fail(db_session, complete_component_evidence):
     """Test CI gate logic across P0-P3 thresholds, including accepted-risk handling."""
     session_id = str(uuid.uuid4())
     repo = RepositoryModel(
@@ -267,6 +267,17 @@ def test_ci_gate_evaluator_pass_fail(db_session):
         status="COMPLETED"
     )
     db_session.add(audit)
+    db_session.commit()
+
+    from app.models.models import EVIDENCE_REVISION, ToolRunModel
+    from app.services.assessment_outcome import REQUIRED_STATIC_COMPONENTS
+
+    audit.coverage_json = {"evidence_revision": EVIDENCE_REVISION}
+    for component in REQUIRED_STATIC_COMPONENTS:
+        db_session.add(ToolRunModel(
+            audit_id=audit.id, tool=component, version="fixture", exit_status="COMPLETED",
+            coverage_metrics=complete_component_evidence(db_session, audit, component),
+        ))
     db_session.commit()
 
     f_p0 = FindingModel(

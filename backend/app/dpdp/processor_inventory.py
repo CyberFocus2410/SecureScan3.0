@@ -1,4 +1,5 @@
 """Third-Party Data Processor & SDK Inventory Scanner (Step 10, DPDP Act 2023 §8(2) & §16)."""
+from app.core.assessment_execution import require_static_execution
 from dataclasses import dataclass, field
 import json
 import logging
@@ -214,6 +215,7 @@ class ProcessorInventoryScanner:
 
     @classmethod
     def scan_worktree(cls, worktree_dir: Path) -> List[DetectedProcessor]:
+        require_static_execution()
         processors: Dict[str, DetectedProcessor] = {}
         seen_names: Set[str] = set()
 

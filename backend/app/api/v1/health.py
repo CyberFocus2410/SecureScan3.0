@@ -1,30 +1,71 @@
-"""Health and readiness check endpoint."""
+"""Process liveness and application readiness."""
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.core.assessment_execution import execution_capabilities, UNAVAILABLE_MESSAGE
 from app.core.db import get_db
 
 router = APIRouter()
 
 
+@router.get("/live")
+def get_liveness():
+    return {"status": "OK"}
+
+
 @router.get("/health")
 def get_health(db: Session = Depends(get_db)):
-    """Health status and service readiness check."""
-    # Check database connectivity
-    db_status = "CONNECTED"
+    """Verify mandatory dependencies before reporting readiness."""
+    services = {"database": "CONNECTED", "redis": "OPTIONAL", "worker": "NOT_VERIFIED"}
     try:
         db.execute(text("SELECT 1"))
-    except Exception as exc:
-        db_status = f"ERROR: {str(exc)}"
+    except SQLAlchemyError:
+        services["database"] = "UNAVAILABLE"
 
-    return {
-        "status": "OK",
-        "version": settings.VERSION,
-        "as_of_date": settings.AS_OF_DATE,
-        "services": {
-            "database": db_status,
-            "redis": "CONFIGURED"
-        }
-    }
+    production = settings.ENVIRONMENT.lower() in ("production", "prod")
+    if production:
+        services.update(redis="UNAVAILABLE", worker="UNAVAILABLE")
+        try:
+            from redis import Redis
+            from redis.exceptions import RedisError
+            from rq import Worker
+        except ImportError:
+            pass
+        else:
+            try:
+                with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5) as connection:
+                    connection.ping()
+                    services["redis"] = "CONNECTED"
+                    if any(
+                        worker.get_state() in ("idle", "busy")
+                        and settings.RQ_QUEUE_NAME in worker.queue_names()
+                        for worker in Worker.all(connection=connection)
+                    ):
+                        services["worker"] = "AVAILABLE"
+            except (RedisError, ValueError):
+                pass
 
+    ready = services["database"] == "CONNECTED" and (
+        not production or (services["redis"] == "CONNECTED" and services["worker"] == "AVAILABLE")
+    )
+    capabilities = execution_capabilities()
+    assessment_ready = ready and capabilities['static'] == 'AVAILABLE'
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "OK" if ready else "UNAVAILABLE",
+            "version": settings.VERSION,
+            "as_of_date": settings.AS_OF_DATE,
+            "services": services,
+            "control_plane": "READY" if ready else "UNAVAILABLE",
+            "assessment_execution": {
+                "status": "READY" if assessment_ready else "UNAVAILABLE",
+                "capabilities": capabilities,
+                "message": None if assessment_ready else UNAVAILABLE_MESSAGE,
+            },
+        },
+    )

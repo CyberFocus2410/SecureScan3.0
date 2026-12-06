@@ -47,6 +47,10 @@ class BanditAdapter(BaseScannerAdapter):
         report_file = context.get("report_file") or (worktree_dir / "bandit_report.json")
 
         if has_cli:
+            if report_file.exists() or report_file.is_symlink():
+                return ScannerExecutionResult(
+                    ScannerName.BANDIT, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
+                )
             cmd = [
                 cli_bin,
                 "-r", str(worktree_dir),
@@ -57,7 +61,8 @@ class BanditAdapter(BaseScannerAdapter):
             code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
             result = ScannerExecutionResult(
                 scanner=ScannerName.BANDIT,
-                version=self.VERSION,
+                version="unknown",
+                exit_code=code,
                 status="COMPLETED" if code in (0, 1) else "FAILED",
                 duration_ms=duration_ms,
                 stdout=stdout,
@@ -110,23 +115,28 @@ class BanditAdapter(BaseScannerAdapter):
                 except Exception:
                     continue
 
+        for finding in findings:
+            finding.source_tool = "builtin_python_patterns"
+            finding.source_version = "unversioned"
         duration_ms = int((time.time() - start) * 1000)
         return ScannerExecutionResult(
-            scanner=ScannerName.BANDIT,
-            version=self.VERSION,
+            scanner=ScannerName.CUSTOM,
+            version="unversioned",
             status="COMPLETED",
             duration_ms=duration_ms,
             raw_findings=findings
         )
 
     def parse(self, result: ScannerExecutionResult, report_file: Path | None = None, worktree_dir: Path | None = None) -> list[RawFinding]:
-        if result.raw_findings:
+        if result.raw_findings or result.scanner == ScannerName.CUSTOM:
             return result.raw_findings
 
         findings: list[RawFinding] = []
         if report_file and report_file.exists():
             try:
                 data = json.loads(report_file.read_text(encoding="utf-8", errors="ignore"))
+                if not isinstance(data, dict) or not isinstance(data.get("results"), list) or data.get("errors"):
+                    raise ValueError("Incomplete scanner report")
                 for res in data.get("results", []):
                     rel_file = res.get("filename", "")
                     if worktree_dir and Path(rel_file).is_absolute():
@@ -154,7 +164,13 @@ class BanditAdapter(BaseScannerAdapter):
                         validation_steps="Rescan using Bandit."
                     ))
             except Exception:
-                pass
+                if result.status == "COMPLETED":
+                    result.status = "NOT_VERIFIED"
+                    result.error_code = "MALFORMED_REPORT"
+                return []
+        elif result.status == "COMPLETED":
+            result.status = "NOT_VERIFIED"
+            result.error_code = "MISSING_REPORT"
         return findings
 
     def normalize(self, raw_findings: list[RawFinding], audit_id: str) -> list[FindingCreate]:
@@ -167,7 +183,7 @@ class BanditAdapter(BaseScannerAdapter):
                 audit_id=uuid.UUID(audit_id),
                 fingerprint=fingerprint,
                 scanner_name=ScannerName.BANDIT,
-                scanner_version=self.VERSION,
+                scanner_version=raw.source_version or "unknown",
                 rule_id=raw.rule_id,
                 title=redact_text(raw.title),
                 description=redact_text(raw.description),

@@ -1,10 +1,13 @@
 """Background audit worker and pipeline state machine orchestrator."""
 import os
+from uuid import uuid4
 import shutil
+from subprocess import TimeoutExpired
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from sqlalchemy.orm import Session
 
+from app.core.assessment_execution import execution_capabilities, UNAVAILABLE_MESSAGE
 from app.core.config import settings
 from app.core.limits import limits
 from app.core.db import SessionLocal
@@ -15,7 +18,9 @@ from app.core.errors import (
 )
 from app.models.models import (
     AuditModel,
+    EVIDENCE_REVISION,
     RepositoryModel,
+    RepositoryAccessModel,
     AuditEventModel,
     ToolRunModel
 )
@@ -24,6 +29,9 @@ from app.services.github_import import (
     detect_languages_and_frameworks,
     purge_worktree
 )
+from app.sandbox.base import SandboxUnavailableError
+from app.scanners.base import ScannerExecutionResult, RawFinding
+from app.services.assessment_outcome import ASSESSMENT_PLAN, TERMINAL_STATES, assess_coverage, applicability_for
 from app.scanners.gitleaks import GitleaksAdapter
 from app.scanners.semgrep import SemgrepAdapter
 from app.scanners.osv import OsvScannerAdapter
@@ -34,7 +42,7 @@ from app.scanners.iac_config import IacConfigScanner
 from app.scanners.database_static import DatabaseStaticScanner
 from app.scanners.api_security import ApiSecurityScanner
 from app.scanners.ai_security import AiSecurityScanner
-from app.services.sbom import parse_lockfile_components, persist_sbom_components
+from app.services.sbom import inspect_dependency_inventory, persist_sbom_components
 from app.services.normalization import normalize_and_persist_scan_results
 from app.services.security_controls import evaluate_security_controls
 from app.services.remediations import generate_deterministic_remediations
@@ -109,6 +117,16 @@ def log_audit_event(
     return event
 
 
+def _record_component(db, audit_id, component, status, *, tool=None, version="unknown", duration_ms=0, **metrics):
+    db.add(ToolRunModel(
+        audit_id=audit_id, tool=tool or component, version=version, exit_status=status,
+        duration_ms=duration_ms, coverage_metrics={
+            "assessment_plan": ASSESSMENT_PLAN, "component": component, **metrics,
+        },
+    ))
+    db.commit()
+
+
 def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> None:
     """
     Executes full M2 scan pipeline:
@@ -116,19 +134,40 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
     Applies Gitleaks, Semgrep, OSV-Scanner, and Bandit.
     """
     db = SessionLocal()
+    claimed = False
     try:
         audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
         if not audit:
+            return
+
+        denial = None
+        if execution_capabilities()["static"] != "AVAILABLE":
+            denial = UNAVAILABLE_MESSAGE
+        elif audit.target_id or "DAST" in (audit.scopes or []):
+            denial = "Dynamic assessment is unavailable."
+        elif not db.get(RepositoryAccessModel, (audit.repository_id, audit.session_id)):
+            denial = "Assessment authorization is unavailable."
+        if denial:
+            rejected = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+                "status": "FAILED", "current_stage": "FAILED", "completed_at": datetime.utcnow(),
+            })
+            db.commit()
+            if rejected:
+                log_audit_event(db, audit_id, "FAILED", "UNAVAILABLE", denial)
             return
 
         repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
         if not repo:
             return
 
-        # 1. IMPORTING Stage
-        audit.status = "IMPORTING"
-        audit.current_stage = "IMPORTING"
+        # A cancelled or duplicate queue delivery must not reach execution.
+        claimed = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+            "status": "IMPORTING",
+            "current_stage": "IMPORTING",
+        }) == 1
         db.commit()
+        if not claimed:
+            return
 
         is_uploaded = repo.canonical_url.startswith("upload://")
         log_audit_event(
@@ -154,7 +193,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         "Uploaded repository files are no longer available on disk. Please re-upload the repository."
                     )
                 shutil.copytree(staged_upload_dir, target_dir)
-                resolved_sha = repo.last_commit_sha or audit.commit_sha or ("0" * 40)
+                resolved_sha = repo.last_commit_sha or audit.commit_sha
             else:
                 resolved_sha = clone_shallow_worktree(
                     canonical_url=repo.canonical_url,
@@ -163,13 +202,17 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     commit_sha=audit.commit_sha
                 )
         else:
-            resolved_sha = audit.commit_sha or repo.last_commit_sha or "a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e"
+            resolved_sha = audit.commit_sha or repo.last_commit_sha
 
         languages, frameworks = detect_languages_and_frameworks(target_dir)
         repo.last_commit_sha = resolved_sha
         repo.detected_languages = languages
         repo.detected_frameworks = frameworks
         audit.commit_sha = resolved_sha
+        audit.coverage_json = {
+            **(audit.coverage_json or {}),
+            "source_language_inventory": {"source_revision": resolved_sha, "languages": sorted(set(languages))},
+        }
         db.commit()
 
         log_audit_event(
@@ -177,7 +220,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             audit_id=audit_id,
             stage="IMPORTING",
             state="DONE",
-            message=f"Pinned commit SHA: {resolved_sha}"
+            message=f"Pinned commit SHA: {resolved_sha}" if resolved_sha else "Source revision unavailable for supplied worktree."
         )
 
         # 2. SCANNING Stage
@@ -209,153 +252,57 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         scanner_results = []
         for adapter in adapters:
             meta = adapter.metadata()
-            tool_identifier = getattr(adapter, "tool_name", meta.name.value)
-            if adapter.supports(languages, frameworks):
-                try:
+            component = getattr(adapter, "tool_name", meta.name.value)
+            applicability = None
+            try:
+                if adapter.supports(languages, frameworks):
                     ctx = adapter.prepare(target_dir)
                     ctx["detected_languages"] = languages
                     ctx["detected_frameworks"] = frameworks
-                    res = adapter.execute(target_dir, ctx)
-                    scanner_results.append(res)
-
-                    tool_run = ToolRunModel(
-                        audit_id=audit_id,
-                        tool=tool_identifier,
-                        version=meta.version,
-                        exit_status="COMPLETED" if res.status == "COMPLETED" else res.status,
-                        duration_ms=res.duration_ms,
-                        coverage_metrics={
-                            "findings_count": len(res.raw_findings),
-                            "supported_languages": meta.supported_languages,
-                            "rules_version": getattr(meta, "rules_version", "")
-                        },
-                        stdout_preview=res.stdout[:500] if res.stdout else None,
-                        stderr_preview=res.stderr[:500] if res.stderr else None,
-                        created_at=datetime.utcnow()
+                    result = adapter.execute(target_dir, ctx)
+                    if (
+                        not isinstance(result, ScannerExecutionResult)
+                        or result.status not in TERMINAL_STATES
+                        or not isinstance(result.raw_findings, list)
+                        or not all(isinstance(finding, RawFinding) for finding in result.raw_findings)
+                    ):
+                        raise ValueError("Malformed scanner result")
+                else:
+                    applicability = applicability_for(component, audit, languages)
+                    result = ScannerExecutionResult(
+                        meta.name, "unknown", "NOT_APPLICABLE" if applicability else "NOT_VERIFIED",
+                        0, error_code="UNSUPPORTED_PROJECT",
                     )
-                    db.add(tool_run)
-                    db.commit()
-
-                    log_audit_event(
-                        db,
-                        audit_id=audit_id,
-                        stage="SCANNING",
-                        state="DONE" if res.status == "COMPLETED" else "PARTIAL",
-                        message=f"{tool_identifier} (v{meta.version}) finished: {len(res.raw_findings)} findings"
-                    )
-                except Exception as exc:
-                    tool_run = ToolRunModel(
-                        audit_id=audit_id,
-                        tool=tool_identifier,
-                        version=meta.version,
-                        exit_status="FAILED",
-                        duration_ms=0,
-                        coverage_metrics={"error": str(exc)},
-                        stderr_preview=str(exc)[:500],
-                        created_at=datetime.utcnow()
-                    )
-                    db.add(tool_run)
-                    db.commit()
-
-                    log_audit_event(
-                        db,
-                        audit_id=audit_id,
-                        stage="SCANNING",
-                        state="FAILED",
-                        message=f"{tool_identifier} error: {str(exc)}"
-                    )
-            else:
-                tool_run = ToolRunModel(
-                    audit_id=audit_id,
-                    tool=tool_identifier,
-                    version=meta.version,
-                    exit_status="SKIPPED",
-                    duration_ms=0,
-                    coverage_metrics={"reason": "unsupported languages"},
-                    created_at=datetime.utcnow()
+            except (TimeoutError, TimeoutExpired):
+                result = ScannerExecutionResult(meta.name, "unknown", "TIMEOUT", 0, error_code="TOOL_TIMEOUT")
+            except SandboxUnavailableError:
+                result = ScannerExecutionResult(meta.name, "unknown", "UNAVAILABLE", 0, error_code="SANDBOX_UNAVAILABLE")
+            except Exception as exc:
+                result = ScannerExecutionResult(
+                    meta.name, "unknown", "FAILED", 0, error_code=type(exc).__name__
                 )
-                db.add(tool_run)
-                db.commit()
-
-                log_audit_event(
-                    db,
-                    audit_id=audit_id,
-                    stage="SCANNING",
-                    state="SKIPPED",
-                    message=f"{tool_identifier} skipped: unsupported languages"
-                )
-
-        # 2b. DAST Runtime Scanning Stage (if DAST in scopes or target_id is associated)
-        scope_set = {str(s).upper() for s in (audit.scopes or [])}
-        if "DAST" in scope_set or audit.target_id:
-            try:
-                from app.models.models import TargetModel
-                target_obj = None
-                if audit.target_id:
-                    target_obj = db.query(TargetModel).filter(TargetModel.id == audit.target_id).first()
-                if not target_obj and audit.session_id:
-                    target_obj = db.query(TargetModel).filter(
-                        TargetModel.session_id == audit.session_id,
-                        TargetModel.verified == True
-                    ).order_by(TargetModel.created_at.desc()).first()
-
-                if target_obj and target_obj.url:
-                    log_audit_event(
-                        db,
-                        audit_id=audit_id,
-                        stage="SCANNING",
-                        state="IN_PROGRESS",
-                        message=f"Starting DAST runtime crawler & security checks against {target_obj.url}"
-                    )
-                    from app.dast.pipeline import DastPipeline
-                    dast_res = DastPipeline.run_scan(
-                        target_url=target_obj.url,
-                        rate_limit=10,
-                        max_crawl_depth=3
-                    )
-                    if dast_res and dast_res.findings:
-                        from app.scanners.base import RawFinding, ScannerExecutionResult
-                        from app.schemas.enums import ScannerName, Severity, Confidence
-                        dast_raw: list[RawFinding] = []
-                        for df in dast_res.findings:
-                            dast_raw.append(RawFinding(
-                                rule_id=df.rule_id,
-                                title=df.title,
-                                description=df.description,
-                                category=getattr(df, "category", "dast"),
-                                severity=df.severity,
-                                confidence=getattr(df, "confidence", Confidence.CONFIRMED),
-                                file_path=getattr(df, "evidence_url", target_obj.url),
-                                start_line=1,
-                                end_line=1,
-                                raw_snippet=getattr(df, "technical_fix", ""),
-                                cwe_ids=getattr(df, "cwe_ids", []),
-                                owasp_refs=getattr(df, "owasp_refs", []),
-                                technical_fix=getattr(df, "technical_fix", "Apply recommended security headers / TLS patches."),
-                                validation_steps=getattr(df, "validation_steps", "Rescan endpoint with DAST.")
-                            ))
-                        scanner_results.append(ScannerExecutionResult(
-                            scanner=ScannerName.CUSTOM,
-                            version="2.0.0",
-                            status="COMPLETED",
-                            duration_ms=dast_res.duration_ms,
-                            raw_findings=dast_raw
-                        ))
-                    log_audit_event(
-                        db,
-                        audit_id=audit_id,
-                        stage="SCANNING",
-                        state="DONE",
-                        message=f"DAST completed: {len(dast_res.findings) if dast_res else 0} runtime findings verified on {target_obj.url}"
-                    )
-            except Exception as dast_err:
-                log_audit_event(
-                    db,
-                    audit_id=audit_id,
-                    stage="SCANNING",
-                    state="FAILED",
-                    message=f"DAST execution error: {str(dast_err)}"
-                )
+            actual_tool = result.source_tool or getattr(result.scanner, "value", result.scanner)
+            fallback = result.fallback or (actual_tool == "custom" and meta.name.value != "custom")
+            if actual_tool == "custom":
+                actual_tool = f"{component}_builtin_fallback" if fallback else component
+            result.source_tool = actual_tool
+            result.fallback = fallback
+            # A built-in substitute can emit observations but cannot establish external coverage.
+            if fallback and result.status == "COMPLETED":
+                result.status = "NOT_VERIFIED"
+            result.execution_ref = str(uuid4())
+            scanner_results.append(result)
+            _record_component(
+                db, audit_id, component, result.status, tool=actual_tool, version=result.version,
+                duration_ms=result.duration_ms,
+                findings_count=len(result.raw_findings),
+                fallback=fallback, external_status=result.external_status,
+                exit_code=result.exit_code, error_code=result.error_code,
+                applicability=applicability, execution_ref=result.execution_ref,
+            )
+            log_audit_event(
+                db, audit_id, "SCANNING", result.status, f"{actual_tool}: {result.status}"
+            )
 
         # 3. NORMALIZING Stage
         log_audit_event(
@@ -366,7 +313,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             message="Normalizing findings and verifying redaction"
         )
 
-        total_findings, has_failures = normalize_and_persist_scan_results(
+        total_findings, _ = normalize_and_persist_scan_results(
             db=db,
             audit_id=audit_id,
             scanner_results=scanner_results
@@ -382,8 +329,8 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
 
         # 3b. SBOM Extraction & Persistence (Step 4, ADR-002)
         try:
-            sbom_components = parse_lockfile_components(target_dir)
-            persisted_count = persist_sbom_components(db, audit_id, sbom_components)
+            inventory = inspect_dependency_inventory(target_dir)
+            persisted_count = persist_sbom_components(db, audit_id, inventory.components)
             if persisted_count > 0:
                 log_audit_event(
                     db,
@@ -392,8 +339,15 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     state="DONE",
                     message=f"SBOM generated: cataloged {persisted_count} components across lockfiles."
                 )
-        except Exception as sbom_err:
-            pass
+            _record_component(
+                db, audit_id, "sbom", inventory.status, inputs=inventory.inputs,
+                components_count=persisted_count, scope="root-dependency-inventory",
+                inventory_outcome="COMPLETE" if inventory.status == "COMPLETED" else
+                "PARTIAL" if persisted_count else "UNAVAILABLE",
+            )
+        except Exception:
+            db.rollback()
+            _record_component(db, audit_id, "sbom", "FAILED")
 
         # 4. CONTROLS EVALUATION & REMEDIATION Stage (M3)
         log_audit_event(
@@ -404,12 +358,14 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             message="Evaluating 32 security controls and generating remediations"
         )
 
-        evaluate_security_controls(
+        security_controls = evaluate_security_controls(
             db=db,
             audit_id=audit_id,
             detected_languages=languages,
             detected_frameworks=frameworks
         )
+
+        _record_component(db, audit_id, "security_controls", "COMPLETED", control_refs=[row.id for row in security_controls])
 
         generate_deterministic_remediations(
             db=db,
@@ -424,14 +380,19 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     as_of_val = datetime.strptime(str(settings.AS_OF_DATE)[:10], "%Y-%m-%d").date()
                 except Exception:
                     pass
-            evaluate_dpdp_controls(
+            dpdp_controls = evaluate_dpdp_controls(
                 db=db,
                 audit_id=audit_id,
                 as_of_date=as_of_val or date.today()
             )
 
-        audit.status = "PARTIAL" if has_failures else "COMPLETED"
+            _record_component(db, audit_id, "dpdp_controls", "COMPLETED", control_refs=[row.id for row in dpdp_controls])
+
+        coverage = assess_coverage(db, audit)
+        audit.status = "COMPLETED" if coverage["complete"] else "PARTIAL"
         audit.current_stage = "COMPLETED"
+        audit.completed_at = datetime.utcnow()
+        audit.coverage_json = {**(audit.coverage_json or {}), "evidence_revision": EVIDENCE_REVISION, "mandatory_coverage": coverage}
         db.commit()
 
         log_audit_event(
@@ -439,22 +400,27 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             audit_id=audit_id,
             stage="CONTROLS",
             state="DONE",
-            message="Security controls evaluation and remediations complete."
+            message="Assessment finished." if coverage["complete"] else "Assessment finished with incomplete mandatory coverage."
         )
 
     except Exception as exc:
+        db.rollback()
+        if not claimed:
+            raise
         audit.status = "FAILED"
-        audit.current_stage = "SCANNING"
+        audit.current_stage = "FAILED"
+        audit.completed_at = datetime.utcnow()
+        audit.coverage_json = {**(audit.coverage_json or {}), "mandatory_coverage": assess_coverage(db, audit)}
         db.commit()
         log_audit_event(
             db,
             audit_id=audit_id,
             stage="SCANNING",
             state="FAILED",
-            message=f"Pipeline failed: {str(exc)}"
+            message=f"Pipeline failed ({type(exc).__name__})."
         )
     finally:
-        if not worktree_dir:
+        if claimed and not worktree_dir:
             purge_worktree(settings.WORKTREE_STORAGE_DIR / str(audit_id))
         db.close()
 
@@ -470,12 +436,12 @@ def start_rq_worker() -> None:
     worker_logger = logging.getLogger("securescan.worker")
     try:
         import redis
-        from rq import Worker, Queue, Connection
-        conn = redis.from_url(settings.REDIS_URL)
-        with Connection(conn):
-            worker_logger.info("SecureScan RQ worker listening on queue '%s'...", settings.RQ_QUEUE_NAME)
-            worker = Worker([Queue(settings.RQ_QUEUE_NAME)])
-            worker.work()
+        from rq import Queue, Worker
+        conn = redis.from_url(settings.REDIS_URL, socket_connect_timeout=3)
+        conn.ping()
+        queue = Queue(settings.RQ_QUEUE_NAME, connection=conn)
+        worker_logger.info("SecureScan RQ worker listening on queue '%s'...", settings.RQ_QUEUE_NAME)
+        Worker([queue], connection=conn).work()
     except Exception as exc:
         worker_logger.error("RQ worker startup failed: %s", exc)
         raise

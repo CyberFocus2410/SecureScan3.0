@@ -80,6 +80,8 @@ def test_step6_static_scanner_clean_models_produce_pass_evidenced():
 
 def test_step6_runtime_scanner_blocks_unverified_target():
     """Verify runtime DB scanner strictly refuses to scan unverified targets."""
+    from app.core.errors import DastDisabledError
+
     db = SessionLocal()
     try:
         session_id = str(uuid.uuid4())
@@ -95,14 +97,16 @@ def test_step6_runtime_scanner_blocks_unverified_target():
         db.commit()
 
         scanner = DatabaseRuntimeScanner(db)
-        with pytest.raises(TargetNotVerifiedError):
+        with pytest.raises(DastDisabledError):
             scanner.execute_runtime_scan(target_id)
     finally:
         db.close()
 
 
 def test_step6_runtime_scanner_blocks_private_and_gov_targets():
-    """Verify runtime DB scanner blocks private IP, cloud metadata, and .gov.in domains."""
+    """Verify disabled runtime DB scanner stops before examining destination policy."""
+    from app.core.errors import DastDisabledError
+
     db = SessionLocal()
     try:
         session_id = str(uuid.uuid4())
@@ -123,7 +127,7 @@ def test_step6_runtime_scanner_blocks_private_and_gov_targets():
         record_scan_consent(db, target_id=target_id, user_id=session_id, client_ip="198.51.100.1")
 
         scanner = DatabaseRuntimeScanner(db)
-        with pytest.raises(SSRFBlockedError):
+        with pytest.raises(DastDisabledError):
             scanner.execute_runtime_scan(target_id)
     finally:
         db.close()

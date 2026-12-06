@@ -17,6 +17,7 @@ class ReportResponse(BaseModel):
     format: str
     status: str = Field(..., description="PROCESSING, COMPLETED, FAILED")
     download_url: Optional[str] = None
+    evidence_status: str = "REASSESSMENT_REQUIRED"
     expires_at: datetime
     created_at: datetime
 

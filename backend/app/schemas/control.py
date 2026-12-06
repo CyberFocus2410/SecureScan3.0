@@ -57,5 +57,8 @@ class SecurityCoverageSummary(BaseModel):
 
 
 class SecurityCoverageResponse(BaseModel):
+    evidence_status: str = "REASSESSMENT_REQUIRED"
+    evidence_classification: dict | None = None
+    mandatory_coverage: dict | None = None
     summary: SecurityCoverageSummary
     controls: list[ControlResult]

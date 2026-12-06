@@ -1,3 +1,4 @@
+import { HistoricalEvidenceNotice } from '../../components/HistoricalEvidenceNotice';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   createReport,
-  getSessionId,
+  downloadReport,
   getSarifReport,
   getMarkdownReport,
   getFixPack
@@ -29,23 +30,14 @@ export const ReportPage: React.FC = () => {
 
     try {
       const report = await createReport(auditId, format);
-      const downloadUrl = `/api/v1/reports/${report.report_id}/download`;
-
-      const res = await fetch(downloadUrl, {
-        headers: {
-          'X-Session-ID': getSessionId()
-        }
-      });
-
-      if (!res.ok) {
-        throw new Error(`Download failed with status ${res.status}`);
-      }
-
+      const res = await downloadReport(report.report_id);
+      const filePrefix = res.headers.get('X-SecureScan-Evidence-Status') === 'CURRENT_PIPELINE'
+        ? 'securescan_report_' : 'historical_securescan_report_';
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `securescan_report_${auditId.slice(0, 8)}.${format}`;
+      a.download = filePrefix + auditId.slice(0, 8) + '.' + format;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -132,6 +124,7 @@ export const ReportPage: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
+      <HistoricalEvidenceNotice auditId={auditId} />
       <Link to={`/audits/${auditId}/security`} className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white mb-6">
         <ArrowLeft className="w-4 h-4" />
         <span>Back to Security Findings</span>
@@ -157,7 +150,7 @@ export const ReportPage: React.FC = () => {
             <p className="font-semibold mb-0.5">Mandatory Report Classification</p>
             <p>
               Developer-assistance report — not a penetration test, legal opinion, or compliance certificate.
-              All findings include pinned commit SHA, verified tool versions, and honest coverage counts.
+              Use the report metadata to review available source revisions, tool provenance, and assessment coverage.
             </p>
           </div>
         </div>

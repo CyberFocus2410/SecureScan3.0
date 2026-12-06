@@ -15,14 +15,14 @@ tools:
     type: "binary"
     release_url: "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz"
     description: "High-speed secret detection in files and git commit history"
-    sha256: "bf6d9f8c6eb89df0bcf5f70b777a83d038fdb2cf428dc3253b276707324ba5dc"
+    sha256: "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
 
   trufflehog:
     version: "3.88.3"
     type: "binary"
     release_url: "https://github.com/trufflesecurity/trufflehog/releases/download/v3.88.3/trufflehog_3.88.3_linux_amd64.tar.gz"
     description: "Secondary secret detection and verified credential analysis"
-    sha256: "c553eb6c35cb5c9e2b1ea92bb87cb66ca94cfbfa61d1525048ba8d234a98f1a2"
+    sha256: "92a7954bd14b89d781bcd19e6895b94bdf8e35b19e88c214a2ee47bbf6914d98"
 
   osv-scanner:
     version: "1.9.2"
@@ -43,7 +43,7 @@ tools:
     type: "binary"
     release_url: "https://github.com/anchore/syft/releases/download/v1.19.0/syft_1.19.0_linux_amd64.tar.gz"
     description: "Software Bill of Materials (SBOM) generator in CycloneDX & SPDX"
-    sha256: "e44c20fbf51ec6b6bf0ef386d8a4e8d356c3ee7cae7c5b62b0e6dfbb3a7266a0"
+    sha256: "1dec148ea36aef68a866e35528974b5dbc106ba0b545f1a262ad977d48294637"
 
   bandit:
     version: "1.8.0"
@@ -64,7 +64,7 @@ tools:
     type: "binary"
     release_url: "https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64"
     description: "Dockerfile static analysis and best practice validator"
-    sha256: "56de6d5e5ec427e12d619d854475451e4de0b7da607739a163a86301996d8fe6"
+    sha256: "56de6d5e5ec427e17b74fa48d51271c7fc0d61244bf5c90e828aab8362d55010"
 
   zizmor:
     version: "1.1.1"
@@ -78,7 +78,7 @@ tools:
     type: "binary"
     release_url: "https://github.com/rhysd/actionlint/releases/download/v1.7.4/actionlint_1.7.4_linux_amd64.tar.gz"
     description: "Static syntax and security checker for GitHub Actions workflows"
-    sha256: "b6214152fb4db8f36c84133ae3da38b3fc33342557e93da2774db37a85e68c07"
+    sha256: "fc0a6886bbb9a23a39eeec4b176193cadb54ddbe77cdbb19b637933919545395"
 
   retirejs:
     version: "5.2.4"
@@ -106,4 +106,4 @@ tools:
     type: "binary"
     release_url: "https://github.com/securego/gosec/releases/download/v2.21.4/gosec_2.21.4_linux_amd64.tar.gz"
     description: "Go source code AST security analysis engine"
-    sha256: "45053702a11fa35ce82d8c903828c21a44138e6473199c15fe6b856cbf953609"
+    sha256: "9229dbfdc092b176e628b9ea6e4210757373b819f47365cedd9f9e12d3b2c173"

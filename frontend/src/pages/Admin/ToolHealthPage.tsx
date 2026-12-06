@@ -1,14 +1,26 @@
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { fetchToolHealth, ToolHealthResponse } from '../../services/api';
 
 export const ToolHealthPage: React.FC = () => {
-  const { data, isLoading, error, refetch, isFetching } = useQuery<ToolHealthResponse>({
-    queryKey: ['admin-tools'],
-    queryFn: fetchToolHealth,
-    staleTime: 10000,
-  });
+  const [token, setToken] = React.useState('');
+  const [data, setData] = React.useState<ToolHealthResponse>();
+  const [error, setError] = React.useState<string>();
+  const [isFetching, setFetching] = React.useState(false);
+
+  async function loadDiagnostics(event: React.FormEvent) {
+    event.preventDefault();
+    setData(undefined);
+    setError(undefined);
+    setFetching(true);
+    try {
+      setData(await fetchToolHealth(token));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Diagnostics unavailable.');
+    } finally {
+      setFetching(false);
+    }
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
@@ -21,15 +33,23 @@ export const ToolHealthPage: React.FC = () => {
           <span>/</span>
           <span className="font-semibold text-slate-900 dark:text-slate-100">Tool Health & Diagnostics</span>
         </div>
-        <button
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-50 transition-colors shadow-sm"
-        >
-          <span className={isFetching ? 'animate-spin' : ''}>↻</span>
-          {isFetching ? 'Running Self-Tests...' : 'Re-run Diagnostics'}
-        </button>
       </div>
+      <form onSubmit={loadDiagnostics} className="mb-6 flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-sm">
+          Operator token
+          <input
+            type="password"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            className="rounded border border-slate-400 bg-transparent px-3 py-1.5"
+          />
+        </label>
+        <button type="submit" disabled={!token || isFetching} className="rounded bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900">
+          {isFetching ? 'Checking tools?' : 'Run diagnostics'}
+        </button>
+      </form>
+
 
       {/* Title */}
       <div className="mb-8">
@@ -52,7 +72,7 @@ export const ToolHealthPage: React.FC = () => {
         </p>
       </div>
 
-      {isLoading && (
+      {isFetching && (
         <div className="py-20 text-center">
           <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
           <p className="text-sm text-slate-500">Running diagnostic self-tests against sandbox fixtures...</p>
@@ -61,7 +81,7 @@ export const ToolHealthPage: React.FC = () => {
 
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300 text-sm">
-          Failed to load tool diagnostic report: {(error as Error).message}
+          Failed to load tool diagnostic report: {error}
         </div>
       )}
 
@@ -87,11 +107,11 @@ export const ToolHealthPage: React.FC = () => {
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
               <div className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Scanners</div>
               <div className="text-lg font-bold text-slate-900 dark:text-white mt-1">{data.total_areas} Areas</div>
-              <div className="text-xs text-slate-500 mt-1">100% verification coverage</div>
+              <div className="text-xs text-slate-500 mt-1">Configured diagnostic categories</div>
             </div>
 
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-              <div className="text-xs font-medium text-slate-500 uppercase tracking-wider">Primary Tools Active</div>
+              <div className="text-xs font-medium text-slate-500 uppercase tracking-wider">Primary Tools Detected</div>
               <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">
                 {data.primary_count} Installed
               </div>
@@ -99,11 +119,11 @@ export const ToolHealthPage: React.FC = () => {
             </div>
 
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-              <div className="text-xs font-medium text-slate-500 uppercase tracking-wider">Fallback Chains Active</div>
+              <div className="text-xs font-medium text-slate-500 uppercase tracking-wider">Fallbacks Reported</div>
               <div className="text-lg font-bold text-blue-600 dark:text-blue-400 mt-1">
-                {data.fallback_count} Operational
+                {data.fallback_count} Reported
               </div>
-              <div className="text-xs text-slate-500 mt-1">Zero downtime degraded execution</div>
+              <div className="text-xs text-slate-500 mt-1">Built-in fallback availability</div>
             </div>
           </div>
 

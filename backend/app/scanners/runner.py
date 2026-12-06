@@ -1,4 +1,5 @@
 """Sandboxed container execution runner (Architecture §5, NFR-03, ADR-002)."""
+from app.core.assessment_execution import require_static_execution
 import re
 import shutil
 import subprocess
@@ -68,5 +69,6 @@ def execute_sandboxed_command(
     Enforces timeout, resource constraints, terminal escape stripping, and production fail-closed.
     Returns (returncode, stdout, stderr, duration_ms).
     """
+    require_static_execution()
     engine = get_sandbox_engine()
     return engine.execute(cmd, worktree_dir, timeout_seconds=timeout_seconds)

@@ -77,12 +77,9 @@ class DastPipeline:
 
         # Step 1: Scope & Ownership Gate Verification
         emit_progress("GATE_CHECK", 5, "Verifying target ownership, consent, and scope boundaries...")
-        if db and target_id:
-            assert_target_can_be_scanned(
-                db=db,
-                target_id=target_id,
-                requires_active_testing=(intensity.lower() != "passive")
-            )
+        if db is None or not target_id:
+            raise DastDisabledError("Runtime assessment requires the isolated execution and authorization boundary.")
+        assert_target_can_be_scanned(db=db, target_id=target_id, requires_active_testing=True)
 
         # Anti-SSRF Check
         assert_safe_target_url(target_url)

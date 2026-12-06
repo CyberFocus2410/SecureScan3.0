@@ -55,11 +55,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not settings.RATE_LIMIT_ENABLED or request.url.path in ("/", "") or any(request.url.path.startswith(p) for p in self.EXEMPT_PREFIXES):
             return await call_next(request)
 
-        # Identify client by X-Forwarded-For or client host
+        # Use the client address supplied by the ASGI server.
         client_ip = request.client.host if request.client else "127.0.0.1"
-        x_forwarded_for = request.headers.get("x-forwarded-for")
-        if x_forwarded_for:
-            client_ip = x_forwarded_for.split(",")[0].strip()
 
         key = f"ip:{client_ip}"
 

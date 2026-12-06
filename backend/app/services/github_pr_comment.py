@@ -17,7 +17,8 @@ class GitHubPrCommentGenerator:
         fail_on_threshold: str,
         findings: list[dict[str, Any]],
         dpdp_score: int | None = None,
-        commit_sha: str | None = None
+        commit_sha: str | None = None,
+        gate_reasons: list[str] | None = None
     ) -> str:
         status_badge = "✅ **SECURESCAN CI GATE: PASSED**" if gate_passed else "❌ **SECURESCAN CI GATE: FAILED**"
         verdict_msg = (
@@ -25,6 +26,9 @@ class GitHubPrCommentGenerator:
             if gate_passed
             else f"Audit identified active findings meeting or exceeding threshold `{fail_on_threshold}`."
         )
+
+        if not gate_passed and gate_reasons:
+            verdict_msg = " ".join(gate_reasons)
 
         # Count active findings by priority (P0-P3)
         p_counts = {"P0": 0, "P1": 0, "P2": 0, "P3": 0}

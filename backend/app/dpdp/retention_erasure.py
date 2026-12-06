@@ -1,4 +1,5 @@
 """Data Retention, Storage Limitation and Erasure Audit Engine (Step 10, DPDP Act 2023 §8(7)-(8), §12)."""
+from app.core.assessment_execution import require_static_execution
 from dataclasses import dataclass, field
 import logging
 import os
@@ -66,6 +67,7 @@ class RetentionErasureAuditor:
 
     @classmethod
     def audit_worktree(cls, worktree_dir: Path) -> RetentionErasureAuditReport:
+        require_static_execution()
         report = RetentionErasureAuditReport()
 
         for root, _, files in os.walk(worktree_dir):

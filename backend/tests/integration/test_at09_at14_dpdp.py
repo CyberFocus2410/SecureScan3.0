@@ -22,7 +22,7 @@ VULN_PYTHON_DIR = ROOT_DIR / "fixtures" / "vulnerable-python-api"
 # -----------------------------------------------------------------------------
 # AT-09: Candidate personal data asset & data-flow extraction
 # -----------------------------------------------------------------------------
-def test_at09_candidate_personal_data_extraction_unknown_purpose():
+def test_at09_candidate_personal_data_extraction_unknown_purpose(allow_inert_source_fixture):
     """
     AT-09: Candidate personal-data extraction identifies personal data fields (e.g. email, national_id),
     while purpose, processor, and retention period strictly remain 'unknown' (FR-DPD-04).

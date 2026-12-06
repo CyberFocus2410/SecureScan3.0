@@ -2,6 +2,8 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, HttpUrl, ConfigDict
+from pydantic import computed_field
+from app.core.evidence import classify_evidence
 from app.schemas.enums import AuditStatus, AuditScope
 
 
@@ -46,6 +48,11 @@ class AuditCoverage(BaseModel):
     dpdp: dict[str, int] = Field(default_factory=dict)
 
 
+class MandatoryCoverage(BaseModel):
+    complete: bool
+    components: dict[str, str]
+
+
 class Audit(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     repository_id: UUID
@@ -56,5 +63,12 @@ class Audit(BaseModel):
     created_at: datetime = Field(default_factory=datetime.utcnow)
     completed_at: datetime | None = None
     coverage: AuditCoverage | None = None
+    mandatory_coverage: MandatoryCoverage | None = None
+    evidence_status: str = "REASSESSMENT_REQUIRED"
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field
+    @property
+    def evidence_classification(self) -> dict:
+        return classify_evidence(self.evidence_status, status=self.status.value)

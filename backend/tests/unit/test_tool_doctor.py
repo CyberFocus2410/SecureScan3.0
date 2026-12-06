@@ -6,7 +6,12 @@ from app.services.tool_doctor import run_tool_diagnostics
 client = TestClient(app)
 
 
-def test_run_tool_diagnostics_coverage():
+def test_run_tool_diagnostics_coverage(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("app.services.tool_doctor.check_cli_tool", lambda *args: (False, None))
+    monkeypatch.setattr("app.services.tool_doctor.get_sandbox_engine", lambda: SimpleNamespace(name="fixture"))
+
     """Verify tool doctor checks all 10 mandated areas with operational status."""
     report = run_tool_diagnostics()
     assert report["total_areas"] == 10
@@ -31,12 +36,13 @@ def test_run_tool_diagnostics_coverage():
         assert tool["active_engine"] is not None
 
 
-def test_admin_tools_api_endpoint():
-    """Verify GET /api/v1/admin/tools returns 200 with valid structure."""
-    response = client.get("/api/v1/admin/tools")
+def test_admin_tools_api_endpoint(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ADMIN_TOOLS_TOKEN", "fixture-operator-token")
+    monkeypatch.setattr("app.api.v1.admin.run_tool_diagnostics", lambda: {"status": "DEGRADED"})
+    assert client.get("/api/v1/admin/tools").status_code == 403
+    assert client.get("/api/v1/admin/tools", headers={"Authorization": "Bearer incorrect"}).status_code == 403
+    response = client.get("/api/v1/admin/tools", headers={"Authorization": "Bearer fixture-operator-token"})
     assert response.status_code == 200
-    data = response.json()
-    assert "status" in data
-    assert "tools" in data
-    assert "sandbox" in data
-    assert len(data["tools"]) == 10
+    assert response.json()["status"] == "DEGRADED"

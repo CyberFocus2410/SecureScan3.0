@@ -1,3 +1,4 @@
+import { HistoricalEvidenceNotice } from '../../components/HistoricalEvidenceNotice';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
@@ -120,6 +121,7 @@ export const SecurityPage: React.FC = () => {
               alt="SecureScan AI Logo"
               className="w-8 h-8 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 object-cover flex-shrink-0"
             />
+            <HistoricalEvidenceNotice auditId={auditId} />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Security Audit Results
             </h1>
@@ -500,7 +502,7 @@ export const SecurityPage: React.FC = () => {
                     <FileCode className="w-3.5 h-3.5" />
                     <span className="truncate">{f.file_path}:{f.start_line}</span>
                     <span>·</span>
-                    <span className="capitalize">{f.scanner_name}</span>
+                    <span className="capitalize">{f.scanner_name ?? 'Unknown scanner'}</span>
                   </div>
                 </Link>
               ))

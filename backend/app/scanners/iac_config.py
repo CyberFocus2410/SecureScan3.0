@@ -81,6 +81,9 @@ class IacConfigScanner(BaseScannerAdapter):
 
         self.last_evidenced_passes = evidenced_passes
 
+        for finding in findings:
+            finding.source_tool = "builtin_iac_config"
+            finding.source_version = self.VERSION
         return ScannerExecutionResult(
             scanner=ScannerName.CUSTOM,
             version=self.VERSION,

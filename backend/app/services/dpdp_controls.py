@@ -86,9 +86,9 @@ def evaluate_dpdp_controls(
         # 2. Control Specific Predicates
         if ctrl_id == "DPDP-001":  # Scope & Applicability
             if applicability.status == "APPLICABLE":
-                state = ControlState.PASS_EVIDENCED
-                readiness = "evidence_supports"
-                rationale = "Questionnaire confirms applicability under Section 3 (digital personal data processed with India nexus)."
+                state = ControlState.NOT_VERIFIED
+                readiness = "requires_legal_review"
+                rationale = "Available information is insufficient to verify this control."
             elif applicability.status == "NOT_APPLICABLE":
                 state = ControlState.NOT_APPLICABLE
                 readiness = "not_applicable"
@@ -102,9 +102,9 @@ def evaluate_dpdp_controls(
             # Check if source code has consent withdrawal or delete account routes
             has_withdrawal_route = any("withdraw" in f.file_path.lower() or "consent" in f.file_path.lower() for f in sec_findings)
             if has_withdrawal_route:
-                state = ControlState.PASS_EVIDENCED
-                readiness = "evidence_supports"
-                rationale = "Identified endpoint or interface associated with consent management."
+                state = ControlState.NOT_VERIFIED
+                readiness = "requires_legal_review"
+                rationale = "Available information is insufficient to verify this control."
             else:
                 state = ControlState.POTENTIAL_GAP
                 readiness = "potential_gap"
@@ -120,9 +120,9 @@ def evaluate_dpdp_controls(
                     "Evaluated as potential technical safeguard gap; not a statutory declaration of breach."
                 )
             else:
-                state = ControlState.PASS_EVIDENCED
-                readiness = "evidence_supports"
-                rationale = "Static checks observed baseline technical security safeguards across surveyed codebase."
+                state = ControlState.NOT_VERIFIED
+                readiness = "requires_legal_review"
+                rationale = "Available information is insufficient to verify this control."
 
         elif ctrl_id == "DPDP-011":  # Children's Data
             if profile_answers.get("processes_children_data") is False:
@@ -154,9 +154,9 @@ def evaluate_dpdp_controls(
 
         elif ctrl_id == "DPDP-015":  # Cross-border transfers
             if profile_answers.get("cross_border_transfers") is False:
-                state = ControlState.PASS_EVIDENCED
-                readiness = "evidence_supports"
-                rationale = "Attestation confirms personal data is not transferred outside India."
+                state = ControlState.NOT_VERIFIED
+                readiness = "requires_legal_review"
+                rationale = "Available information is insufficient to verify this control."
             else:
                 state = ControlState.NOT_VERIFIED
                 readiness = "requires_legal_review"
@@ -171,9 +171,9 @@ def evaluate_dpdp_controls(
                     "involving credential or personal data fields. Correlated to Section 8(5) safeguards without declaring a breach."
                 )
             else:
-                state = ControlState.PASS_EVIDENCED
-                readiness = "evidence_supports"
-                rationale = "No direct personal data exposure or credential leaks identified in surveyed endpoints."
+                state = ControlState.NOT_VERIFIED
+                readiness = "requires_legal_review"
+                rationale = "Available information is insufficient to verify this control."
 
         else:
             state = ControlState.NOT_VERIFIED

@@ -10,41 +10,10 @@ from pathlib import Path
 from typing import Dict, Any, List
 
 from app.core.config import settings
-from app.core.tools import find_cli_tool, check_cli_tool, ensure_tools_installed
+from app.core.tools import check_cli_tool
 from app.sandbox import get_sandbox_engine
 
 logger = logging.getLogger(__name__)
-
-
-def check_cli_tool(binary_name: str, version_arg: str = "--version") -> tuple[bool, str | None]:
-    """Check whether a binary is available on PATH or in local .bin and return its version."""
-    path = shutil.which(binary_name)
-    if not path:
-        extra_candidates = [
-            Path(__file__).resolve().parent.parent.parent / ".bin" / binary_name,
-            Path.home() / ".local" / "bin" / binary_name,
-            Path("/usr/local/bin") / binary_name,
-            Path("/usr/bin") / binary_name,
-        ]
-        for candidate in extra_candidates:
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                path = str(candidate)
-                break
-    if not path:
-        return False, None
-    try:
-        proc = subprocess.run(
-            [path, version_arg],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=3
-        )
-        output = (proc.stdout or proc.stderr or "").strip()
-        version_line = output.splitlines()[0] if output else "installed"
-        return True, version_line[:60]
-    except Exception:
-        return True, "installed"
 
 
 def run_tool_diagnostics() -> Dict[str, Any]:
@@ -56,12 +25,6 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     - Reports version, status (PASS, FALLBACK_ACTIVE, FAIL), and active engine.
     Safe against missing fixtures, network issues, and unhandled exceptions.
     """
-    # Trigger self-healing binary bootstrap on Linux/Render if any tool is missing
-    try:
-        ensure_tools_installed()
-    except Exception as exc:
-        logger.warning("Tool bootstrap check caught non-fatal exception: %s", exc)
-
     fixtures_dir = settings.BASE_DIR / "fixtures"
     if not fixtures_dir.exists():
         fixtures_dir = Path(__file__).resolve().parent.parent.parent.parent / "fixtures"
@@ -80,7 +43,7 @@ def run_tool_diagnostics() -> Dict[str, Any]:
         if semgrep_ok:
             status = "PASS"
             active = "PRIMARY (Semgrep)"
-            details = f"Semgrep operational: {semgrep_ver}"
+            details = f"Semgrep version probe returned: {semgrep_ver}"
         else:
             findings_count = 0
             if py_fixture.exists():
@@ -111,12 +74,12 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 2. Deep SAST (Taint Analysis)
-    codeql_ok, codeql_ver = check_cli_tool("codeql")
+    codeql_ok, codeql_ver = False, None  # No execution adapter.
     try:
         if codeql_ok:
             status = "PASS"
             active = "PRIMARY (CodeQL)"
-            details = f"CodeQL operational: {codeql_ver}"
+            details = f"CodeQL version probe returned: {codeql_ver}"
         elif semgrep_ok:
             status = "PASS"
             active = "PRIMARY (Semgrep Taint Engine)"
@@ -150,11 +113,11 @@ def run_tool_diagnostics() -> Dict[str, Any]:
         if gitleaks_ok:
             status = "PASS"
             active = "PRIMARY (Gitleaks)"
-            details = f"Gitleaks operational: {gitleaks_ver}"
+            details = f"Gitleaks version probe returned: {gitleaks_ver}"
         elif trufflehog_ok:
             status = "PASS"
             active = "PRIMARY (TruffleHog)"
-            details = f"TruffleHog operational: {trufflehog_ver}"
+            details = f"TruffleHog version probe returned: {trufflehog_ver}"
         else:
             secrets_count = 0
             if py_fixture.exists():
@@ -198,17 +161,17 @@ def run_tool_diagnostics() -> Dict[str, Any]:
 
     # 5. Dependencies / SCA
     osv_ok, osv_ver = check_cli_tool("osv-scanner")
-    pip_audit_ok, pip_audit_ver = check_cli_tool("pip-audit")
-    trivy_ok, trivy_ver = check_cli_tool("trivy")
+    pip_audit_ok, pip_audit_ver = False, None  # No execution adapter.
+    trivy_ok, trivy_ver = False, None  # No execution adapter.
     try:
-        if osv_ok or pip_audit_ok or trivy_ok:
+        if osv_ok:
             status = "PASS"
             primary_name = "OSV-Scanner" if osv_ok else ("pip-audit" if pip_audit_ok else "Trivy")
             active = f"PRIMARY ({primary_name})"
             details = f"Dependency scanner available: {osv_ver or pip_audit_ver or trivy_ver}"
         else:
             status = "FALLBACK_ACTIVE"
-            active = "FALLBACK (Offline Advisory Lockfile Analyzer / pip-audit)"
+            active = "FALLBACK (Offline Advisory Lockfile Analyzer)"
             details = "OSV/Trivy CLI absent; offline CVE advisory analyzer operational on lockfiles"
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
@@ -220,10 +183,10 @@ def run_tool_diagnostics() -> Dict[str, Any]:
 
     results.append({
         "category": "Dependencies / SCA",
-        "primary_tool": "OSV-Scanner (1.9.2) + Trivy fs (0.58.0)",
-        "primary_installed": osv_ok or pip_audit_ok or trivy_ok,
+        "primary_tool": "OSV-Scanner (1.9.2)",
+        "primary_installed": osv_ok,
         "primary_version": osv_ver or pip_audit_ver or trivy_ver,
-        "fallback_tool": "pip-audit / Grype / Offline Advisory Lockfile Engine",
+        "fallback_tool": "Offline Advisory Lockfile Engine",
         "fallback_available": True,
         "active_engine": active,
         "status": status,
@@ -231,12 +194,12 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 6. SBOM (Software Bill of Materials)
-    syft_ok, syft_ver = check_cli_tool("syft", "version")
+    syft_ok, syft_ver = False, None  # No execution adapter.
     try:
         if syft_ok:
             status = "PASS"
             active = "PRIMARY (Syft)"
-            details = f"Syft operational: {syft_ver}"
+            details = f"Syft version probe returned: {syft_ver}"
         else:
             status = "FALLBACK_ACTIVE"
             active = "FALLBACK (Trivy SBOM / Native CycloneDX Lockfile Parser)"
@@ -260,7 +223,7 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 7. Container / Dockerfile
-    hadolint_ok, hadolint_ver = check_cli_tool("hadolint")
+    hadolint_ok, hadolint_ver = False, None  # No execution adapter.
     try:
         if hadolint_ok or trivy_ok:
             status = "PASS"
@@ -289,12 +252,12 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 8. Infrastructure as Code (IaC)
-    checkov_ok, checkov_ver = check_cli_tool("checkov")
+    checkov_ok, checkov_ver = False, None  # No execution adapter.
     try:
         if checkov_ok:
             status = "PASS"
             active = "PRIMARY (Checkov)"
-            details = f"Checkov operational: {checkov_ver}"
+            details = f"Checkov version probe returned: {checkov_ver}"
         else:
             status = "FALLBACK_ACTIVE"
             active = "FALLBACK (IacConfigScanner Terraform/K8s/Compose Engine)"
@@ -318,13 +281,13 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 9. GitHub Actions Workflows
-    zizmor_ok, zizmor_ver = check_cli_tool("zizmor")
-    actionlint_ok, actionlint_ver = check_cli_tool("actionlint")
+    zizmor_ok, zizmor_ver = False, None  # No execution adapter.
+    actionlint_ok, actionlint_ver = False, None  # No execution adapter.
     try:
         if zizmor_ok or actionlint_ok:
             status = "PASS"
             active = f"PRIMARY ({'zizmor' if zizmor_ok else 'actionlint'})"
-            details = f"Workflow scanner operational: {zizmor_ver or actionlint_ver}"
+            details = f"Workflow scanner version probe returned: {zizmor_ver or actionlint_ver}"
         else:
             status = "FALLBACK_ACTIVE"
             active = "FALLBACK (IacConfigScanner GitHub Actions Engine)"
@@ -349,12 +312,12 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     })
 
     # 10. Frontend JS Libraries
-    retire_ok, retire_ver = check_cli_tool("retire")
+    retire_ok, retire_ver = False, None  # No execution adapter.
     try:
         if retire_ok:
             status = "PASS"
             active = "PRIMARY (Retire.js)"
-            details = f"Retire.js operational: {retire_ver}"
+            details = f"Retire.js version probe returned: {retire_ver}"
         elif osv_ok:
             status = "PASS"
             active = "PRIMARY (OSV-Scanner JS/NPM Engine)"
@@ -372,8 +335,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     results.append({
         "category": "Frontend JS Libraries",
         "primary_tool": "Retire.js (5.2.4)",
-        "primary_installed": retire_ok or osv_ok,
-        "primary_version": retire_ver or (osv_ver if osv_ok else None),
+        "primary_installed": retire_ok,
+        "primary_version": retire_ver,
         "fallback_tool": "OSV lockfile analyzer / Bundle Vulnerability Heuristics",
         "fallback_available": True,
         "active_engine": active,
@@ -399,11 +362,9 @@ def run_tool_diagnostics() -> Dict[str, Any]:
         }
 
     # Summary
-    all_operational = all(r["status"] in ("PASS", "FALLBACK_ACTIVE") for r in results)
-    is_healthy = all_operational and not sandbox_info["active_engine"].startswith(("none", "unavailable"))
 
     return {
-        "status": "HEALTHY" if is_healthy else "DEGRADED",
+        "status": "DEGRADED",
         "total_areas": len(results),
         "primary_count": sum(1 for r in results if r["status"] == "PASS"),
         "fallback_count": sum(1 for r in results if r["status"] == "FALLBACK_ACTIVE"),

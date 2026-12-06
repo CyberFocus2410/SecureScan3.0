@@ -83,25 +83,6 @@ services:
     depends_on:
       - api
 
-  dast-worker:
-    build:
-      context: .
-      dockerfile: infrastructure/docker/dast-worker.Dockerfile
-    container_name: securescan-dast-worker
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
-      REDIS_URL: redis://redis:6379/0
-      DAST_ENABLED: "true"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - default
-      - securescan-lab-net
-
   # SecureScan 2.0 Lab Targets (Profile: lab)
   # Isolated to securescan-lab-net with internal: true (Zero external egress)
   lab-juiceshop:

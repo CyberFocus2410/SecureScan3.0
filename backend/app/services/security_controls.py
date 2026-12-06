@@ -77,15 +77,7 @@ def evaluate_security_controls(
         findings_by_rule.setdefault(f.rule_id, []).append(f)
 
     # Index scanner status
-    scanner_status = {sr.scanner: sr.status for sr in scanner_runs}
-
-    SUPPORTED_FRAMEWORKS = {
-        "FastAPI", "Express", "Next.js", "React", "Flask", "Django",
-        "NestJS", "Koa", "Vue", "Angular", "Node.js", "Node"
-    }
-    is_supported_framework = bool(SUPPORTED_FRAMEWORKS.intersection(set(detected_frameworks)))
-    has_supported_language = bool({"Python", "JavaScript", "TypeScript"}.intersection(set(detected_languages)))
-    is_supported = is_supported_framework or has_supported_language
+    failed_scanners = {sr.scanner for sr in scanner_runs if sr.status in {"FAILED", "TIMEOUT", "ERROR", "UNAVAILABLE", "CANCELLED"}}
 
     # Clear any previous control results for this audit
     db.query(ControlResultModel).filter(
@@ -106,13 +98,13 @@ def evaluate_security_controls(
         linked_finding_ids: list[str] = []
 
         # 1. Scanner Crash Check
-        if method == "gitleaks" and scanner_status.get("gitleaks") == "FAILED":
+        if method == "gitleaks" and method in failed_scanners:
             state = ControlState.ERROR
             rationale = "Gitleaks secret scanner crashed during execution; check could not complete."
-        elif method == "semgrep" and scanner_status.get("semgrep") == "FAILED":
+        elif method == "semgrep" and method in failed_scanners:
             state = ControlState.ERROR
             rationale = "Semgrep SAST analyzer crashed during execution; check could not complete."
-        elif method == "osv-scanner" and scanner_status.get("osv-scanner") == "FAILED":
+        elif method == "osv-scanner" and method in failed_scanners:
             state = ControlState.ERROR
             rationale = "OSV dependency scanner encountered an error during execution."
 
@@ -124,10 +116,6 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in secret_findings]
                 rationale = f"Discovered {len(secret_findings)} hardcoded secret(s) or private token(s)."
                 evidence_summary = f"{len(secret_findings)} credential exposures scrubbed at parser boundary."
-            elif scanner_status.get("gitleaks") == "COMPLETED":
-                state = ControlState.PASS_EVIDENCED
-                rationale = "No hardcoded credentials or tokens detected across scanned repository files."
-                evidence_summary = "Gitleaks completed clean scan over repository worktree."
 
         elif ctrl_id in ("SEC-002", "SEC-003"):  # Secrets / DB strings in client assets
             client_sec_findings = [f for f in findings if "client" in f.rule_id or "sec-002" in f.rule_id or "sec-003" in f.rule_id or "env-file" in f.rule_id or "secret-in-layer" in f.rule_id]
@@ -135,9 +123,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in client_sec_findings]
                 rationale = f"Discovered {len(client_sec_findings)} exposed database/credential connection string(s) or committed secret(s) in configuration."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "No database credentials or secret variables detected in client/public assets."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Framework unsupported for automated client configuration inspection."
@@ -149,9 +134,6 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in dto_findings]
                 rationale = f"Detected {len(dto_findings)} response DTO model(s) returning sensitive attributes (passwords, tokens, or national IDs)."
                 evidence_summary = "Output schema model explicitly defines sensitive attributes."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Inspected API response schemas and request models; no sensitive attribute exposures found."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Repository framework not supported for automated response model inspection."
@@ -166,9 +148,6 @@ def evaluate_security_controls(
                     "Classified as POTENTIAL_GAP because upstream reverse proxies, API gateways, or WAFs might enforce limits."
                 )
                 evidence_summary = "Source code inspection found no limiter middleware or decorators."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Rate limiting middleware, edge constraints, or static architecture verified on API routes."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Rate limiting checks unsupported on this framework; cannot verify in-code limits."
@@ -179,9 +158,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in auth_findings]
                 rationale = "Discovered administrative endpoints without explicit authentication guards in route signature."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Authentication dependencies or route guards verified across protected and administrative endpoints."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Unable to statically verify route auth on unsupported framework."
@@ -202,9 +178,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in bfla_findings]
                 rationale = "Privileged or administrative functions detected without role-based access verification."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Function-level role guards and permission checks verified across privileged operations."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Framework unsupported for automated verification; manual inspection required."
@@ -215,9 +188,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in mass_findings]
                 rationale = "Model update handlers bind unvalidated request bodies directly to persistent entities."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Model mutation handlers use explicit field mapping or strict DTO schemas; no mass-assignment sinks detected."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Framework unsupported for automated verification; manual inspection required."
@@ -240,9 +210,6 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in relevant_inj]
                 rationale = f"Detected {len(relevant_inj)} verified injection vulnerability(ies) via AST analysis."
                 evidence_summary = "Unsafe string interpolation or concatenation directly reaches database / execution sink."
-            elif scanner_status.get("semgrep") == "COMPLETED":
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Semgrep SAST found no matching injection flaws in source code."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Semgrep SAST analyzer was not executed or did not complete."
@@ -253,9 +220,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in jwt_findings]
                 rationale = f"Detected {len(jwt_findings)} insecure JWT or session token configuration(s)."
-            elif scanner_status.get("semgrep") == "COMPLETED" or is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Semgrep SAST verified token and session configurations; no hardcoded keys, 'none' algorithm, or insecure session cookies detected."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Token and session configuration not evaluated."
@@ -266,9 +230,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in hash_findings]
                 rationale = f"Detected {len(hash_findings)} usage(s) of deprecated weak hashing or unhashed password storage."
-            elif scanner_status.get("semgrep") == "COMPLETED" or is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Semgrep SAST verified password hashing routines; no deprecated MD5/SHA-1 algorithms found."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Password hashing implementation not evaluated."
@@ -280,8 +241,8 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in tls_findings]
                 rationale = "Discovered HTTP clients with TLS certificate validation explicitly disabled."
             else:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "No disabled TLS certificate checks detected in network client configurations."
+                state = ControlState.NOT_VERIFIED
+                rationale = "No positive control-specific evidence was recorded."
 
         elif ctrl_id == "SEC-019":  # Weak cryptography, bad RNG, hardcoded keys
             crypto_findings = [f for f in findings if "crypto" in f.rule_id.lower() or "rng" in f.rule_id.lower() or "random" in f.rule_id.lower() or "sec-019" in f.rule_id]
@@ -289,9 +250,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in crypto_findings]
                 rationale = f"Detected {len(crypto_findings)} usage(s) of weak cryptography or predictable random number generators."
-            elif scanner_status.get("semgrep") == "COMPLETED" or is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Cryptographic functions verified clean; no weak ciphers (DES/RC4) or predictable RNGs in security-sensitive contexts."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Cryptographic routines not evaluated."
@@ -302,9 +260,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in cors_findings]
                 rationale = "CORS middleware is configured with wildcard origin '*' and Allow-Credentials: true."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "CORS configuration does not combine wildcard origins with credentials."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "CORS configuration not located or framework unsupported."
@@ -315,9 +270,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in debug_findings]
                 rationale = "Application configuration explicitly enables DEBUG mode or exposes debug routes/headers."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Debug mode is disabled in application settings."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Application settings file not identified for debug inspection."
@@ -328,9 +280,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in hdr_findings]
                 rationale = "Missing security response headers (e.g., CSP, HSTS, X-Content-Type-Options)."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Security headers or edge middleware constraints verified in framework configuration."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Framework unsupported for automated security headers inspection."
@@ -347,9 +296,6 @@ def evaluate_security_controls(
             elif missing_lockfile_finding:
                 state = ControlState.NOT_VERIFIED
                 rationale = "No dependency lockfile found. Cannot verify exact pinned package versions (FR-SCN-04)."
-            elif scanner_status.get("osv-scanner") == "COMPLETED":
-                state = ControlState.PASS_EVIDENCED
-                rationale = "All dependencies in lockfile verified clean against OSV vulnerability database."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Dependency manifest or lockfile not evaluated."
@@ -361,8 +307,8 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in ci_findings]
                 rationale = f"Detected {len(ci_findings)} CI/CD workflow security or permission risk(s)."
             else:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "CI/CD workflow definitions inspected; no overly permissive GITHUB_TOKEN or unpinned third-party actions detected."
+                state = ControlState.NOT_VERIFIED
+                rationale = "No positive control-specific evidence was recorded."
 
         elif ctrl_id == "SEC-025":  # Unsafe deserialization / file upload handling
             deser_findings = [f for f in findings if "deserial" in f.rule_id.lower() or "pickle" in f.rule_id.lower() or "upload" in f.rule_id.lower() or "sec-025" in f.rule_id]
@@ -370,9 +316,6 @@ def evaluate_security_controls(
                 state = ControlState.FAIL_EVIDENCED
                 linked_finding_ids = [f.id for f in deser_findings]
                 rationale = f"Detected {len(deser_findings)} unsafe deserialization or unvalidated file upload handler(s)."
-            elif scanner_status.get("semgrep") == "COMPLETED" or is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Semgrep SAST verified safe deserialization and file handling routines; no unsafe object deserialization or arbitrary file write sinks detected."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Deserialization and file handling routines not evaluated."
@@ -384,8 +327,8 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in log_findings]
                 rationale = "Logging call references sensitive parameter or token name."
             else:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "No sensitive tokens identified in application logging invocations."
+                state = ControlState.NOT_VERIFIED
+                rationale = "No positive control-specific evidence was recorded."
 
         elif ctrl_id == "SEC-027":  # Audit-trail gaps for sensitive security events
             audit_findings = [f for f in findings if "sec-027" in f.rule_id or "audit" in f.rule_id.lower()]
@@ -393,9 +336,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in audit_findings]
                 rationale = "Missing audit logging or event telemetry instrumentation for sensitive security actions."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Audit telemetry and security logging verified across authentication and administrative actions."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Audit trail logging not evaluated on this framework."
@@ -407,8 +347,8 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in backup_findings]
                 rationale = f"Detected {len(backup_findings)} exposed database dump, backup file, or public cloud bucket configuration."
             else:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Scanned repository file tree for unencrypted database dumps, backup artifacts (.bak/.sql), or public bucket references; none detected."
+                state = ControlState.NOT_VERIFIED
+                rationale = "No positive control-specific evidence was recorded."
 
         elif ctrl_id == "SEC-029":  # Pagination
             page_findings = [f for f in findings if "sec-029" in f.rule_id]
@@ -417,8 +357,8 @@ def evaluate_security_controls(
                 linked_finding_ids = [f.id for f in page_findings]
                 rationale = "Endpoint queries all records without pagination limit parameters."
             else:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Database queries appear bounded by limits or pagination parameters."
+                state = ControlState.NOT_VERIFIED
+                rationale = "No positive control-specific evidence was recorded."
 
         elif ctrl_id == "SEC-030":  # Missing CSRF protection
             csrf_findings = [f for f in findings if "csrf" in f.rule_id.lower() or "sec-030" in f.rule_id]
@@ -426,9 +366,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in csrf_findings]
                 rationale = "State-changing routes rely on ambient credentials (cookies) without explicit CSRF tokens."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "State-changing routes utilize header-based token authentication (Bearer/JWT), SameSite cookies, or anti-CSRF protection."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "CSRF protection not evaluated on this framework."
@@ -439,9 +376,6 @@ def evaluate_security_controls(
                 state = ControlState.POTENTIAL_GAP
                 linked_finding_ids = [f.id for f in typing_findings]
                 rationale = "Unvalidated request payloads or dynamically typed parameters observed in route handlers."
-            elif is_supported:
-                state = ControlState.PASS_EVIDENCED
-                rationale = "Input schema validation or static type guarantees (TypeScript / Pydantic / Zod) verified across route parameters."
             else:
                 state = ControlState.NOT_VERIFIED
                 rationale = "Input schema validation not evaluated on this framework."

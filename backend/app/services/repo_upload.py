@@ -1,4 +1,5 @@
 """Safe, bounded local repository archive (.zip) and folder upload service."""
+from app.core.assessment_execution import require_static_execution
 import hashlib
 import os
 import re
@@ -124,6 +125,7 @@ def extract_zip_safely(zip_stream: BinaryIO, target_dir: Path) -> Dict[str, Any]
     Safely extract a .zip archive into `target_dir` with Zip-Slip, symlink,
     Zip-Bomb, file-count, and size-cap protections.
     """
+    require_static_execution()
     target_dir.mkdir(parents=True, exist_ok=True)
     root_resolved = target_dir.resolve()
 
@@ -232,6 +234,7 @@ def save_uploaded_files(
     Safely write multi-file / local folder uploads into `target_dir` with
     path traversal, file-count, and size-cap enforcement.
     """
+    require_static_execution()
     target_dir.mkdir(parents=True, exist_ok=True)
     root_resolved = target_dir.resolve()
 

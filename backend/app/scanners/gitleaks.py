@@ -45,10 +45,14 @@ class GitleaksAdapter(BaseScannerAdapter):
 
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         report_path = context.get("report_path") or (worktree_dir / "gitleaks_report.json")
-        cli_bin = find_cli_tool("gitleaks") or ("gitleaks" if shutil.which("gitleaks") else None)
+        cli_bin = find_cli_tool("gitleaks")
         has_gitleaks_cli = cli_bin is not None
 
         if has_gitleaks_cli:
+            if report_path.exists() or report_path.is_symlink():
+                return ScannerExecutionResult(
+                    ScannerName.GITLEAKS, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
+                )
             cmd = [
                 cli_bin,
                 "detect",
@@ -62,6 +66,7 @@ class GitleaksAdapter(BaseScannerAdapter):
             result = ScannerExecutionResult(
                 scanner=ScannerName.GITLEAKS,
                 version=self.VERSION,
+                exit_code=code,
                 status="COMPLETED" if code == 0 else "FAILED",
                 duration_ms=duration_ms,
                 stdout=stdout,
@@ -132,22 +137,29 @@ class GitleaksAdapter(BaseScannerAdapter):
                     continue
 
         duration_ms = int((time.time() - start) * 1000)
+        for finding in findings:
+            finding.source_tool = "builtin_secret_patterns"
+            finding.source_version = "unversioned"
         return ScannerExecutionResult(
-            scanner=ScannerName.GITLEAKS,
-            version=self.VERSION,
+            scanner=ScannerName.CUSTOM,
+            version="unversioned",
             status="COMPLETED",
             duration_ms=duration_ms,
             raw_findings=findings
         )
 
     def parse(self, result: ScannerExecutionResult, report_path: Path | None = None, worktree_dir: Path | None = None) -> list[RawFinding]:
-        if result.raw_findings:
+        if result.raw_findings or result.scanner == ScannerName.CUSTOM:
             return result.raw_findings
 
         findings: list[RawFinding] = []
         if report_path and report_path.exists():
             try:
                 data = json.loads(report_path.read_text(encoding="utf-8", errors="ignore"))
+                if data is None:
+                    data = []  # Gitleaks may encode an empty report as JSON null.
+                if not isinstance(data, list):
+                    raise ValueError("Invalid Gitleaks report")
                 if isinstance(data, list):
                     for item in data:
                         raw_secret = item.get("Secret", "")
@@ -181,7 +193,13 @@ class GitleaksAdapter(BaseScannerAdapter):
                             validation_steps="Run Gitleaks locally to ensure the secret is removed."
                         ))
             except Exception:
-                pass
+                if result.status == "COMPLETED":
+                    result.status = "NOT_VERIFIED"
+                    result.error_code = "MALFORMED_REPORT"
+                return []
+        elif result.status == "COMPLETED":
+            result.status = "NOT_VERIFIED"
+            result.error_code = "MISSING_REPORT"
 
         return findings
 

@@ -209,7 +209,10 @@ def generate_pdf_with_reportlab(data: dict[str, Any]) -> bytes:
 
     story.append(Spacer(1, 15))
     story.append(Paragraph(
-        "<b>Mandatory Notice:</b> " + meta.get("mandatory_header", ""),
+        "<b>Mandatory Notice:</b> " + meta.get("mandatory_header", "")
+        + ("<br/>" + meta["evidence_notice"] if meta.get("evidence_notice") else "")
+        + ("<br/>Mandatory assessment coverage is incomplete or unverified."
+           if not (meta.get("mandatory_coverage") or {}).get("complete") else ""),
         disclaimer_style
     ))
 
@@ -220,9 +223,10 @@ def generate_pdf_with_reportlab(data: dict[str, Any]) -> bytes:
         runs_table_data = [["Scanner", "Version", "Status", "Findings"]]
         for r in runs:
             runs_table_data.append([
-                r.get("scanner", ""),
-                r.get("version", ""),
-                r.get("status", ""),
+                (r.get("evidence_classification") or {}).get("engine") or "Unknown engine",
+                (r.get("evidence_classification") or {}).get("version") or "Unknown version",
+                r.get("status", "") if (r.get("evidence_classification") or {}).get("eligible_for_current_assurance")
+                else f'{r.get("status", "Unknown")} (not verified)',
                 str(r.get("findings_count", 0))
             ])
         rt = Table(runs_table_data, colWidths=[130, 130, 130, 120])

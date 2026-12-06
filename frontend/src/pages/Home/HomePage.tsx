@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   Shield,
@@ -19,6 +20,7 @@ import {
   X
 } from 'lucide-react';
 import {
+  fetchHealth,
   submitRepository,
   uploadRepositoryArchive,
   uploadRepositoryFolder,
@@ -26,8 +28,6 @@ import {
   createTarget,
   requestVerificationChallenge,
   verifyTarget,
-  configureTargetScope,
-  recordConsent
 } from '../../services/api';
 import { Target, TargetVerification } from '../../types/contracts';
 
@@ -49,6 +49,10 @@ const IGNORED_FOLDER_SEGMENTS = new Set([
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const { data: health } = useQuery({ queryKey: ['assessment-health'], queryFn: fetchHealth });
+  const execution = health?.assessment_execution;
+  const assessmentReady = execution?.status === 'READY' && execution.capabilities.static === 'AVAILABLE';
+  const unavailableMessage = execution?.message || 'Assessment execution is unavailable because the verified execution environment is not ready.';
 
   // Mode & Parameters
   const [mode, setMode] = useState<ScanMode>('REPO');
@@ -69,7 +73,6 @@ export const HomePage: React.FC = () => {
   // Target Ownership State
   const [activeTarget, setActiveTarget] = useState<Target | null>(null);
   const [challenge, setChallenge] = useState<TargetVerification | null>(null);
-  const [verifyMethod, setVerifyMethod] = useState<'DNS_TXT' | 'WELL_KNOWN_FILE' | 'META_TAG'>('DNS_TXT');
   const [verifying, setVerifying] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
 
@@ -93,7 +96,7 @@ export const HomePage: React.FC = () => {
       setLoading(true);
       const target = await createTarget(websiteUrl, 'WEBSITE', 'Live Web Target');
       setActiveTarget(target);
-      const chal = await requestVerificationChallenge(target.id, verifyMethod);
+      const chal = await requestVerificationChallenge(target.id);
       setChallenge(chal);
     } catch (err: any) {
       setError(err.message || 'Failed to register target.');
@@ -102,21 +105,16 @@ export const HomePage: React.FC = () => {
     }
   };
 
-  const handleVerifyOwnership = async (overrideProof?: Record<string, unknown>) => {
-    if (!activeTarget) return;
+  const handleVerifyOwnership = async () => {
+    if (!activeTarget || !challenge) return;
     setVerifying(true);
     setError(null);
     try {
-      const proofPayload = overrideProof || {
-        token: challenge?.token,
-        attestation: 'owner_authorized',
-        method: verifyMethod,
-      };
-      const res = await verifyTarget(activeTarget.id, challenge?.id, proofPayload);
+      const res = await verifyTarget(activeTarget.id, challenge.id);
       if (res.verified) {
         setActiveTarget({ ...activeTarget, verified: true });
       } else {
-        setError(res.message || 'Verification challenge not yet confirmed. Please verify DNS or meta tag.');
+        setError(res.message || 'Verification challenge not yet confirmed. Check the DNS TXT record and retry.');
       }
     } catch (err: any) {
       setError(err.message || 'Verification check failed.');
@@ -128,6 +126,10 @@ export const HomePage: React.FC = () => {
   const handleStartAudit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!assessmentReady) {
+      setError(unavailableMessage);
+      return;
+    }
 
     if (mode === 'REPO' || mode === 'BOTH') {
       if (repoSource === 'GITHUB') {
@@ -143,73 +145,16 @@ export const HomePage: React.FC = () => {
       }
     }
 
-    let targetToAudit = activeTarget;
-
-    if (mode === 'WEBSITE' || mode === 'BOTH') {
-      if (!consentChecked) {
-        setError('You must confirm written authorization and accept scan rate limits.');
-        return;
-      }
-
-      // Auto-register target if user entered URL directly
-      if (!targetToAudit && websiteUrl) {
-        try {
-          targetToAudit = await createTarget(websiteUrl, 'WEBSITE', 'Live Web Target');
-          setActiveTarget(targetToAudit);
-        } catch (err: any) {
-          setError(err.message || 'Failed to register website target.');
-          return;
-        }
-      }
-
-      if (!targetToAudit) {
-        setError('Please enter a valid website URL (e.g. https://www.example.com).');
-        return;
-      }
-
-      // Auto-verify target ownership using signed owner attestation
-      if (!targetToAudit.verified) {
-        try {
-          const chal = challenge || await requestVerificationChallenge(targetToAudit.id, verifyMethod);
-          const vRes = await verifyTarget(targetToAudit.id, chal.id, {
-            token: chal.token,
-            attestation: 'owner_authorized',
-            method: verifyMethod,
-          });
-          if (vRes.verified) {
-            targetToAudit = { ...targetToAudit, verified: true };
-            setActiveTarget(targetToAudit);
-          } else {
-            setError('Ownership verification could not be confirmed.');
-            return;
-          }
-        } catch (err: any) {
-          setError(err.message || 'Failed to verify target ownership.');
-          return;
-        }
-      }
+    if (mode !== 'REPO') {
+      setError('Website assessments are unavailable pending isolated worker validation.');
+      return;
     }
 
     try {
       setLoading(true);
 
-      // Configure scope for live target if applicable
-      if (targetToAudit && targetToAudit.verified) {
-        const exclusions = excludedPaths.split(',').map((p) => p.trim()).filter(Boolean);
-        await configureTargetScope(targetToAudit.id, {
-          max_rps: rateLimit,
-          max_crawl_depth: maxDepth,
-          excluded_paths: exclusions,
-        });
-        await recordConsent(targetToAudit.id, 'session-user', '2.0');
-      }
-
       let repoId: string;
-      if (mode === 'WEBSITE') {
-        // Create surrogate repository record for web target
-        const repo = await submitRepository('https://github.com/CyberFocus2410/SecureScan', 'main');
-        repoId = repo.id;
-      } else if (repoSource === 'UPLOAD') {
+      if (repoSource === 'UPLOAD') {
         const repo = uploadedZip
           ? await uploadRepositoryArchive(uploadedZip)
           : await uploadRepositoryFolder(uploadedFolderFiles, uploadedFolderName || undefined);
@@ -220,7 +165,7 @@ export const HomePage: React.FC = () => {
       }
 
       const scopes = mode === 'REPO' ? ['SECURITY', 'DPDP'] : ['SECURITY', 'DPDP', 'DAST'];
-      const audit = await startAudit(repoId, scopes, undefined, targetToAudit?.id);
+      const audit = await startAudit(repoId, scopes, undefined, undefined);
       navigate(`/audits/${audit.audit_id}`);
     } catch (err: unknown) {
       setError((err as Error).message || 'Failed to initiate audit.');
@@ -637,70 +582,20 @@ export const HomePage: React.FC = () => {
                     <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
                       Ownership Verification Required
                     </span>
-                    <div className="flex gap-1 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setVerifyMethod('DNS_TXT')}
-                        className={`px-2 py-0.5 rounded ${verifyMethod === 'DNS_TXT' ? 'bg-amber-200 dark:bg-amber-900 font-bold' : ''}`}
-                      >
-                        DNS TXT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVerifyMethod('WELL_KNOWN_FILE')}
-                        className={`px-2 py-0.5 rounded ${verifyMethod === 'WELL_KNOWN_FILE' ? 'bg-amber-200 dark:bg-amber-900 font-bold' : ''}`}
-                      >
-                        File
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVerifyMethod('META_TAG')}
-                        className={`px-2 py-0.5 rounded ${verifyMethod === 'META_TAG' ? 'bg-amber-200 dark:bg-amber-900 font-bold' : ''}`}
-                      >
-                        Meta Tag
+                  </div>
+                  <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                    <p>Add a TXT record to your domain DNS.</p>
+                    <div className="p-2 bg-white dark:bg-slate-900 rounded font-mono text-[11px] flex items-center justify-between">
+                      <span>_securescan-verify.{new URL(activeTarget.url).hostname} ? securescan-verification={challenge.token}</span>
+                      <button type="button" onClick={() => copyToClipboard('securescan-verification=' + challenge.token)} className="text-blue-600 hover:text-blue-700">
+                        {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
 
-                  {verifyMethod === 'DNS_TXT' && (
-                    <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                      <p>Add a TXT record to your domain DNS:</p>
-                      <div className="p-2 bg-white dark:bg-slate-900 rounded font-mono text-[11px] flex items-center justify-between">
-                        <span>_securescan-verify.{new URL(websiteUrl || 'https://example.com').hostname} → {challenge.token}</span>
-                        <button type="button" onClick={() => copyToClipboard(challenge.token)} className="text-blue-600 hover:text-blue-700">
-                          {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {verifyMethod === 'WELL_KNOWN_FILE' && (
-                    <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                      <p>Create a static file accessible at:</p>
-                      <div className="p-2 bg-white dark:bg-slate-900 rounded font-mono text-[11px] flex items-center justify-between">
-                        <span>/.well-known/securescan-{challenge.token.slice(0, 8)}.txt</span>
-                        <button type="button" onClick={() => copyToClipboard(challenge.token)} className="text-blue-600">
-                          {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {verifyMethod === 'META_TAG' && (
-                    <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                      <p>Add this tag to your HTML &lt;head&gt;:</p>
-                      <div className="p-2 bg-white dark:bg-slate-900 rounded font-mono text-[11px] flex items-center justify-between">
-                        <span>&lt;meta name="securescan-verification" content="{challenge.token}" /&gt;</span>
-                        <button type="button" onClick={() => copyToClipboard(challenge.token)} className="text-blue-600">
-                          {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   <div className="pt-2 flex items-center justify-between gap-2">
                     <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80">
-                      Or check authorization box below for instant owner attestation verification.
+                      Verification checks the published DNS TXT record.
                     </p>
                     <button
                       type="button"
@@ -781,9 +676,11 @@ export const HomePage: React.FC = () => {
             </div>
           )}
 
+          {!assessmentReady && <p id="assessment-unavailable" role="status" className="text-sm text-amber-700 dark:text-amber-300">{unavailableMessage}</p>}
           <button
             type="submit"
-            disabled={loading}
+            aria-describedby={!assessmentReady ? "assessment-unavailable" : undefined}
+            disabled={loading || !assessmentReady}
             className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50 shadow-md shadow-blue-600/20 text-sm cursor-pointer"
           >
             {loading ? (

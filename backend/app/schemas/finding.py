@@ -76,6 +76,11 @@ class FindingCreate(FindingBase):
 
 
 class Finding(FindingBase):
+    scanner_name: ScannerName | None
+    scanner_version: str | None
+    confidence: Confidence | None
+    evidence_status: str = "REASSESSMENT_REQUIRED"
+    evidence_classification: dict | None = None
     id: UUID = Field(default_factory=uuid4)
     audit_id: UUID
     evidence: Evidence | None = None

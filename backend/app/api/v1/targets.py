@@ -95,7 +95,7 @@ def request_verification_challenge(
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """Generate a 30-day verification token (DNS TXT, well-known file, meta tag, or repo token)."""
+    """Generate a 30-day DNS TXT verification challenge."""
     _get_target_for_session(db, target_id, session_id)
     return create_verification_challenge(
         db=db,

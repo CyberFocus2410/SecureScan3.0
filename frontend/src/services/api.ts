@@ -45,10 +45,12 @@ const getHeaders = (): HeadersInit => ({
 // Mode toggle: fallback to mock data if backend unavailable
 const USE_MOCK = false;
 
-export async function fetchHealth(): Promise<{ status: string; version: string; as_of_date: string }> {
-  if (USE_MOCK) return { status: 'OK', version: '1.0.0', as_of_date: '2026-11-14' };
+export async function fetchHealth(): Promise<{
+  control_plane: string;
+  assessment_execution: { status: string; capabilities: Record<string, string>; message: string | null };
+}> {
   const res = await fetch(`${BASE_URL}/health`);
-  if (!res.ok) throw new Error('Health check failed');
+  if (!res.ok && res.status !== 503) throw new Error('Health check failed');
   return res.json();
 }
 
@@ -124,7 +126,10 @@ export async function startAudit(
       target_id: targetId
     })
   });
-  if (!res.ok) throw new Error('Failed to start audit');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error?.message || err.detail || 'Failed to start audit');
+  }
   return res.json();
 }
 
@@ -200,6 +205,14 @@ export async function getDataFlows(auditId: string): Promise<any[]> {
   return res.json();
 }
 
+export async function downloadReport(reportId: string): Promise<Response> {
+  const response = await fetch(BASE_URL + '/reports/' + encodeURIComponent(reportId) + '/download', {
+    headers: getHeaders(),
+  });
+  if (!response.ok) throw new Error('Report download failed (' + response.status + ').');
+  return response;
+}
+
 export async function createReport(auditId: string, format: 'pdf' | 'json'): Promise<{ report_id: string; status: string; format: string }> {
   const res = await fetch(`${BASE_URL}/audits/${auditId}/reports`, {
     method: 'POST',
@@ -246,11 +259,12 @@ export interface ToolHealthResponse {
   tools: ToolDiagnosticItem[];
 }
 
-export async function fetchToolHealth(): Promise<ToolHealthResponse> {
-  const res = await fetch(`${BASE_URL}/admin/tools`, {
-    headers: getHeaders(),
+export async function fetchToolHealth(token: string): Promise<ToolHealthResponse> {
+  const res = await fetch(BASE_URL + '/admin/tools', {
+    headers: { Authorization: 'Bearer ' + token },
   });
-  if (!res.ok) throw new Error('Tool diagnostics check failed');
+  if (res.status === 403) throw new Error('Operator authentication required.');
+  if (!res.ok) throw new Error('Failed to fetch tool diagnostics.');
   return res.json();
 }
 

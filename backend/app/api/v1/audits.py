@@ -2,27 +2,31 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, BackgroundTasks, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.config import settings
+from app.core.assessment_execution import require_static_execution
 from app.core.errors import (
     RepoNotFoundError,
     AuditNotFoundError,
     UnauthorizedSessionError
 )
-from app.models.models import AuditModel, RepositoryModel, AuditEventModel, FindingModel
-from app.schemas.audit import Audit, AuditCreate, AuditEvent
+from app.models.models import RepositoryAccessModel, AuditModel, RepositoryModel, AuditEventModel, FindingModel
+from app.schemas.audit import Audit, AuditCreate, AuditEvent, MandatoryCoverage
 from app.workers.audit_worker import (
     check_session_quotas_and_dedupe,
     execute_import_pipeline,
     log_audit_event
 )
+from app.services.assessment_outcome import assess_coverage
+from app.services.evidence_provenance import classify_evidence
 from app.services.risk_intelligence import RiskIntelligenceEngine
 from app.services.attack_chains import AttackChainCorrelator
 from app.services.attack_surface import AttackSurfaceGenerator
+from app.services.targets import assert_target_can_be_scanned
 
 
 router = APIRouter(prefix="/audits", tags=["Audits"])
@@ -48,6 +52,8 @@ def list_session_audits(
             "commit_sha": a.commit_sha,
             "scopes": a.scopes,
             "status": a.status,
+            "evidence_status": a.evidence_status,
+            "evidence_classification": classify_evidence(a.evidence_status, status=a.status),
             "current_stage": a.current_stage,
             "findings_count": len(a.findings),
             "created_at": a.created_at.isoformat() if a.created_at else None,
@@ -59,7 +65,6 @@ def list_session_audits(
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def start_audit(
     payload: AuditCreate,
-    background_tasks: BackgroundTasks,
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
@@ -73,6 +78,19 @@ def start_audit(
 
     if not repo:
         raise RepoNotFoundError(f"Repository ID '{payload.repository_id}' does not exist.")
+
+    if not db.get(RepositoryAccessModel, (repo.id, session_id)):
+        raise UnauthorizedSessionError("Unauthorized session access to repository.")
+
+    if payload.target_id:
+        from app.api.v1.targets import _get_target_for_session
+
+        target = _get_target_for_session(db, str(payload.target_id), session_id)
+        assert_target_can_be_scanned(db, target.id, requires_active_testing=True)
+
+    require_static_execution()
+    if any(scope.value == "DAST" for scope in payload.scopes):
+        raise HTTPException(status_code=503, detail="Dynamic assessment is unavailable.")
 
     # Enforce concurrency and deduplication quotas
     check_session_quotas_and_dedupe(
@@ -109,22 +127,21 @@ def start_audit(
         message="Audit submitted and queued for ingestion."
     )
 
-    # Dispatch async background worker pipeline (RQ if available, else BackgroundTasks)
-    dispatched_to_rq = False
-    if getattr(settings, "REDIS_URL", None):
-        try:
-            import redis
-            from rq import Queue
-            r = redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.5)
-            r.ping()
-            q = Queue(settings.RQ_QUEUE_NAME, connection=r)
-            q.enqueue(execute_import_pipeline, audit_id)
-            dispatched_to_rq = True
-        except Exception:
-            dispatched_to_rq = False
+    try:
+        from redis import Redis
+        from rq import Queue
 
-    if not dispatched_to_rq:
-        background_tasks.add_task(execute_import_pipeline, audit_id)
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5) as connection:
+            Queue(settings.RQ_QUEUE_NAME, connection=connection).enqueue(
+                execute_import_pipeline, audit_id, job_id=audit_id
+            )
+    except Exception:
+        db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+            "status": "FAILED", "current_stage": "FAILED", "completed_at": datetime.utcnow(),
+        })
+        db.commit()
+        log_audit_event(db, audit_id, "FAILED", "ERROR", "Audit queue submission failed.")
+        raise HTTPException(status_code=503, detail="Required audit queue is unavailable.")
 
     return {
         "audit_id": audit_id,
@@ -151,7 +168,10 @@ def get_audit(
     if audit.session_id != session_id:
         raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
 
-    return audit
+    result = Audit.model_validate(audit)
+    if audit.mandatory_coverage is not None:
+        result.mandatory_coverage = MandatoryCoverage.model_validate(assess_coverage(db, audit))
+    return result
 
 
 @router.get("/{audit_id}/events", response_model=list[AuditEvent])
@@ -184,7 +204,7 @@ def cancel_audit(
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """Emergency kill-switch to cancel an active audit run."""
+    """Prevent a queued audit from starting. Running work is unaffected."""
     audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
     if not audit:
         raise AuditNotFoundError(f"Audit with ID '{audit_id}' not found.")
@@ -192,19 +212,24 @@ def cancel_audit(
     if audit.session_id != session_id:
         raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
 
-    if audit.status not in ("COMPLETED", "FAILED", "PARTIAL"):
-        audit.status = "FAILED"
-        audit.current_stage = "CANCELLED"
+    cancelled = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+        "status": "FAILED",
+        "current_stage": "CANCELLED",
+        "completed_at": datetime.utcnow(),
+    })
+    if cancelled:
         db.commit()
         log_audit_event(
-            db,
-            audit_id=audit_id,
-            stage="CANCELLED",
-            state="FAILED",
-            message="Audit pipeline aborted by user kill-switch."
+            db, audit_id=audit_id, stage="CANCELLED", state="FAILED",
+            message="Queued audit cancelled before execution.",
         )
+        return {"audit_id": audit_id, "status": "FAILED", "message": "Queued audit cancelled."}
 
-    return {"audit_id": audit_id, "status": audit.status, "message": "Audit cancelled."}
+    db.rollback()
+    db.refresh(audit)
+    if audit.current_stage == "CANCELLED":
+        return {"audit_id": audit_id, "status": audit.status, "message": "Audit was already cancelled."}
+    raise HTTPException(status_code=409, detail="Only queued audits can be cancelled safely.")
 
 
 @router.get("/{audit_id}/risk-intelligence")
@@ -406,6 +431,10 @@ def compare_audits(
     return {
         "current_audit_id": audit_id,
         "base_audit_id": base_audit_id,
+        "evidence_classification": {
+            "current": classify_evidence(curr_audit.evidence_status, status=curr_audit.status),
+            "base": classify_evidence(base_audit.evidence_status, status=base_audit.status),
+        },
         "summary": {
             "fixed_count": len(fixed_findings),
             "new_count": len(new_findings),

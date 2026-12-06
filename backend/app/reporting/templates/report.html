@@ -135,6 +135,8 @@
 
     <div class="disclaimer-box" style="width: 85%; margin: 20px auto; text-align: left;">
       <strong>Mandatory Disclaimer:</strong> {{ metadata.mandatory_header }}
+      {% if not metadata.mandatory_coverage.complete %}<br><strong>Mandatory assessment coverage is incomplete or unverified.</strong>{% endif %}
+      {% if metadata.evidence_notice %}<br><strong>{{ metadata.evidence_notice }}</strong>{% endif %}
     </div>
   </div>
 

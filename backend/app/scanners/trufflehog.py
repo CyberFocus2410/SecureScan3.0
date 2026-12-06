@@ -89,11 +89,11 @@ class TruffleHogAdapter(BaseScannerAdapter):
     - real vs placeholder
     - provider rotation guidance
     """
-    VERSION = "3.88.0"
+    VERSION = "3.88.3"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
-            name=ScannerName.TRUFFLEHOG if hasattr(ScannerName, "TRUFFLEHOG") else ScannerName.GITLEAKS,
+            name=ScannerName.TRUFFLEHOG,
             version=self.VERSION,
             rules_version=self.VERSION,
             supported_languages=["*"]
@@ -108,37 +108,60 @@ class TruffleHogAdapter(BaseScannerAdapter):
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         start_time = time.time()
         findings: list[RawFinding] = []
-        cli_bin = find_cli_tool("trufflehog") or ("trufflehog" if shutil.which("trufflehog") else None)
+        cli_bin = find_cli_tool("trufflehog")
         has_cli = cli_bin is not None
 
+        external_status = "UNAVAILABLE"
+        code = None
         if has_cli:
-            report_path = context.get("report_path") or (worktree_dir / "trufflehog_report.json")
             cmd = [
                 cli_bin,
                 "filesystem",
                 str(worktree_dir),
                 "--json",
-                "--no-update"
+                "--no-update",
+                "--no-verification"
             ]
             code, stdout, stderr, dur = execute_sandboxed_command(cmd, worktree_dir)
-            findings.extend(self._parse_trufflehog_cli_json(stdout, worktree_dir))
+            if code == 0:
+                try:
+                    cli_findings = self._parse_trufflehog_cli_json(stdout, worktree_dir)
+                except (ValueError, TypeError, AttributeError):
+                    external_status = "NOT_VERIFIED"
+                else:
+                    external_status = "COMPLETED"
+                    for finding in cli_findings:
+                        finding.source_tool = "trufflehog"
+                    findings.extend(cli_findings)
+            else:
+                external_status = "TIMEOUT" if code == 124 else "FAILED"
 
         # Always complement with git history inspection and regex fallback
         history_findings = self._scan_git_history(worktree_dir)
+        for finding in history_findings:
+            finding.source_tool = "builtin_git_history"
+            finding.source_version = "unversioned"
         findings.extend(history_findings)
 
         # In working tree files (fallback scanner)
-        if not has_cli:
+        if external_status != "COMPLETED":
             tree_findings = self._scan_working_tree_regex(worktree_dir)
+            for finding in tree_findings:
+                finding.source_tool = "builtin_secret_patterns"
+                finding.source_version = "unversioned"
             findings.extend(tree_findings)
 
         duration_ms = int((time.time() - start_time) * 1000)
         return ScannerExecutionResult(
-            scanner=ScannerName.GITLEAKS,  # Normalizes under primary SECRETS scanner
-            version=self.VERSION,
-            status="COMPLETED",
+            scanner=ScannerName.TRUFFLEHOG if external_status == "COMPLETED" else ScannerName.CUSTOM,
+            version="unknown",
+            status=external_status if has_cli else "NOT_VERIFIED",
             duration_ms=duration_ms,
-            raw_findings=findings
+            raw_findings=findings,
+            source_tool="trufflehog" if external_status == "COMPLETED" else "builtin_trufflehog_fallback",
+            fallback=external_status != "COMPLETED",
+            external_status=external_status,
+            exit_code=code,
         )
 
     def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
@@ -308,7 +331,9 @@ class TruffleHogAdapter(BaseScannerAdapter):
                 continue
             try:
                 item = json.loads(line)
-                detector_name = item.get("DetectorName", "Secret")
+                detector_name = item.get("DetectorName")
+                if not isinstance(detector_name, str) or not detector_name:
+                    raise ValueError("Missing detector identity")
                 raw_secret = item.get("Raw", "")
                 source_meta = item.get("SourceMetadata", {}).get("Data", {}).get("Filesystem", {})
                 file_path = source_meta.get("file", "unknown")
@@ -325,7 +350,7 @@ class TruffleHogAdapter(BaseScannerAdapter):
                         description=f"TruffleHog identified an exposed {detector_name} credential.",
                         category="secrets",
                         severity=Severity.CRITICAL,
-                        confidence=Confidence.CONFIRMED,
+                        confidence=Confidence.HIGH,
                         file_path=file_path,
                         start_line=line_no,
                         end_line=line_no,
@@ -336,6 +361,6 @@ class TruffleHogAdapter(BaseScannerAdapter):
                         validation_steps="Verify with securescan doctor and invalidate compromised key."
                     )
                 )
-            except Exception:
-                continue
+            except Exception as exc:
+                raise ValueError("Malformed TruffleHog scanner output") from exc
         return findings

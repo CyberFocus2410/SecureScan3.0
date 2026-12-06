@@ -88,7 +88,8 @@ def test_upload_zip_and_run_full_audit():
         shutil.rmtree(staged_dir, ignore_errors=True)
 
 
-def test_upload_folder_files():
+def test_upload_folder_files(monkeypatch):
+    monkeypatch.setattr("app.core.assessment_execution.execution_capabilities", lambda: {"static": "AVAILABLE"})
     """Verify multi-file folder upload detects Node/Express and skips node_modules."""
     session_id = str(uuid.uuid4())
     headers = {"X-Session-ID": session_id}
@@ -119,7 +120,8 @@ def test_upload_folder_files():
         shutil.rmtree(settings.WORKTREE_STORAGE_DIR / "uploads" / repo_data["id"], ignore_errors=True)
 
 
-def test_upload_rejects_zip_slip_traversal():
+def test_upload_rejects_zip_slip_traversal(monkeypatch):
+    monkeypatch.setattr("app.core.assessment_execution.execution_capabilities", lambda: {"static": "AVAILABLE"})
     """Verify path traversal entries inside .zip are rejected with HTTP 400."""
     session_id = str(uuid.uuid4())
     zip_bytes = _make_zip_bytes({"../../evil.py": "print('pwned')"})
@@ -132,7 +134,8 @@ def test_upload_rejects_zip_slip_traversal():
     assert res.status_code == 400
 
 
-def test_upload_rejects_non_zip_archive():
+def test_upload_rejects_non_zip_archive(monkeypatch):
+    monkeypatch.setattr("app.core.assessment_execution.execution_capabilities", lambda: {"static": "AVAILABLE"})
     """Verify non-.zip single file uploads are rejected with HTTP 400."""
     session_id = str(uuid.uuid4())
     res = client.post(

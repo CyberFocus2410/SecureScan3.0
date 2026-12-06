@@ -1,4 +1,5 @@
 """Unit and integration tests for Step 5: Infrastructure, Docker, CI/CD, and Cloud Config (ADR-002, Step 5)."""
+import shutil
 import uuid
 from pathlib import Path
 from sqlalchemy.orm import Session
@@ -115,10 +116,13 @@ def test_step5_github_actions_ci_detectors():
     assert "actions/checkout@master" in unpinned.raw_snippet
 
 
-def test_step5_cloud_paas_and_env_leak_detectors():
-    """Verify Vercel, Firebase, and committed .env configurations are detected."""
+def test_step5_cloud_paas_and_env_leak_detectors(tmp_path):
+    """Verify Vercel, Firebase, and a synthetic .env file are detected."""
+    fixture = tmp_path / "insecure-iac"
+    shutil.copytree(INSECURE_IAC_DIR, fixture)
+    (fixture / ".env").write_text("FIXTURE_SETTING=synthetic\n", encoding="utf-8")
     scanner = IacConfigScanner()
-    res = scanner.execute(INSECURE_IAC_DIR, {})
+    res = scanner.execute(fixture, {})
     findings = res.raw_findings
 
     rule_ids = {f.rule_id for f in findings}

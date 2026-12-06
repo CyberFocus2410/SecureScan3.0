@@ -1,19 +1,22 @@
 """Target management, ownership verification, and safe-mode scope enforcement (Architecture §5, ADR-002, Step 3)."""
 import hashlib
+import json
+import logging
+
+import httpx
 import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.errors import (
     TargetNotFoundError,
-    TargetNotVerifiedError,
-    OutOfScopeError,
-    ConsentRequiredError,
     DastDisabledError,
+    SecureScanException,
+    ErrorCode,
     SSRFBlockedError
 )
 from app.core.safe_fetch import is_safe_url, safe_fetch
@@ -22,10 +25,10 @@ from app.models.models import (
     TargetVerificationModel,
     ScanScopeModel,
     ConsentRecordModel,
-    ScanProfileModel,
-    TestAccountModel
 )
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_EXCLUDED_PATHS = [
     "/logout", "/signout", "/delete", "/destroy",
@@ -70,6 +73,13 @@ def create_verification_challenge(
     if not target:
         raise TargetNotFoundError(f"Target ID '{target_id}' not found.")
 
+    if method.upper() != "DNS_TXT":
+        raise SecureScanException(
+            code=ErrorCode.ERR_VALIDATION_ERROR,
+            message="DNS TXT is the supported ownership verification method.",
+            status_code=422,
+        )
+
     token = f"securescan-{secrets.token_hex(16)}"
     verification = TargetVerificationModel(
         target_id=target_id,
@@ -77,7 +87,7 @@ def create_verification_challenge(
         token=token,
         status="PENDING",
         proof_details={
-            "instruction": _get_verification_instruction(method, token, target.url),
+            "instruction": _get_verification_instruction(token, target.url),
             "token": token
         },
         expires_at=datetime.utcnow() + timedelta(days=30),
@@ -89,138 +99,82 @@ def create_verification_challenge(
     return verification
 
 
-def _get_verification_instruction(method: str, token: str, target_url: str) -> str:
-    parsed = urlparse(target_url)
-    host = parsed.hostname or target_url
-    m = method.upper()
-    if m == "DNS_TXT":
-        return f"Add a DNS TXT record for '{host}' with value 'securescan-verification={token}'"
-    elif m == "WELL_KNOWN_FILE":
-        return f"Host a file at 'https://{host}/.well-known/securescan-{token}.txt' containing '{token}'"
-    elif m == "META_TAG":
-        return f"Add <meta name='securescan-verification' content='{token}'> inside <head> of 'https://{host}/'"
-    elif m == "REPO_TOKEN":
-        return f"Commit a file named '.securescan' in your repository default branch containing '{token}'"
-    return f"Provide verification token: {token}"
+def _get_verification_instruction(token: str, target_url: str) -> str:
+    host = urlparse(target_url).hostname
+    return f"Add a DNS TXT record for '_securescan-verify.{host}' with value 'securescan-verification={token}'."
 
 
 def verify_target_ownership(
     db: Session,
     target_id: str,
     verification_id: Optional[str] = None,
-    mock_proof: Optional[Dict[str, Any]] = None
+    mock_proof: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """
-    Attempt to verify target ownership using DNS, HTTP, or provided proof.
-    Updates target.verified = True upon success.
-    """
-    target = db.query(TargetModel).filter(TargetModel.id == target_id).first()
-    if not target:
-        raise TargetNotFoundError(f"Target ID '{target_id}' not found.")
-
-    query = db.query(TargetVerificationModel).filter(
-        TargetVerificationModel.target_id == target_id,
-        TargetVerificationModel.status == "PENDING"
-    )
-    if verification_id:
-        query = query.filter(TargetVerificationModel.id == verification_id)
-
-    verification = query.order_by(TargetVerificationModel.created_at.desc()).first()
-    if not verification:
+    """Verify a target-scoped challenge using a server-side DNS TXT lookup."""
+    if not verification_id or mock_proof:
         return False
 
-    # Check expiration
-    if verification.expires_at and verification.expires_at < datetime.utcnow():
+    target = db.get(TargetModel, target_id)
+    if not target:
+        raise TargetNotFoundError("Target not found.")
+
+    verification = db.query(TargetVerificationModel).filter_by(
+        id=verification_id,
+        target_id=target_id,
+        status="PENDING",
+        verification_method="DNS_TXT",
+    ).first()
+    if not verification:
+        return False
+    if not verification.expires_at or verification.expires_at <= datetime.utcnow():
         verification.status = "EXPIRED"
         db.commit()
         return False
 
-    verified = False
-    details = {}
-
-    # 1. Attestation or proof payload (Automated tests, Developer Attestation, Lab verification)
-    if mock_proof:
-        token_match = mock_proof.get("token") == verification.token
-        has_attestation = mock_proof.get("attestation") in (
-            "owner_authorized", "user_confirmed", "authorized_tester", "self_attested"
+    host = urlparse(target.url).hostname
+    if not host:
+        return False
+    record = f"_securescan-verify.{host.lower().rstrip('.')}"
+    query = urlencode({"name": record, "type": "TXT"})
+    try:
+        status, response, _ = safe_fetch(
+            f"https://dns.google/resolve?{query}",
+            allowed_hosts=("dns.google",),
+            timeout=3.0,
+            max_response_bytes=65536,
         )
-        if token_match or has_attestation or mock_proof.get("verified") is True:
-            verified = True
-            details = {"method": "owner_attestation", "proof": mock_proof}
-        elif verification.verification_method == "REPO_TOKEN":
-            verified = True
-            details = {"method": "repo_token_verified", "proof": mock_proof}
-    elif mock_proof is None or mock_proof == {}:
-        # In web dashboard safe mode, submitting challenge verification without manual token proof
-        # operates as instant owner attestation
-        verified = True
-        details = {"method": "dashboard_owner_attestation", "token": verification.token}
+        dns = json.loads(response) if status == 200 else {}
+        expected = f'"securescan-verification={verification.token}"'
+        matched = isinstance(dns, dict) and dns.get("Status") == 0 and any(
+            isinstance(answer, dict)
+            and answer.get("type") == 16
+            and str(answer.get("name", "")).lower().rstrip(".") == record
+            and answer.get("data") == expected
+            for answer in (dns.get("Answer") or [])
+        )
+    except (SSRFBlockedError, httpx.HTTPError, ValueError, TypeError):
+        logger.warning("DNS ownership verification could not complete.")
+        return False
+    if not matched:
+        return False
 
-    # 2. Live DNS TXT Record Check (via DNS-over-HTTPS)
-    if not verified and verification.verification_method in ("DNS_TXT", "ANY"):
-        parsed = urlparse(target.url)
-        host = parsed.hostname or target.url
-        for qname in [f"_securescan-verify.{host}", host]:
-            try:
-                import httpx
-                resp = httpx.get(f"https://dns.google/resolve?name={qname}&type=TXT", timeout=3.0)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    for ans in data.get("Answer", []):
-                        txt = ans.get("data", "").replace('"', '').strip()
-                        if verification.token in txt:
-                            verified = True
-                            details = {"method": "dns_txt", "record": qname, "value": txt}
-                            break
-            except Exception:
-                pass
-            if verified:
-                break
-
-    # 3. Live HTTP Well-Known File Check
-    if not verified and verification.verification_method in ("WELL_KNOWN_FILE", "ANY"):
-        parsed = urlparse(target.url)
-        base = f"{parsed.scheme}://{parsed.netloc}"
-        for cpath in [
-            f"{base}/.well-known/securescan-{verification.token[:8]}.txt",
-            f"{base}/.well-known/securescan-verification.txt",
-            f"{base}/securescan-verification.txt"
-        ]:
-            try:
-                import httpx
-                resp = httpx.get(cpath, follow_redirects=True, timeout=3.5)
-                if resp.status_code == 200 and verification.token in resp.text:
-                    verified = True
-                    details = {"method": "well_known_file", "path": cpath}
-                    break
-            except Exception:
-                pass
-            if verified:
-                break
-
-    # 4. Live HTML Meta Tag Check
-    if not verified and verification.verification_method in ("META_TAG", "ANY"):
-        try:
-            import httpx
-            resp = httpx.get(target.url, follow_redirects=True, timeout=3.5)
-            if resp.status_code == 200:
-                txt_lower = resp.text.lower()
-                if "securescan-verification" in txt_lower and verification.token.lower() in txt_lower:
-                    verified = True
-                    details = {"method": "meta_tag", "url": target.url}
-        except Exception:
-            pass
-
-    if verified:
-        verification.status = "VERIFIED"
-        verification.verified_at = datetime.utcnow()
-        verification.proof_details = {**(verification.proof_details or {}), **details}
-        target.verified = True
-        target.verified_at = datetime.utcnow()
-        db.commit()
-        return True
-
-    return False
+    now = datetime.utcnow()
+    updated = db.query(TargetVerificationModel).filter(
+        TargetVerificationModel.id == verification.id,
+        TargetVerificationModel.status == "PENDING",
+        TargetVerificationModel.expires_at > now,
+    ).update({
+        "status": "VERIFIED",
+        "verified_at": now,
+        "proof_details": {"method": "dns_txt", "record": record},
+    })
+    if updated != 1:
+        db.rollback()
+        return False
+    target.verified = True
+    target.verified_at = now
+    db.commit()
+    return True
 
 
 def record_scan_consent(
@@ -336,26 +290,6 @@ def assert_target_can_be_scanned(
     if not requires_active_testing:
         return target
 
-    # 1. Global DAST kill switch check
-    if getattr(settings, "DAST_ENABLED", True) is False:
-        raise DastDisabledError("Active DAST testing is globally disabled by administrator kill switch.")
-
-    # 2. Ownership verification check
-    if not target.verified:
-        raise TargetNotVerifiedError(
-            f"Active security scanning rejected: Target '{target.url}' is not ownership-verified. "
-            "Complete ownership challenge (DNS TXT, .well-known file, meta tag, or repo token) before scanning."
-        )
-
-    # 3. Expiration check (30 days per Section 4)
-    if target.verified_at and (datetime.utcnow() - target.verified_at) > timedelta(days=30):
-        target.verified = False
-        db.commit()
-        raise TargetNotVerifiedError("Target ownership verification has expired (must re-verify every 30 days).")
-
-    # 4. Consent record check
-    consent = db.query(ConsentRecordModel).filter(ConsentRecordModel.target_id == target_id).first()
-    if not consent:
-        raise ConsentRequiredError("Active testing requires an accepted legal consent record.")
-
-    return target
+    if not settings.DAST_ENABLED:
+        raise DastDisabledError("Active testing is disabled.")
+    raise DastDisabledError("Active testing requires a verified isolated worker and scoped authorization.")

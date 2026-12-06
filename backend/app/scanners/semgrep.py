@@ -52,6 +52,10 @@ class SemgrepAdapter(BaseScannerAdapter):
         out_file = context.get("output_file") or (worktree_dir / "semgrep_out.json")
 
         if has_cli:
+            if out_file.exists() or out_file.is_symlink():
+                return ScannerExecutionResult(
+                    ScannerName.SEMGREP, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
+                )
             cmd = [
                 cli_bin,
                 "scan",
@@ -66,7 +70,8 @@ class SemgrepAdapter(BaseScannerAdapter):
                 code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
                 result = ScannerExecutionResult(
                     scanner=ScannerName.SEMGREP,
-                    version=self.VERSION,
+                    version="unknown",
+                    exit_code=code,
                     status="COMPLETED" if code in (0, 1) else "FAILED",
                     duration_ms=duration_ms,
                     stdout=stdout,
@@ -239,22 +244,27 @@ class SemgrepAdapter(BaseScannerAdapter):
                     continue
 
         duration_ms = int((time.time() - start) * 1000)
+        for finding in findings:
+            finding.source_tool = "builtin_source_patterns"
+            finding.source_version = "unversioned"
         return ScannerExecutionResult(
-            scanner=ScannerName.SEMGREP,
-            version=self.VERSION,
+            scanner=ScannerName.CUSTOM,
+            version="unversioned",
             status="COMPLETED",
             duration_ms=duration_ms,
             raw_findings=findings
         )
 
     def parse(self, result: ScannerExecutionResult, report_file: Path | None = None, worktree_dir: Path | None = None) -> list[RawFinding]:
-        if result.raw_findings:
+        if result.raw_findings or result.scanner == ScannerName.CUSTOM:
             return result.raw_findings
 
         findings: list[RawFinding] = []
         if report_file and report_file.exists():
             try:
                 data = json.loads(report_file.read_text(encoding="utf-8", errors="ignore"))
+                if not isinstance(data, dict) or not isinstance(data.get("results"), list) or data.get("errors"):
+                    raise ValueError("Incomplete scanner report")
                 results = data.get("results", [])
                 for item in results:
                     extra = item.get("extra", {})
@@ -285,7 +295,13 @@ class SemgrepAdapter(BaseScannerAdapter):
                         validation_steps="Rerun Semgrep scan to ensure finding is cleared."
                     ))
             except Exception:
-                pass
+                if result.status == "COMPLETED":
+                    result.status = "NOT_VERIFIED"
+                    result.error_code = "MALFORMED_REPORT"
+                return []
+        elif result.status == "COMPLETED":
+            result.status = "NOT_VERIFIED"
+            result.error_code = "MISSING_REPORT"
 
         return findings
 
@@ -299,7 +315,7 @@ class SemgrepAdapter(BaseScannerAdapter):
                 audit_id=uuid.UUID(audit_id),
                 fingerprint=fingerprint,
                 scanner_name=ScannerName.SEMGREP,
-                scanner_version=self.VERSION,
+                scanner_version=raw.source_version or "unknown",
                 rule_id=raw.rule_id,
                 title=raw.title,
                 description=raw.description,

@@ -1,4 +1,5 @@
 """Consent and Privacy Policy Audit Engine (Step 10, DPDP Act 2023 §5, §6, §8(9))."""
+from app.core.assessment_execution import require_static_execution
 from dataclasses import dataclass, field
 import logging
 import os
@@ -91,6 +92,7 @@ class ConsentPolicyAuditor:
 
     @classmethod
     def audit_worktree(cls, worktree_dir: Path) -> ConsentPolicyAuditReport:
+        require_static_execution()
         grievance = GrievanceOfficerAudit()
         notice = NoticeTransparencyAudit()
         consent_ui = ConsentUiAudit()

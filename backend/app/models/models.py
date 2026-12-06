@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import (
     Column,
+    CheckConstraint,
     String,
     Integer,
     DateTime,
@@ -16,6 +17,10 @@ from sqlalchemy.orm import relationship
 from app.core.db import Base
 
 
+EVIDENCE_REVISION = "01.9"
+HISTORICAL_EVIDENCE_NOTICE = "Historical evidence. Reassess before relying on these results."
+
+
 def generate_uuid() -> str:
     return str(uuid.uuid4())
 
@@ -26,7 +31,7 @@ class RepositoryModel(Base):
     id = Column(String(36), primary_key=True, default=generate_uuid)
     github_owner = Column(String(255), nullable=False)
     github_repo = Column(String(255), nullable=False)
-    canonical_url = Column(String(512), unique=True, nullable=False, index=True)
+    canonical_url = Column(String(512), nullable=False, index=True)
     default_branch = Column(String(100), default="main", nullable=False)
     last_commit_sha = Column(String(40), nullable=True)
     detected_languages = Column(JSON, default=list)
@@ -34,6 +39,13 @@ class RepositoryModel(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     audits = relationship("AuditModel", back_populates="repository", cascade="all, delete-orphan")
+
+
+class RepositoryAccessModel(Base):
+    __tablename__ = "repository_access"
+
+    repository_id = Column(String(36), ForeignKey("repositories.id", ondelete="CASCADE"), primary_key=True)
+    session_id = Column(String(64), primary_key=True)
 
 
 class AuditModel(Base):
@@ -50,6 +62,16 @@ class AuditModel(Base):
     coverage_json = Column(JSON, default=dict)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
+
+    @property
+    def evidence_status(self) -> str:
+        if (self.coverage_json or {}).get("evidence_revision") == EVIDENCE_REVISION:
+            return "CURRENT_PIPELINE"
+        return "REASSESSMENT_REQUIRED"
+
+    @property
+    def mandatory_coverage(self) -> dict | None:
+        return (self.coverage_json or {}).get("mandatory_coverage")
 
     repository = relationship("RepositoryModel", back_populates="audits")
     scanner_runs = relationship("ScannerRunModel", back_populates="audit", cascade="all, delete-orphan")
@@ -75,6 +97,8 @@ class ScannerRunModel(Base):
     findings_count = Column(Integer, default=0)
     error_code = Column(String(50), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    provenance = Column(JSON, nullable=True)
 
     audit = relationship("AuditModel", back_populates="scanner_runs")
 
@@ -299,6 +323,14 @@ class ReportArtifactModel(Base):
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
+    evidence_revision = Column(String(24), nullable=True)
+
+    @property
+    def evidence_status(self) -> str:
+        if self.evidence_revision == EVIDENCE_REVISION:
+            return "CURRENT_PIPELINE"
+        return "REASSESSMENT_REQUIRED"
+
     audit = relationship("AuditModel", back_populates="reports")
 
 
@@ -446,6 +478,10 @@ class EndpointModel(Base):
 class SbomComponentModel(Base):
     """Software Bill of Materials (SBOM) dependency components."""
     __tablename__ = "sbom_components"
+    __table_args__ = (
+        CheckConstraint("scope IN ('prod', 'dev', 'optional')", name="ck_sbom_component_scope"),
+        CheckConstraint("depth >= 1", name="ck_sbom_component_depth"),
+    )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     audit_id = Column(String(36), ForeignKey("audits.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -455,6 +491,8 @@ class SbomComponentModel(Base):
     purl = Column(String(512), nullable=True)
     license = Column(String(100), nullable=True)
     is_direct = Column(Boolean, default=True, nullable=False)
+    scope = Column(String(12), nullable=True)
+    depth = Column(Integer, nullable=True)
     vulnerabilities_count = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 

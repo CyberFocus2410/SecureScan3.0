@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
+from app.services.assessment_outcome import assess_coverage
 from app.models.models import AuditModel, FindingModel
 from app.services.github_pr_comment import GitHubPrCommentGenerator
 
@@ -82,8 +83,9 @@ class CiGateEvaluator:
                 })
 
             threshold_rank = cls.PRIORITY_LEVELS.get(fail_on.upper(), 0)
-            passed = True
-            reasons = []
+            coverage = assess_coverage(db, audit)
+            passed = audit.status == "COMPLETED" and audit.evidence_status == "CURRENT_PIPELINE" and coverage["complete"]
+            reasons = [] if passed else ["Mandatory assessment coverage is incomplete, historical or unverified."]
 
             # Check priority threshold
             for p, rank in cls.PRIORITY_LEVELS.items():
@@ -105,7 +107,8 @@ class CiGateEvaluator:
                 "p_counts": p_counts,
                 "reasons": reasons,
                 "active_findings": active_findings,
-                "total_findings": len(findings)
+                "total_findings": len(findings),
+                "mandatory_coverage": coverage
             }
         finally:
             if close_db:
@@ -145,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             audit_id=args.audit_id,
             gate_passed=result["passed"],
             fail_on_threshold=args.fail_on,
-            findings=result["active_findings"]
+            findings=result["active_findings"],
+            gate_reasons=result["reasons"]
         )
         try:
             with open(args.output_comment, "w", encoding="utf-8") as f:
@@ -155,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[!] Failed to write PR comment file: {e}", file=sys.stderr)
 
     if result["passed"]:
-        print("[+] CI GATE PASSED: All findings within allowed thresholds.")
+        print("[+] CI GATE PASSED: Mandatory coverage verified and findings within allowed thresholds.")
         return 0
     else:
         print("[-] CI GATE FAILED:")

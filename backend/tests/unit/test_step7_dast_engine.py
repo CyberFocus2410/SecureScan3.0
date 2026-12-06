@@ -16,8 +16,8 @@ from app.schemas.enums import Severity, Confidence
 def test_dast_crawler_scope_enforcement_and_dangerous_exclusions():
     """Crawler strictly respects allowed_hosts and drops dangerous safety paths."""
     crawler = ScopedCrawler(
-        base_url="https://securescanbox.xyz",
-        allowed_hosts=["securescanbox.xyz"],
+        base_url="https://fixture.example.test",
+        allowed_hosts=["fixture.example.test"],
         allowed_paths=["/"],
         excluded_paths=["/logout", "/delete", "/payment", "/admin/wipe"],
         max_depth=2,
@@ -25,15 +25,15 @@ def test_dast_crawler_scope_enforcement_and_dangerous_exclusions():
     )
 
     # Allowed in-scope URL
-    assert crawler.is_permitted_url("https://securescanbox.xyz/dashboard")[0] is True
+    assert crawler.is_permitted_url("https://fixture.example.test/dashboard")[0] is True
 
     # Out-of-scope third-party host
-    assert crawler.is_permitted_url("https://thirdparty.com/login")[0] is False
+    assert crawler.is_permitted_url("https://outside.example.test/login")[0] is False
 
     # Excluded safety paths (hard-dropped)
-    assert crawler.is_permitted_url("https://securescanbox.xyz/logout")[0] is False
-    assert crawler.is_permitted_url("https://securescanbox.xyz/api/v1/payment/checkout")[0] is False
-    assert crawler.is_permitted_url("https://securescanbox.xyz/admin/wipe")[0] is False
+    assert crawler.is_permitted_url("https://fixture.example.test/logout")[0] is False
+    assert crawler.is_permitted_url("https://fixture.example.test/api/v1/payment/checkout")[0] is False
+    assert crawler.is_permitted_url("https://fixture.example.test/admin/wipe")[0] is False
 
 
 def test_dast_headers_cookies_and_cors_analysis():

@@ -1,3 +1,4 @@
+import { HistoricalEvidenceNotice } from '../../components/HistoricalEvidenceNotice';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
@@ -103,7 +104,8 @@ export const DPDPPage: React.FC = () => {
               className="w-8 h-8 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 object-cover flex-shrink-0"
             />
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <HistoricalEvidenceNotice auditId={auditId} />
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
                 India DPDP Act 2023 Readiness
               </h1>
               <p className="text-xs font-mono text-slate-500">

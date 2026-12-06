@@ -58,14 +58,15 @@ export interface Finding {
   id: string;
   audit_id: string;
   fingerprint: string;
-  scanner_name: string;
-  scanner_version: string;
+  scanner_name: string | null;
+  scanner_version: string | null;
   rule_id: string;
   title: string;
   description: string;
   category: string;
   severity: Severity;
-  confidence: Confidence;
+  confidence: Confidence | null;
+  evidence_status?: string;
   file_path: string;
   start_line: number;
   end_line: number;
@@ -151,7 +152,18 @@ export interface ControlResult {
   evidence_items?: Evidence[];
 }
 
+export interface EvidenceClassification {
+  recorded_status: string | null;
+  historical: boolean;
+  execution_supported: boolean;
+  engine: string | null;
+  version: string | null;
+  eligible_for_current_assurance: boolean;
+}
+
 export interface ScannerRun {
+  evidence_status?: string;
+  evidence_classification?: EvidenceClassification | null;
   id: string;
   audit_id: string;
   scanner: string;
@@ -181,6 +193,7 @@ export interface AuditEvent {
 }
 
 export interface Audit {
+  evidence_status?: 'CURRENT_PIPELINE' | 'REASSESSMENT_REQUIRED';
   id: string;
   repository_id: string;
   commit_sha?: string | null;
@@ -189,6 +202,7 @@ export interface Audit {
   current_stage: string;
   created_at: string;
   completed_at?: string | null;
+  mandatory_coverage?: { complete: boolean; components: Record<string, string> } | null;
   coverage?: {
     security?: Record<string, number>;
     dpdp?: Record<string, number>;

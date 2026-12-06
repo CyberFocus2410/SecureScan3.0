@@ -37,18 +37,25 @@ def normalize_and_persist_scan_results(
 
     # 1. Record Scanner Runs
     for res in scanner_results:
-        if res.status in ("FAILED", "TIMEOUT"):
+        if res.status not in ("COMPLETED", "NOT_APPLICABLE"):
             has_failures = True
 
         scanner_name = res.scanner.value if hasattr(res.scanner, "value") else str(res.scanner)
         run_model = ScannerRunModel(
-            id=str(uuid.uuid4()),
+            id=res.execution_ref or str(uuid.uuid4()),
             audit_id=audit_id,
-            scanner=scanner_name,
+            scanner=res.source_tool or scanner_name,
             version=res.version,
             status=res.status,
             duration_ms=res.duration_ms,
             findings_count=len(res.raw_findings),
+            provenance={
+                "engine": res.source_tool or scanner_name,
+                "fallback": res.fallback,
+                "external_status": res.external_status,
+                "exit_code": res.exit_code,
+                "validation": "RECORDED_EXECUTION" if res.status == "COMPLETED" else "NOT_VERIFIED",
+            },
             error_code=res.error_code or (res.error_message[:50] if res.error_message else None)
         )
         db.add(run_model)
@@ -116,7 +123,9 @@ def normalize_and_persist_scan_results(
             clean_snippet = redact_text(raw.raw_snippet)
 
             scanner_name = res.scanner.value if hasattr(res.scanner, "value") else str(res.scanner)
-            scanner_signal = f"Confirmed by {scanner_name}"
+            tool_name = raw.source_tool or res.source_tool or scanner_name
+            source_version = raw.source_version or res.version
+            scanner_signal = f"Reported by {tool_name}"
 
             dedupe_key = (clean_path, raw.start_line, raw.end_line, raw.category)
 
@@ -132,12 +141,6 @@ def normalize_and_persist_scan_results(
                 if scanner_signal not in signals:
                     signals.append(scanner_signal)
                 existing.signals = signals
-                existing.confidence = "CONFIRMED"
-                existing.verified_state = "CONFIRMED"
-                existing.priority = compute_unified_priority(
-                    severity=existing.severity,
-                    confidence="CONFIRMED"
-                )
             else:
                 finding_id = str(uuid.uuid4())
                 sev_val = raw.severity.value if hasattr(raw.severity, "value") else str(raw.severity)
@@ -162,20 +165,6 @@ def normalize_and_persist_scan_results(
                 elif raw.category in ("injection", "auth", "api", "misconfig"):
                     engine_val = "sast"
 
-                tool_val = scanner_name
-                if raw.rule_id.startswith("db-"):
-                    tool_val = "db_static" if "static" in raw.rule_id else "db_runtime"
-                elif raw.rule_id.startswith("iac-docker"):
-                    tool_val = "hadolint"
-                elif raw.rule_id.startswith("ci-"):
-                    tool_val = "zizmor"
-                elif raw.rule_id.startswith("iac-tf") or raw.rule_id.startswith("iac-k8s") or raw.rule_id.startswith("iac-compose"):
-                    tool_val = "checkov"
-                elif raw.rule_id.startswith("cloud-"):
-                    tool_val = "cloud_config"
-                elif scanner_name == "gitleaks" and "trufflehog" in raw.rule_id:
-                    tool_val = "trufflehog"
-
                 clean_title = redact_text(raw.title or "")
                 clean_desc = redact_text(raw.description or "")
 
@@ -184,7 +173,7 @@ def normalize_and_persist_scan_results(
                     audit_id=audit_id,
                     fingerprint=fingerprint,
                     scanner_name=scanner_name,
-                    scanner_version=res.version,
+                    scanner_version=source_version,
                     rule_id=raw.rule_id,
                     category=raw.category,
                     severity=sev_val,
@@ -200,8 +189,8 @@ def normalize_and_persist_scan_results(
                     technical_fix=raw.technical_fix,
                     validation_steps=raw.validation_steps,
                     engine=engine_val,
-                    tool=tool_val,
-                    tool_version=res.version,
+                    tool=tool_name,
+                    tool_version=source_version,
                     verified_state="CONFIRMED" if conf_val == "CONFIRMED" else "LIKELY",
                     priority=prio,
                     standards=stds,
@@ -229,8 +218,8 @@ def normalize_and_persist_scan_results(
                     start_line=raw.start_line,
                     end_line=raw.end_line,
                     redacted_excerpt=clean_snippet,
-                    raw_data=raw.raw_metadata or {},
-                    provenance=f"{tool_val}:{res.version}:{raw.rule_id}"
+                    raw_data={**(raw.raw_metadata or {}), "scanner_execution_ref": res.execution_ref},
+                    provenance=f"{tool_name}:{source_version}:{raw.rule_id}"
                 )
                 db.add(evidence_model)
 

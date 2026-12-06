@@ -193,7 +193,7 @@ def test_git_history_deleted_secret_detection_and_redaction(tmp_path):
     assert found is True, "Expected TruffleHog to detect the deleted AWS credential from Git history."
 
 
-def test_sbom_cyclonedx_and_spdx_generation(tmp_path):
+def test_sbom_cyclonedx_and_spdx_generation(tmp_path, allow_inert_source_fixture):
     """
     Gate: SBOM generation parses lockfiles and produces compliant CycloneDX 1.6 and SPDX 2.3 JSON.
     """
@@ -260,7 +260,7 @@ def test_sbom_cyclonedx_and_spdx_generation(tmp_path):
         assert "purl" in comp
         assert comp["purl"].startswith("pkg:")
         assert "bom-ref" in comp
-    assert len(cdx["dependencies"]) == len(components)
+    assert "dependencies" not in cdx
 
     # 5. Generate SPDX 2.3 JSON
     spdx = generate_spdx_2_3_json("ecommerce-api", "1.2.0", components)
@@ -269,6 +269,7 @@ def test_sbom_cyclonedx_and_spdx_generation(tmp_path):
     assert spdx["SPDXID"] == "SPDXRef-DOCUMENT"
     assert len(spdx["packages"]) == len(components) + 1  # root package + components
     assert len(spdx["relationships"]) == len(components) + 1
+    assert {edge["relationshipType"] for edge in spdx["relationships"]} == {"DESCRIBES"}
 
 
 def test_missing_lockfile_yields_not_verified(tmp_path):

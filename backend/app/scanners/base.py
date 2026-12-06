@@ -32,6 +32,8 @@ class RawFinding:
     technical_fix: Optional[str] = None
     validation_steps: Optional[str] = None
     raw_metadata: dict[str, Any] = field(default_factory=dict)
+    source_tool: Optional[str] = None
+    source_version: Optional[str] = None
 
 
 @dataclass
@@ -45,6 +47,11 @@ class ScannerExecutionResult:
     error_message: Optional[str] = None
     stdout: str = ""
     stderr: str = ""
+    source_tool: Optional[str] = None
+    fallback: bool = False
+    external_status: Optional[str] = None
+    exit_code: Optional[int] = None
+    execution_ref: Optional[str] = None
 
 
 class BaseScannerAdapter(ABC):

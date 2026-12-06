@@ -3,8 +3,8 @@ import hashlib
 import json
 import logging
 import re
-import shutil
 import time
+import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
@@ -65,110 +65,112 @@ class OsvScannerAdapter(BaseScannerAdapter):
         lockfiles = context.get("lockfiles") or []
 
         if not lockfiles:
-            # Mandatory Honesty Rule: No recognized lockfile => NOT_VERIFIED
-            duration_ms = int((time.time() - start) * 1000)
             return ScannerExecutionResult(
-                scanner=ScannerName.OSV_SCANNER,
-                version=self.VERSION,
-                status="NOT_VERIFIED",
-                duration_ms=duration_ms,
-                raw_findings=[],
-                error_message="No recognized dependency lockfile found. Dependency vulnerabilities could not be verified."
+                ScannerName.OSV_SCANNER, "unknown", "NOT_VERIFIED", 0,
+                error_code="NO_LOCKFILE", external_status="SKIPPED",
+                error_message="No recognized dependency lockfile found. Dependency vulnerabilities could not be verified.",
             )
 
-        cli_findings: list[RawFinding] = []
-        has_cli = shutil.which("osv-scanner") is not None
+        external_status = "UNAVAILABLE"
+        exit_code = None
         cli_bin = find_cli_tool("osv-scanner")
-        has_cli = cli_bin is not None
-        if has_cli:
+        if cli_bin:
             try:
-                cmd = ["osv-scanner", "--format", "json", "-r", str(worktree_dir)]
-                cmd = [cli_bin, "--format", "json", "-r", str(worktree_dir)]
-                code, stdout, stderr, dur = execute_sandboxed_command(cmd, worktree_dir)
-                if stdout:
-                    cli_findings = self._parse_osv_cli_output(stdout, worktree_dir)
-                    logger.info("OSV-Scanner CLI executed: %d findings found", len(cli_findings))
-            except Exception as exc:
-                logger.warning("OSV-Scanner CLI execution failed (%s), using offline fallback", exc)
+                exit_code, stdout, _, duration = execute_sandboxed_command(
+                    [cli_bin, "--format", "json", "-r", str(worktree_dir)], worktree_dir
+                )
+                if exit_code in (124, -9):
+                    external_status = "TIMEOUT"
+                elif exit_code not in (0, 1):
+                    external_status = "FAILED"
+                else:
+                    findings = self._parse_osv_cli_output(stdout, worktree_dir)
+                    if exit_code == 1 and not findings:
+                        raise ValueError("OSV reported findings without usable evidence")
+                    for finding in findings:
+                        finding.source_tool = ScannerName.OSV_SCANNER.value
+                    return ScannerExecutionResult(
+                        ScannerName.OSV_SCANNER, "unknown", "COMPLETED", duration,
+                        raw_findings=findings, external_status="COMPLETED", exit_code=exit_code,
+                    )
+            except (TimeoutError, subprocess.TimeoutExpired):
+                external_status = "TIMEOUT"
+            except (ValueError, TypeError, AttributeError, KeyError):
+                external_status = "NOT_VERIFIED"
+            except Exception:
+                external_status = "FAILED"
 
-        # Stage 1: Parse lockfiles offline (Z4)
-        extracted_packages = self._parse_lockfiles(lockfiles, worktree_dir)
-
-        # Stage 2: Query advisory database (Z5)
-        offline_findings = self._resolve_advisories(extracted_packages, worktree_dir)
-
-        # Merge findings, prioritizing CLI results and deduplicating by rule_id
-        merged_findings = list(cli_findings)
-        seen_rules = {f.rule_id for f in cli_findings}
-        for f in offline_findings:
-            if f.rule_id not in seen_rules:
-                merged_findings.append(f)
-                seen_rules.add(f.rule_id)
-
-        duration_ms = int((time.time() - start) * 1000)
+        findings = self._resolve_advisories(self._parse_lockfiles(lockfiles, worktree_dir), worktree_dir)
+        for finding in findings:
+            finding.source_tool = "builtin_dependency_advisories"
         return ScannerExecutionResult(
-            scanner=ScannerName.OSV_SCANNER,
-            version=self.VERSION,
-            status="COMPLETED",
-            duration_ms=duration_ms,
-            raw_findings=merged_findings
+            ScannerName.BUILTIN_DEPENDENCY_ADVISORIES, "unknown", "NOT_VERIFIED",
+            int((time.time() - start) * 1000), raw_findings=findings,
+            source_tool="builtin_dependency_advisories", fallback=True,
+            external_status=external_status, exit_code=exit_code,
         )
 
     def _parse_osv_cli_output(self, stdout: str, worktree_dir: Path) -> list[RawFinding]:
         """Parse structured JSON results emitted by osv-scanner CLI."""
         findings: list[RawFinding] = []
-        try:
-            data = json.loads(stdout)
-            for res_item in data.get("results", []):
-                source_info = res_item.get("source", {})
-                src_path = source_info.get("path", "")
-                try:
-                    rel_path = str(Path(src_path).resolve().relative_to(Path(worktree_dir).resolve())).replace("\\", "/")
-                except Exception:
-                    rel_path = src_path or "package-lock.json"
+        data = json.loads(stdout)
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise ValueError("Missing OSV results array")
+        for res_item in data["results"]:
+            if not isinstance(res_item, dict) or not isinstance(res_item.get("packages"), list):
+                raise ValueError("Missing OSV packages array")
+            source_info = res_item.get("source", {})
+            src_path = source_info.get("path", "")
+            try:
+                rel_path = str(Path(src_path).resolve().relative_to(Path(worktree_dir).resolve())).replace("\\", "/")
+            except Exception:
+                rel_path = src_path or "package-lock.json"
 
-                for pkg_entry in res_item.get("packages", []):
-                    pkg = pkg_entry.get("package", {})
-                    pkg_name = pkg.get("name", "unknown")
-                    pkg_ver = pkg.get("version", "unknown")
-                    eco = pkg.get("ecosystem", "")
+            for pkg_entry in res_item.get("packages", []):
+                pkg = pkg_entry.get("package")
+                if not isinstance(pkg, dict) or not pkg.get("name"):
+                    raise ValueError("Missing OSV package identity")
+                pkg_name = pkg.get("name", "unknown")
+                pkg_ver = pkg.get("version", "unknown")
+                eco = pkg.get("ecosystem", "")
 
-                    for vuln in pkg_entry.get("vulnerabilities", []):
-                        vuln_id = vuln.get("id", "OSV-VULN")
-                        aliases = vuln.get("aliases", [])
-                        cve_ref = next((a for a in aliases if a.startswith("CVE-")), vuln_id)
-                        summary = vuln.get("summary") or vuln.get("details", f"Vulnerability {vuln_id} in {pkg_name}@{pkg_ver}")
+                vulnerabilities = pkg_entry.get("vulnerabilities", [])
+                if not isinstance(vulnerabilities, list):
+                    raise ValueError("Invalid OSV vulnerabilities array")
+                for vuln in vulnerabilities:
+                    vuln_id = vuln.get("id", "OSV-VULN")
+                    aliases = vuln.get("aliases", [])
+                    cve_ref = next((a for a in aliases if a.startswith("CVE-")), vuln_id)
+                    summary = vuln.get("summary") or vuln.get("details", f"Vulnerability {vuln_id} in {pkg_name}@{pkg_ver}")
 
-                        sev_str = "HIGH"
-                        db_spec = vuln.get("database_specific", {})
-                        if isinstance(db_spec, dict) and "severity" in db_spec:
-                            sev_str = str(db_spec["severity"]).upper()
-                        severity_map = {
-                            "CRITICAL": Severity.CRITICAL,
-                            "HIGH": Severity.HIGH,
-                            "MEDIUM": Severity.MEDIUM,
-                            "LOW": Severity.LOW
-                        }
-                        sev = severity_map.get(sev_str, Severity.HIGH)
+                    sev_str = "HIGH"
+                    db_spec = vuln.get("database_specific", {})
+                    if isinstance(db_spec, dict) and "severity" in db_spec:
+                        sev_str = str(db_spec["severity"]).upper()
+                    severity_map = {
+                        "CRITICAL": Severity.CRITICAL,
+                        "HIGH": Severity.HIGH,
+                        "MEDIUM": Severity.MEDIUM,
+                        "LOW": Severity.LOW
+                    }
+                    sev = severity_map.get(sev_str, Severity.HIGH)
 
-                        findings.append(RawFinding(
-                            rule_id=vuln_id,
-                            title=f"Vulnerable Dependency: {pkg_name}@{pkg_ver} ({cve_ref})",
-                            description=summary[:500],
-                            category="dependency",
-                            severity=sev,
-                            confidence=Confidence.CONFIRMED,
-                            file_path=rel_path,
-                            start_line=1,
-                            end_line=1,
-                            raw_snippet=f"{pkg_name}=={pkg_ver}",
-                            cwe_ids=["CWE-1395"],
-                            owasp_refs=["A06:2025"],
-                            technical_fix=f"Upgrade {pkg_name} to a non-vulnerable patched version in {rel_path}.",
-                            validation_steps=f"Re-run OSV-Scanner; verify {vuln_id} is no longer reported."
-                        ))
-        except Exception as e:
-            logger.warning("Failed parsing OSV-Scanner CLI JSON: %s", e)
+                    findings.append(RawFinding(
+                        rule_id=vuln_id,
+                        title=f"Vulnerable Dependency: {pkg_name}@{pkg_ver} ({cve_ref})",
+                        description=summary[:500],
+                        category="dependency",
+                        severity=sev,
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel_path,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet=f"{pkg_name}=={pkg_ver}",
+                        cwe_ids=["CWE-1395"],
+                        owasp_refs=["A06:2025"],
+                        technical_fix=f"Upgrade {pkg_name} to a non-vulnerable patched version in {rel_path}.",
+                        validation_steps=f"Re-run OSV-Scanner; verify {vuln_id} is no longer reported."
+                    ))
         return findings
 
     def _parse_lockfiles(self, lockfiles: list[Path], worktree_dir: Path) -> list[dict[str, Any]]:
@@ -310,8 +312,8 @@ class OsvScannerAdapter(BaseScannerAdapter):
             fc = FindingCreate(
                 audit_id=uuid.UUID(audit_id),
                 fingerprint=fingerprint,
-                scanner_name=ScannerName.OSV_SCANNER,
-                scanner_version=self.VERSION,
+                scanner_name=ScannerName(raw.source_tool) if raw.source_tool else ScannerName.OSV_SCANNER,
+                scanner_version=raw.source_version or "unknown",
                 rule_id=raw.rule_id,
                 title=raw.title,
                 description=raw.description,

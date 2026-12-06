@@ -10,7 +10,9 @@ from app.core.errors import AuditNotFoundError, UnauthorizedSessionError
 from app.models.models import AuditModel, RepositoryModel, SbomComponentModel
 from app.schemas.report import ReportCreateRequest, ReportResponse
 from app.services.reports import create_or_run_report, get_report_artifact
+from app.services.assessment_outcome import assess_coverage
 from app.services.sbom import generate_cyclonedx_1_6_json, generate_spdx_2_3_json
+from app.core.sbom_evidence import serialize_component
 from app.reporting.sarif_export import generate_sarif_report
 from app.reporting.markdown_export import generate_markdown_report
 from app.services.fix_pack import FixPackGenerator
@@ -56,6 +58,7 @@ def get_report_status(
         audit_id=report.audit_id,
         format=report.format,
         status=report.status,
+        evidence_status=report.evidence_status,
         download_url=f"/api/v1/reports/{report.id}/download",
         expires_at=report.expires_at,
         created_at=report.created_at
@@ -81,79 +84,66 @@ def download_report(
         filename=filename,
         headers={
             "Cache-Control": "no-store, no-cache, must-revalidate",
+            "X-SecureScan-Evidence-Status": report.evidence_status,
             "Content-Disposition": f'attachment; filename="{filename}"'
         }
     )
 
 
-@router.get("/audits/{audit_id}/sbom/cyclonedx")
-def get_cyclonedx_sbom(
-    audit_id: str,
-    session_id: str = Depends(get_session_id),
-    db: Session = Depends(get_db)
-):
-    """Export standard CycloneDX 1.6 JSON Software Bill of Materials (SBOM)."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
+def _export_sbom(db, audit_id, session_id, response, generate):
+    audit = db.get(AuditModel, audit_id)
     if not audit:
         raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
     if audit.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access.")
 
-    repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
-    repo_name = repo.github_repo if repo else "project"
-
-    models = db.query(SbomComponentModel).filter(SbomComponentModel.audit_id == audit_id).all()
+    repo = db.get(RepositoryModel, audit.repository_id)
     components = [
-        {
-            "name": m.name,
-            "version": m.version,
-            "ecosystem": m.ecosystem,
-            "purl": m.purl,
-            "license": m.license,
-            "is_direct": m.is_direct
-        }
-        for m in models
+        serialize_component(item)
+        for item in db.query(SbomComponentModel).filter_by(audit_id=audit.id)
     ]
-    return generate_cyclonedx_1_6_json(
-        project_name=repo_name,
-        project_version=audit.commit_sha or "1.0.0",
-        components=components
-    )
+    coverage = assess_coverage(db, audit, sbom_components=components)
+    historical = audit.evidence_status != "CURRENT_PIPELINE"
+    eligible = not historical and audit.status == "COMPLETED" and coverage["complete"]
+    unknown_scope = any(item["scope"] is None for item in components)
+    provenance = {
+        "evidence_status": audit.evidence_status,
+        "historical": str(historical).lower(),
+        "eligible_for_current_assurance": str(eligible).lower(),
+        "audited_revision": audit.commit_sha or "UNKNOWN",
+        "pipeline_revision": (audit.coverage_json or {}).get("evidence_revision") or "UNKNOWN",
+        "sbom_coverage": coverage["components"]["sbom"] if not historical else "NOT_VERIFIED",
+        "mandatory_coverage": "COMPLETE" if coverage["complete"] and not historical else "INCOMPLETE_OR_UNVERIFIED",
+        "component_scope": "UNKNOWN_OR_UNVERIFIED" if unknown_scope
+                           or historical or coverage["components"]["sbom"] != "COMPLETED" else "VALIDATED",
+        "scope_basis": "Declared production inventory; installation and runtime reachability are unverified.",
+        "limitations": (
+            "Historical evidence requires reassessment."
+            if historical else "Mandatory coverage is incomplete or unverified."
+            if not eligible else "Scoped root dependency inventory; a complete dependency graph is not verified."
+        ),
+    }
+    if unknown_scope:
+        provenance["limitations"] += " Missing component scope is unknown; format defaults are unverified."
+    response.headers["X-SecureScan-Evidence-Status"] = audit.evidence_status
+    return generate(repo.github_repo if repo else "project", audit.commit_sha or None,
+                    components, provenance=provenance)
+
+
+@router.get("/audits/{audit_id}/sbom/cyclonedx")
+def get_cyclonedx_sbom(
+    audit_id: str, response: Response, session_id: str = Depends(get_session_id),
+    db: Session = Depends(get_db),
+):
+    return _export_sbom(db, audit_id, session_id, response, generate_cyclonedx_1_6_json)
 
 
 @router.get("/audits/{audit_id}/sbom/spdx")
 def get_spdx_sbom(
-    audit_id: str,
-    session_id: str = Depends(get_session_id),
-    db: Session = Depends(get_db)
+    audit_id: str, response: Response, session_id: str = Depends(get_session_id),
+    db: Session = Depends(get_db),
 ):
-    """Export standard SPDX 2.3 JSON Software Bill of Materials (SBOM)."""
-    audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
-    if not audit:
-        raise AuditNotFoundError(f"Audit '{audit_id}' not found.")
-    if audit.session_id != session_id:
-        raise UnauthorizedSessionError("Unauthorized session access.")
-
-    repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
-    repo_name = repo.github_repo if repo else "project"
-
-    models = db.query(SbomComponentModel).filter(SbomComponentModel.audit_id == audit_id).all()
-    components = [
-        {
-            "name": m.name,
-            "version": m.version,
-            "ecosystem": m.ecosystem,
-            "purl": m.purl,
-            "license": m.license,
-            "is_direct": m.is_direct
-        }
-        for m in models
-    ]
-    return generate_spdx_2_3_json(
-        project_name=repo_name,
-        project_version=audit.commit_sha or "1.0.0",
-        components=components
-    )
+    return _export_sbom(db, audit_id, session_id, response, generate_spdx_2_3_json)
 
 
 @router.get("/audits/{audit_id}/sarif")

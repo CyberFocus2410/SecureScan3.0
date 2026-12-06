@@ -53,13 +53,11 @@ def test_list_audits_and_cancel_pipeline(db_session):
 
     # 2. Cancel audit
     cancel_res = client.post(f"/api/v1/audits/{audit.id}/cancel", headers={"X-Session-ID": session_id})
-    assert cancel_res.status_code == 200
-    assert cancel_res.json()["status"] == "FAILED"
-
-    # Verify audit state updated
+    assert cancel_res.status_code == 409
     db_session.refresh(audit)
-    assert audit.status == "FAILED"
-    assert audit.current_stage == "CANCELLED"
+    assert audit.status == "SCANNING"
+
+    assert audit.current_stage == "SCANNING"
 
 
 def test_risk_intelligence_endpoint(db_session):

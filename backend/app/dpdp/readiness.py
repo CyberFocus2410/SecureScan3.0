@@ -4,6 +4,7 @@ from datetime import date
 import logging
 import os
 from pathlib import Path
+from app.core.assessment_execution import require_static_execution
 from typing import Any, Dict, List, Optional, Set
 
 from app.core.config import settings
@@ -302,6 +303,8 @@ class DpdpReadinessEngine:
         consent_report = None
         retention_report = None
 
+        if worktree_dir is not None:
+            require_static_execution()
         if worktree_dir and Path(worktree_dir).exists():
             # Scan files for PII, processors, consent, retention
             for root, _, files in os.walk(worktree_dir):

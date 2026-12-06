@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     )
 
     # Sandbox Isolation (Architecture §5, ADR-002)
+    DAST_ENABLED: bool = False
     SANDBOX_BACKEND: str = "auto"
     SANDBOX_ALLOW_HOSTED_SUBPROCESS: bool = False
 
@@ -40,11 +41,9 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
         "https://securescanbox.xyz",
         "https://www.securescanbox.xyz",
-        "http://securescanbox.xyz",
-        "http://www.securescanbox.xyz",
         "https://secure-scan-two.vercel.app",
     ]
-    CORS_ORIGIN_REGEX: str = r"^https?:\/\/(localhost|127\.0\.0\.1|.*\.vercel\.app|(.*\.)?securescanbox\.xyz)(:\d+)?$"
+    CORS_ORIGIN_REGEX: str | None = None
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -66,14 +65,14 @@ class Settings(BaseSettings):
             "http://127.0.0.1:5173",
             "https://securescanbox.xyz",
             "https://www.securescanbox.xyz",
-            "http://securescanbox.xyz",
-            "http://www.securescanbox.xyz",
             "https://secure-scan-two.vercel.app",
         ]
     SECURITY_HEADERS_ENABLED: bool = True
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = 120
     WEBHOOK_SECRET: str | None = None
+    WEBHOOK_ALLOWED_HOSTS: list[str] = []
+    ADMIN_TOOLS_TOKEN: str | None = None
 
     # Paths
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent

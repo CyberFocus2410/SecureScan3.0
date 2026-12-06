@@ -18,16 +18,18 @@ from app.schemas.scanner_run import ScannerRun
 from app.schemas.evidence import Evidence
 from app.schemas.enums import Severity, Confidence, ScannerName, EvidenceTier
 from app.schemas.ai import AIExplainRequest, AIExplanation
+from app.services.evidence_provenance import classify_finding, known_version, serialize_scanner_run
+from app.services.assessment_outcome import reconcile_assessment
 from app.services.ai_explain import explain_finding
 
 router = APIRouter(tags=["Findings & Scanners"])
 
 
-def _model_to_finding(f: FindingModel, ev_schema: Optional[Evidence], rem_schema: Optional[FindingRemediation]) -> Finding:
+def _model_to_finding(f: FindingModel, ev_schema: Optional[Evidence], rem_schema: Optional[FindingRemediation], audit: AuditModel, reconciliation) -> Finding:
     try:
         scanner_enum = ScannerName(f.scanner_name)
     except Exception:
-        scanner_enum = ScannerName.SEMGREP
+        scanner_enum = None
 
     try:
         sev_enum = Severity(f.severity)
@@ -37,14 +39,16 @@ def _model_to_finding(f: FindingModel, ev_schema: Optional[Evidence], rem_schema
     try:
         conf_enum = Confidence(f.confidence)
     except Exception:
-        conf_enum = Confidence.CONFIRMED
+        conf_enum = None
 
     return Finding(
         id=f.id,
         audit_id=f.audit_id,
         fingerprint=f.fingerprint,
         scanner_name=scanner_enum,
-        scanner_version=f.scanner_version or "1.0.0",
+        scanner_version=known_version(f.scanner_version),
+        evidence_classification=classify_finding(f, ev_schema, audit, reconciliation),
+        evidence_status=audit.evidence_status,
         rule_id=f.rule_id,
         title=f.title,
         description=f.description,
@@ -110,7 +114,8 @@ def get_audit_scanner_runs(
         ScannerRunModel.audit_id == audit_id
     ).order_by(ScannerRunModel.created_at.asc()).all()
 
-    return runs
+    accepted = reconcile_assessment(db, audit).accepted_scanners
+    return [serialize_scanner_run(run, audit.evidence_status, accepted) for run in runs]
 
 
 @router.get("/audits/{audit_id}/security/findings", response_model=FindingListResponse)
@@ -151,6 +156,7 @@ def get_audit_findings(
     offset = (page - 1) * page_size
     items_raw = query.order_by(FindingModel.start_line.asc()).offset(offset).limit(page_size).all()
 
+    reconciliation = reconcile_assessment(db, audit)
     items = []
     for f in items_raw:
         # Load evidence if exists
@@ -177,7 +183,7 @@ def get_audit_findings(
                 validation_steps=f.validation_steps or ""
             )
 
-        items.append(_model_to_finding(f, ev_schema, rem_schema))
+        items.append(_model_to_finding(f, ev_schema, rem_schema, audit, reconciliation))
 
     return FindingListResponse(
         items=items,
@@ -228,7 +234,7 @@ def get_finding_detail(
         validation_steps=finding.validation_steps or ""
     ) if finding.technical_fix else None
 
-    return _model_to_finding(finding, ev_schema, rem_schema)
+    return _model_to_finding(finding, ev_schema, rem_schema, audit, reconcile_assessment(db, audit))
 
 
 @router.post("/findings/{finding_id}/explain", response_model=AIExplanation)
@@ -269,10 +275,8 @@ def create_finding_fix_pr(
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """Generate a clean remediation branch and draft PR for this finding (Step 12, ADR-002)."""
-    from app.services.github_pr import GitHubPrService
-    from app.services.fix_pack import FixPackGenerator
-    from app.models.models import RepositoryModel
+    """Report provider availability for an authorized finding."""
+    from app.services.github_pr import PullRequestResult
 
     finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
     if not finding:
@@ -286,26 +290,14 @@ def create_finding_fix_pr(
     if not audit or audit.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access.")
 
-    repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
-    repo_owner = repo.github_owner if repo else "repo-owner"
-    repo_name = repo.github_repo if repo else "repo-name"
-
-    patch = FixPackGenerator.generate_patch(
-        finding_id=finding.id,
-        rule_id=finding.rule_id,
-        file_path=finding.file_path,
-        start_line=finding.start_line
-    )
-
-    result = GitHubPrService.create_fix_pr(
-        repo_owner=repo_owner,
-        repo_name=repo_name,
-        finding_id=finding.id,
-        patch_content=patch.diff,
-        commit_message=f"fix(securescan): remediate {finding.rule_id} at {finding.file_path}"
-    )
-
-    return result.to_dict()
+    return PullRequestResult(
+        status="SKIPPED",
+        branch_name=f"securescan/fix-{finding.id[:8]}",
+        pr_number=None,
+        pr_url=None,
+        is_draft=False,
+        message="PR creation is unavailable until a provider and a verified patch are configured.",
+    ).to_dict()
 
 
 @router.patch("/findings/{finding_id}/status", response_model=Finding)
@@ -372,6 +364,6 @@ def update_finding_status(
             validation_steps=getattr(finding, "validation_steps", "") or ""
         )
 
-    return _model_to_finding(finding, ev_schema, rem_schema)
+    return _model_to_finding(finding, ev_schema, rem_schema, audit, reconcile_assessment(db, audit))
 
 

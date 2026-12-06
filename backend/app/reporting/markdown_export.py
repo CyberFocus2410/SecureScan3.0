@@ -21,7 +21,7 @@ def generate_markdown_report(audit_id: str, db: Session) -> str:
         f"> **Audit ID:** `{audit.get('id')}` | **Target:** `{audit.get('repository', {}).get('canonical_url', 'target')}` | **Date:** {audit.get('created_at', '')[:10]}\n",
         "---",
         "\n## 1. Executive Summary & Priority Metrics",
-        f"- **Status:** `{audit.get('status', 'COMPLETED')}`",
+        f"- **Status:** `{audit.get('status', 'UNKNOWN')}`",
         f"- **Total Security Findings:** {len(findings)}",
         f"- **DPDP Controls Assessed:** {len(controls)}\n",
         "### Findings Breakdown by Priority",
@@ -34,6 +34,11 @@ def generate_markdown_report(audit_id: str, db: Session) -> str:
         "\n---",
         "\n## 2. Detailed Technical Findings & Remediation",
     ]
+
+    if not data["metadata"]["mandatory_coverage"]["complete"]:
+        lines.insert(2, "> **Mandatory assessment coverage:** Incomplete or unverified.")
+    if notice := data.get("metadata", {}).get("evidence_notice"):
+        lines.insert(2, f"> **Evidence status:** {notice}")
 
     for idx, f in enumerate(findings, 1):
         lines.extend([

@@ -82,29 +82,19 @@ def test_nextjs_framework_security_controls_evaluation(db_session):
     assert len(controls) == 32
     states = {c.control_id: c.state for c in controls}
 
-    # Verify that Next.js client & config controls pass with evidence
-    assert states["SEC-001"] == "PASS_EVIDENCED"
-    assert states["SEC-002"] == "PASS_EVIDENCED"
-    assert states["SEC-003"] == "PASS_EVIDENCED"
-    assert states["SEC-004"] == "PASS_EVIDENCED"
-    assert states["SEC-011"] == "PASS_EVIDENCED"
-    assert states["SEC-016"] == "PASS_EVIDENCED"
-    assert states["SEC-017"] == "PASS_EVIDENCED"
-    assert states["SEC-019"] == "PASS_EVIDENCED"
-    assert states["SEC-020"] == "PASS_EVIDENCED"
-    assert states["SEC-021"] == "PASS_EVIDENCED"
-    assert states["SEC-022"] == "PASS_EVIDENCED"
-    assert states["SEC-024"] == "PASS_EVIDENCED"
-    assert states["SEC-025"] == "PASS_EVIDENCED"
-    assert states["SEC-028"] == "PASS_EVIDENCED"
-    assert states["SEC-030"] == "PASS_EVIDENCED"
-    assert states["SEC-031"] == "PASS_EVIDENCED"
+    # Framework support and clean run summaries do not establish a positive control outcome.
+    for control in ("SEC-001", "SEC-002", "SEC-003", "SEC-004", "SEC-005", "SEC-006",
+                    "SEC-007", "SEC-009", "SEC-010", "SEC-011", "SEC-032"):
+        assert states[control] == "NOT_VERIFIED"
+    assert calculate_security_coverage(controls).evidenced_controls == 0
 
-    # Verify conservative controls requiring runtime context remain NOT_VERIFIED
-    assert states["SEC-008"] == "NOT_VERIFIED"
-    assert states["SEC-032"] == "NOT_VERIFIED"
-
-    cov = calculate_security_coverage(controls)
-    # High evidenced ratio (>80%)
-    assert cov.coverage_ratio >= 0.80
-    assert cov.evidenced_controls >= 28
+    failed_run = db_session.query(ScannerRunModel).filter_by(
+        audit_id=audit.id, scanner="semgrep",
+    ).one()
+    failed_run.status = "TIMEOUT"
+    db_session.commit()
+    results = evaluate_security_controls(
+        db=db_session, audit_id=audit.id, detected_languages=["TypeScript"],
+        detected_frameworks=["Next.js"],
+    )
+    assert {c.control_id: c.state for c in results}["SEC-011"] == "ERROR"

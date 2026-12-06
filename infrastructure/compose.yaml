@@ -67,8 +67,6 @@ services:
       DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
       REDIS_URL: redis://redis:6379/0
       AS_OF_DATE: "2026-11-14"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       postgres:
         condition: service_healthy

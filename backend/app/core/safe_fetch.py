@@ -42,7 +42,7 @@ def is_private_ip(ip_str: str) -> bool:
     """Return True if an IP address string belongs to private, loopback, or metadata ranges."""
     try:
         ip = ipaddress.ip_address(ip_str)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
             return True
         for net in BLOCKED_NETWORKS:
             if ip in net:
@@ -68,8 +68,9 @@ def is_safe_url(
     url = url.strip()
     try:
         parsed = urlparse(url)
-    except Exception as exc:
-        return False, f"Malformed URL: {exc}"
+        port = parsed.port
+    except (ValueError, UnicodeError):
+        return False, "Malformed URL."
 
     # 1. Scheme check
     if parsed.scheme.lower() not in [s.lower() for s in allowed_schemes]:
@@ -80,10 +81,10 @@ def is_safe_url(
     if not hostname:
         return False, "Missing hostname in URL."
 
-    hostname_clean = hostname.lower().strip()
+    hostname_clean = hostname.lower().strip().rstrip(".")
 
     # 3. Disallow userinfo
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None or port == 0:
         return False, "Credentials in URL are strictly prohibited."
 
     # 4. Block loopback aliases and government/military domains (Safe Mode §4)
@@ -94,8 +95,8 @@ def is_safe_url(
         return False, f"Government and military domains ({hostname_clean}) are strictly blocked from testing."
 
     # 5. Allowed host match if specified
-    if allowed_hosts:
-        allowed_normalized = [h.lower().strip() for h in allowed_hosts]
+    if allowed_hosts is not None:
+        allowed_normalized = [h.lower().strip().rstrip(".") for h in allowed_hosts]
         if hostname_clean not in allowed_normalized:
             return False, f"Host '{hostname_clean}' is not in the allowed list."
 
@@ -135,28 +136,47 @@ def safe_fetch(
     allowed_hosts: Sequence[str] | None = None,
     timeout: float = 10.0,
     headers: Optional[Dict[str, str]] = None,
-    max_response_bytes: int = 1_000_000
+    max_response_bytes: int = 1_000_000,
+    content: bytes | None = None,
 ) -> tuple[int, str, Dict[str, str]]:
-    """
-    SSRF-safe HTTP client with DNS pinning and redirect validation.
-    Returns (status_code, redacted_text, headers_dict).
-    """
-    is_safe, reason = is_safe_url(url, allowed_hosts=allowed_hosts)
-    if not is_safe:
+    """Connect only to an address returned by this request's policy-checked lookup."""
+    try:
+        origin = httpx.URL(url)
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise SSRFBlockedError("Malformed outbound URL.") from exc
+    permitted, reason = is_safe_url(str(origin), allowed_hosts=allowed_hosts, block_private_ips=False)
+    if not permitted:
         raise SSRFBlockedError(reason)
+    host = origin.raw_host.decode("ascii").rstrip(".")
+    port = origin.port or (443 if origin.scheme == "https" else 80)
+    try:
+        answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise SSRFBlockedError("Outbound host could not be resolved.") from exc
+    addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
+    if not addresses or any(is_private_ip(ip) for ip in addresses):
+        raise SSRFBlockedError("Outbound resolution returned a non-public address.")
 
-    req_headers = headers or {}
+    # A numeric URL prevents a second hostname lookup. Keep the original HTTP authority
+    # and TLS certificate hostname, including when a virtual host shares the address.
+    destination = origin.copy_with(host=addresses[0])
+    req_headers = httpx.Headers(headers)
+    req_headers["Host"] = origin.netloc.decode("ascii")
     req_headers.setdefault("User-Agent", "SecureScan-Verifier/2.0")
-
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        resp = client.request(method, url, headers=req_headers)
-        # Check redirect target if 3xx
-        if resp.is_redirect and "location" in resp.headers:
-            target_loc = resp.headers["location"]
-            is_loc_safe, loc_reason = is_safe_url(target_loc, allowed_hosts=allowed_hosts)
-            if not is_loc_safe:
-                raise SSRFBlockedError(f"Redirect blocked: {loc_reason}")
-
-        text = resp.text[:max_response_bytes]
-        redacted = redact_text(text)
-        return resp.status_code, redacted, dict(resp.headers)
+    req_headers["Accept-Encoding"] = "identity"
+    with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+        with client.stream(
+            method, destination, headers=req_headers, content=content,
+            extensions={"sni_hostname": host},
+        ) as response:
+            if response.is_redirect:
+                raise SSRFBlockedError("Redirect blocked by outbound request policy.")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise SSRFBlockedError("Encoded outbound response rejected.")
+            body = bytearray()
+            chunks = (response.content,) if response.is_stream_consumed else response.iter_raw(chunk_size=8192)
+            for chunk in chunks:
+                if len(body) + len(chunk) > max_response_bytes:
+                    raise SSRFBlockedError("Outbound response exceeded the configured limit.")
+                body.extend(chunk)
+            return response.status_code, redact_text(body.decode("utf-8", errors="replace")), dict(response.headers)

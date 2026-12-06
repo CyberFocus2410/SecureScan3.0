@@ -1,4 +1,5 @@
 """Safe, bounded GitHub repository ingestion service."""
+from app.core.assessment_execution import require_static_execution
 import os
 import re
 import shutil
@@ -122,9 +123,15 @@ def resolve_commit_sha(canonical_url: str, branch: str = "main") -> str:
     Query GitHub remote to resolve branch into an exact 40-character commit SHA (FR-IMP-02).
     Uses git ls-remote with strict timeout.
     """
+    _, _, canonical_url = parse_and_validate_github_url(canonical_url)
+    branch = validate_branch(branch)
     cmd = [
         "git",
         "-c", "core.hooksPath=/dev/null",
+        "-c", "http.followRedirects=false",
+        "-c", "credential.helper=",
+        "-c", "protocol.allow=never",
+        "-c", "protocol.https.allow=always",
         "ls-remote",
         "--heads",
         canonical_url,
@@ -142,7 +149,6 @@ def resolve_commit_sha(canonical_url: str, branch: str = "main") -> str:
             raise SecureScanException(
                 code=ErrorCode.ERR_REPO_NOT_FOUND,
                 message=f"Repository or branch '{branch}' could not be resolved on GitHub.",
-                details={"git_stderr": proc.stderr.strip()}
             )
         output = proc.stdout.strip()
         if not output:
@@ -180,11 +186,18 @@ def clone_shallow_worktree(
     - LFS filter disabled
     Returns the resolved commit SHA.
     """
+    require_static_execution()
     target_dir.mkdir(parents=True, exist_ok=True)
 
+    _, _, canonical_url = parse_and_validate_github_url(canonical_url)
+    branch = validate_branch(branch)
     cmd = [
         "git",
         "-c", "core.hooksPath=/dev/null",
+        "-c", "http.followRedirects=false",
+        "-c", "credential.helper=",
+        "-c", "protocol.allow=never",
+        "-c", "protocol.https.allow=always",
         "-c", "filter.lfs.smudge=",
         "-c", "filter.lfs.required=false",
         "clone",
@@ -207,13 +220,18 @@ def clone_shallow_worktree(
             raise SecureScanException(
                 code=ErrorCode.ERR_REPO_NOT_FOUND,
                 message=f"Failed to clone repository from '{canonical_url}'.",
-                details={"git_stderr": proc.stderr.strip()}
             )
 
         # Resolve local HEAD commit SHA
         rev_cmd = ["git", "-C", str(target_dir), "rev-parse", "HEAD"]
         rev_proc = subprocess.run(rev_cmd, stdout=subprocess.PIPE, text=True, check=True)
         resolved_sha = rev_proc.stdout.strip().lower()
+        if commit_sha and resolved_sha != commit_sha.lower():
+            purge_worktree(target_dir)
+            raise SecureScanException(
+                code=ErrorCode.ERR_REPO_NOT_FOUND,
+                message="The cloned revision does not match the requested commit.",
+            )
 
         # Strip .git database to prevent internal packfiles/objects from consuming space
         git_dir = target_dir / ".git"
@@ -332,6 +350,7 @@ def detect_languages_and_frameworks(worktree_dir: Path) -> Tuple[List[str], List
     Safe static discovery of languages and frameworks (FR-IMP-05).
     Targets: FastAPI, Flask, Django, Express, Next.js.
     """
+    require_static_execution()
     languages = set()
     frameworks = set()
 

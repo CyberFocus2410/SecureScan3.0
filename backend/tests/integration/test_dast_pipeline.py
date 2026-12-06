@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.core.errors import TargetNotVerifiedError, ConsentRequiredError, SSRFBlockedError
+from app.core.errors import DastDisabledError, SSRFBlockedError
 from app.dast.pipeline import DastPipeline
 from app.models.models import Base, TargetModel, ScanScopeModel, ConsentRecordModel
 
@@ -21,54 +21,36 @@ def in_memory_db():
         session.close()
 
 
-def test_dast_pipeline_rejects_unverified_target_and_missing_consent(in_memory_db):
-    """Pipeline strictly fails closed if target is not ownership verified or lacks legal consent."""
-    # 1. Unverified Target
-    target = TargetModel(
-        id="t-unverified-1",
-        session_id="s-1",
-        name="Target Unverified",
-        target_type="WEBSITE",
-        url="https://securescanbox.xyz",
-        verified=False
-    )
+def test_dast_pipeline_rejects_unverified_target_and_missing_consent(in_memory_db, monkeypatch):
+    """Verification state cannot enable the disabled dynamic pipeline."""
+    def unexpected(*args, **kwargs):
+        pytest.fail("Disabled pipeline must stop before network policy or transport.")
+
+    monkeypatch.setattr("app.dast.pipeline.assert_safe_target_url", unexpected)
+    target = TargetModel(id="t-unverified-1", session_id="s-1", target_type="WEBSITE",
+                         url="https://target.example.test", verified=False)
     in_memory_db.add(target)
-    in_memory_db.commit()
-
-    with pytest.raises(TargetNotVerifiedError):
-        DastPipeline.run_scan(
-            target_url=target.url,
-            target_id=target.id,
-            db=in_memory_db,
-            intensity="Standard"
-        )
-
-    # 2. Verified target but missing legal consent record
-    target.verified = True
-    in_memory_db.commit()
-
-    with pytest.raises(ConsentRequiredError):
-        DastPipeline.run_scan(
-            target_url=target.url,
-            target_id=target.id,
-            db=in_memory_db,
-            intensity="Standard"
-        )
+    for verified in (False, True):
+        target.verified = verified
+        in_memory_db.commit()
+        with pytest.raises(DastDisabledError):
+            DastPipeline.run_scan(target_url=target.url, target_id=target.id, db=in_memory_db)
 
 
-def test_dast_pipeline_blocks_ssrf_and_metadata_destinations():
-    """Anti-SSRF gate blocks private IP, cloud metadata, and government targets."""
-    # Cloud metadata
-    with pytest.raises(SSRFBlockedError):
-        DastPipeline.run_scan(target_url="http://169.254.169.254/latest/meta-data")
+def test_dast_pipeline_blocks_ssrf_and_metadata_destinations(monkeypatch):
+    """The standalone policy remains defensive and the disabled pipeline never reaches it."""
+    from app.core.safe_fetch import assert_safe_target_url
 
-    # Local loopback
-    with pytest.raises(SSRFBlockedError):
-        DastPipeline.run_scan(target_url="http://127.0.0.1:8080/admin")
+    for url in ("http://169.254.169.254/", "http://127.0.0.1/", "https://service.gov.in/"):
+        with pytest.raises(SSRFBlockedError):
+            assert_safe_target_url(url)
 
-    # Protected government TLD
-    with pytest.raises(SSRFBlockedError):
-        DastPipeline.run_scan(target_url="https://cybersecurity.gov.in")
+    def unexpected(*args, **kwargs):
+        pytest.fail("Disabled pipeline must stop before network policy or transport.")
+
+    monkeypatch.setattr("app.dast.pipeline.assert_safe_target_url", unexpected)
+    with pytest.raises(DastDisabledError):
+        DastPipeline.run_scan(target_url="https://target.example.test", intensity="Passive")
 
 
 def test_dast_pipeline_lab_benchmark_simulation():

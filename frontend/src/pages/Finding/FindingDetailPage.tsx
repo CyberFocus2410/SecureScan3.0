@@ -13,6 +13,7 @@ import {
   Terminal,
   FileText
 } from 'lucide-react';
+import { HistoricalEvidenceNotice } from '../../components/HistoricalEvidenceNotice';
 import { getFindingDetail, createFindingFixPr } from '../../services/api';
 import { Finding } from '../../types/contracts';
 
@@ -120,6 +121,7 @@ Rules:
         <span>Back to Audit Results</span>
       </button>
 
+      <HistoricalEvidenceNotice evidenceStatus={finding.evidence_status} />
       {/* Main Finding Card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xs mb-8">
         {/* Header badges */}
@@ -130,7 +132,7 @@ Rules:
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
               <Shield className="w-3 h-3 text-blue-500" />
-              {finding.confidence}
+              {finding.confidence ?? 'Unknown confidence'}
             </span>
             {finding.engine && (
               <span className="px-2.5 py-1 rounded-md text-xs font-mono bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">

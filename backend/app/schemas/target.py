@@ -25,7 +25,7 @@ class TargetResponse(BaseModel):
 
 
 class VerificationChallengeRequest(BaseModel):
-    method: str = Field("DNS_TXT", description="Verification method: DNS_TXT, WELL_KNOWN_FILE, META_TAG, REPO_TOKEN.")
+    method: str = Field("DNS_TXT", description="Supported verification method: DNS_TXT.")
 
 
 class VerificationChallengeResponse(BaseModel):

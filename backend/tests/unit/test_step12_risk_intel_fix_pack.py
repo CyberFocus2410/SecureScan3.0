@@ -125,3 +125,14 @@ def test_github_draft_pr_service():
     assert result.pr_number == 88
     assert result.is_draft is True
     assert "pull/88" in result.pr_url
+
+
+def test_github_draft_pr_reports_missing_provider_without_fabricating_receipt():
+    result = GitHubPrService.create_fix_pr(
+        repo_owner="myorg", repo_name="myrepo", finding_id="finding-123",
+        patch_content="", commit_message="Proposed change", github_token="fixture-token",
+    )
+    assert result.status == "ERROR"
+    assert result.pr_number is None
+    assert result.pr_url is None
+    assert not result.is_draft

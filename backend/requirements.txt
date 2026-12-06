@@ -8,6 +8,7 @@ redis==5.2.1
 rq==2.1.0
 uvicorn[standard]==0.34.0
 httpx==0.28.1
+httpcore==1.0.9
 PyYAML==6.0.2
 jinja2==3.1.5
 weasyprint==63.1
@@ -18,6 +19,7 @@ pytest-asyncio==0.25.2
 
 # Pinned Primary Security Scanner Tools (tools.lock, Section 5)
 bandit==1.8.0
-semgrep==1.102.0
+semgrep==1.102.0; platform_system != "Windows"
 pip-audit==2.7.3
 checkov==3.2.355
+semantic-version==2.10.0

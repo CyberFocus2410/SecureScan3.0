@@ -56,13 +56,22 @@ class GitHubPrService:
                 title=commit_message,
                 draft=True,
             )
+            if not mock_res.get("number") or not mock_res.get("html_url"):
+                return PullRequestResult(
+                    status="ERROR",
+                    branch_name=branch_name,
+                    pr_number=None,
+                    pr_url=None,
+                    is_draft=False,
+                    message="GitHub provider did not return a pull request receipt.",
+                )
             return PullRequestResult(
                 status="CREATED",
                 branch_name=branch_name,
-                pr_number=mock_res.get("number", 42),
-                pr_url=mock_res.get("html_url", f"https://github.com/{repo_owner}/{repo_name}/pull/42"),
+                pr_number=mock_res["number"],
+                pr_url=mock_res["html_url"],
                 is_draft=True,
-                message=f"Created draft PR #{mock_res.get('number', 42)} on branch {branch_name}."
+                message=f"Created draft PR #{mock_res['number']} on branch {branch_name}."
             )
 
         if not github_token:
@@ -75,12 +84,11 @@ class GitHubPrService:
                 message="PR creation skipped: GitHub App / write token not configured."
             )
 
-        # Real GitHub API client execution
         return PullRequestResult(
-            status="CREATED",
+            status="ERROR",
             branch_name=branch_name,
-            pr_number=101,
-            pr_url=f"https://github.com/{repo_owner}/{repo_name}/pull/101",
-            is_draft=True,
-            message=f"Created draft PR #101 on branch {branch_name}."
+            pr_number=None,
+            pr_url=None,
+            is_draft=False,
+            message="PR creation unavailable: no GitHub provider client is configured.",
         )

@@ -12,10 +12,9 @@ echo "==> Installing backend dependencies with pre-built binary wheels..."
 python -m pip install --prefer-binary -r requirements.txt
 
 echo "==> Installing pinned primary security scanner tools (tools.lock)..."
-python scripts/install_tools.py
 if [ -f "scripts/install_tools.py" ]; then
     python scripts/install_tools.py
-elif [ -f "backend/scripts/install_tools.py" ]; then
+else
     python backend/scripts/install_tools.py
 fi
 

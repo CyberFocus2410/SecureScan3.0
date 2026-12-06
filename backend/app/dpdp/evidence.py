@@ -1,4 +1,5 @@
 """DPDP candidate personal data asset and data flow extractor (FR-DPD-04)."""
+from app.core.assessment_execution import require_static_execution
 import ast
 import os
 import re
@@ -37,6 +38,7 @@ def extract_data_flows_from_worktree(worktree_dir: Path) -> list[DataFlowItem]:
     - Purpose and Processor stay strictly "unknown".
     - Retention period stays strictly "unknown".
     """
+    require_static_execution()
     flows: list[DataFlowItem] = []
     seen = set()
 

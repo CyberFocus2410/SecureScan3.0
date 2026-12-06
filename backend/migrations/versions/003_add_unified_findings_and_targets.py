@@ -15,6 +15,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # The historical revision name exceeds Alembic's default VARCHAR(32).
+    # Widen before Alembic records this revision without changing its identity.
+    if op.get_context().dialect.name == "postgresql":
+        op.alter_column("alembic_version", "version_num", type_=sa.String(128), existing_type=sa.String(32))
     # 1. targets table
     op.create_table(
         'targets',
@@ -23,7 +27,7 @@ def upgrade() -> None:
         sa.Column('name', sa.String(length=255), nullable=True),
         sa.Column('target_type', sa.String(length=20), nullable=False),
         sa.Column('url', sa.String(length=512), nullable=False),
-        sa.Column('verified', sa.Boolean(), nullable=False, server_default=sa.text('0')),
+        sa.Column('verified', sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column('verified_at', sa.DateTime(), nullable=True),
         sa.Column('created_at', sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint('id')
@@ -153,7 +157,7 @@ def upgrade() -> None:
         sa.Column('ecosystem', sa.String(length=50), nullable=False),
         sa.Column('purl', sa.String(length=512), nullable=True),
         sa.Column('license', sa.String(length=100), nullable=True),
-        sa.Column('is_direct', sa.Boolean(), nullable=False, server_default=sa.text('1')),
+        sa.Column('is_direct', sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column('vulnerabilities_count', sa.Integer(), nullable=False, server_default='0'),
         sa.Column('created_at', sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(['audit_id'], ['audits.id'], ondelete='CASCADE'),

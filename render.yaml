@@ -15,10 +15,6 @@ services:
         value: production
       - key: DEBUG
         value: "false"
-      - key: SANDBOX_BACKEND
-        value: hosted-container
-      - key: SANDBOX_ALLOW_HOSTED_SUBPROCESS
-        value: "true"
       - key: DATABASE_URL
         value: sqlite:///./securescan_dev.db
       - key: CORS_ORIGINS

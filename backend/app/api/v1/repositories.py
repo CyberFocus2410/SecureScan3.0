@@ -2,12 +2,14 @@
 import shutil
 import uuid
 from fastapi import APIRouter, Depends, Request, UploadFile, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.assessment_execution import require_static_execution
 from app.core.session import get_session_id
-from app.core.errors import RepoNotFoundError, SecureScanException, ErrorCode
-from app.models.models import RepositoryModel
+from app.core.errors import RepoNotFoundError, SecureScanException, ErrorCode, UnauthorizedSessionError
+from app.models.models import RepositoryAccessModel, RepositoryModel
 from app.schemas.audit import Repository, RepositoryCreate
 from app.services.github_import import parse_and_validate_github_url, validate_branch
 from app.services.repo_upload import (
@@ -22,6 +24,7 @@ router = APIRouter(prefix="/repositories", tags=["Repositories"])
 @router.post("", response_model=Repository, status_code=status.HTTP_200_OK)
 def create_or_get_repository(
     payload: RepositoryCreate,
+    session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
     """
@@ -32,16 +35,17 @@ def create_or_get_repository(
     owner, repo_name, canonical_url = parse_and_validate_github_url(raw_url)
     branch = validate_branch(payload.branch)
 
-    # Check if repository already registered
-    existing = db.query(RepositoryModel).filter(
-        RepositoryModel.canonical_url == canonical_url
-    ).first()
-
+    # The same public URL can be submitted by separate sessions without
+    # exposing another session's branch, revision, or derived metadata.
+    existing = db.query(RepositoryModel).join(RepositoryAccessModel).filter(
+        RepositoryModel.canonical_url == canonical_url,
+        RepositoryAccessModel.session_id == session_id,
+    ).order_by(RepositoryModel.created_at).first()
     if existing:
         return existing
 
     new_repo = RepositoryModel(
-        id=str(uuid.uuid4()),
+        id=str(uuid.uuid5(uuid.UUID(session_id), canonical_url)),
         github_owner=owner,
         github_repo=repo_name,
         canonical_url=canonical_url,
@@ -49,8 +53,18 @@ def create_or_get_repository(
         detected_languages=[],
         detected_frameworks=[]
     )
-    db.add(new_repo)
-    db.commit()
+    try:
+        db.add(new_repo)
+        db.flush()
+        db.add(RepositoryAccessModel(repository_id=new_repo.id, session_id=session_id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        grant = db.get(RepositoryAccessModel, (new_repo.id, session_id))
+        competing = db.get(RepositoryModel, new_repo.id) if grant else None
+        if competing is None or competing.canonical_url != canonical_url:
+            raise
+        return competing
     db.refresh(new_repo)
     return new_repo
 
@@ -65,6 +79,7 @@ async def upload_repository(
     Upload a local repository as a .zip archive or folder files for static & DPDP scanning.
     Enforces Zip-Slip, symlink, file-count, and size-cap boundaries before staging.
     """
+    require_static_execution()
     form = await request.form()
     single_file = form.get("file")
     multi_files = [item for item in form.getlist("files") if hasattr(item, "read")]
@@ -118,13 +133,15 @@ async def upload_repository(
         id=repo_id,
         github_owner="local-upload",
         github_repo=safe_name,
-        canonical_url=f"upload://{session_id[:8]}/{repo_id}/{safe_name}",
+        canonical_url=f"upload://local/{repo_id}/{safe_name}",
         default_branch="uploaded",
         last_commit_sha=meta["content_sha"],
         detected_languages=meta["languages"],
         detected_frameworks=meta["frameworks"],
     )
     db.add(new_repo)
+    db.flush()
+    db.add(RepositoryAccessModel(repository_id=new_repo.id, session_id=session_id))
     db.commit()
     db.refresh(new_repo)
     return new_repo
@@ -140,5 +157,7 @@ def get_repository(
     repo = db.query(RepositoryModel).filter(RepositoryModel.id == repo_id).first()
     if not repo:
         raise RepoNotFoundError(f"Repository with ID '{repo_id}' not found.")
+    if not db.get(RepositoryAccessModel, (repo_id, session_id)):
+        raise UnauthorizedSessionError("Unauthorized session access to repository.")
     return repo
 

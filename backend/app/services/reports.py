@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
-from app.models.models import AuditModel, RepositoryModel, ReportArtifactModel
+from app.models.models import AuditModel, RepositoryModel, ReportArtifactModel, EVIDENCE_REVISION
 from app.reporting.json_export import generate_json_report
 from app.reporting.pdf_export import generate_pdf_report
 from app.core.config import settings
@@ -64,6 +64,7 @@ def create_or_run_report(audit_id: str, format_str: str, session_id: str, db: Se
         format=format_clean,
         status="COMPLETED",
         safe_storage_key=storage_path,
+        evidence_revision=EVIDENCE_REVISION if audit.evidence_status == "CURRENT_PIPELINE" else None,
         expires_at=expires_at,
         created_at=now
     )
@@ -84,18 +85,16 @@ def get_report_artifact(report_id: str, session_id: str, db: Session) -> tuple[R
             status_code=404
         )
 
-    # Check expiry
-    if report.expires_at and datetime.utcnow() > report.expires_at:
-        raise SecureScanException(
-            code=ErrorCode.ERR_REPORT_NOT_FOUND,
-            message=f"Report '{report_id}' has expired.",
-            status_code=404
-        )
-
-    # Verify session
     audit = db.query(AuditModel).filter(AuditModel.id == report.audit_id).first()
     if not audit or audit.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access.")
+
+    if not report.expires_at or datetime.utcnow() >= report.expires_at:
+        raise SecureScanException(
+            code=ErrorCode.ERR_REPORT_NOT_FOUND,
+            message=f"Report '{report_id}' has expired.",
+            status_code=404,
+        )
 
     # Path traversal validation (Playbook §6)
     target_path = Path(report.safe_storage_key).resolve()
@@ -131,4 +130,6 @@ def get_report_artifact(report_id: str, session_id: str, db: Session) -> tuple[R
 
 
     safe_filename = f"securescan_audit_report_{repo_clean}_{sha_short}.{report.format}"
-    return report, report.safe_storage_key, safe_filename
+    if report.evidence_status == "REASSESSMENT_REQUIRED":
+        safe_filename = f"historical_{safe_filename}"
+    return report, str(target_path), safe_filename
