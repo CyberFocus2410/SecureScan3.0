@@ -1197,8 +1197,17 @@ def test_adversarial_migrations_014_upgrade_downgrade_010_reupgrade_sqlite(tmp_p
         # Full upgrade to 014_resource_tenant_isolation
         command.upgrade(config, "014_resource_tenant_isolation")
         inspector = inspect(engine)
-        assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+        tables_015 = {
+            "evidence_artifacts",
+            "evidence_chain_entries",
+            "canonical_findings",
+            "finding_history",
+            "evidence_links",
+        }
+        assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - tables_015
         for name, table in Base.metadata.tables.items():
+            if name in tables_015:
+                continue
             assert {c["name"] for c in inspector.get_columns(name)} == set(table.columns.keys())
 
         with engine.connect() as conn:
@@ -1229,7 +1238,7 @@ def test_adversarial_migrations_014_upgrade_downgrade_010_reupgrade_sqlite(tmp_p
         # Re-upgrade 010 -> 014 cleanly
         command.upgrade(config, "014_resource_tenant_isolation")
         insp_re = inspect(engine)
-        assert set(insp_re.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+        assert set(insp_re.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - tables_015
         with engine.connect() as conn:
             assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "014_resource_tenant_isolation"
             assert conn.execute(text("PRAGMA foreign_key_check")).all() == []

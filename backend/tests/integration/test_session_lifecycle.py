@@ -324,7 +324,14 @@ def test_migration_011_to_012_sqlite_and_postgres(tmp_path):
             command.upgrade(config, "011_oidc_auth_transactions")
             command.upgrade(config, "012_authenticated_sessions")
             inspector = inspect(engine)
-            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - {"authorization_audit_events"}
+            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - {
+                "authorization_audit_events",
+                "evidence_artifacts",
+                "evidence_chain_entries",
+                "canonical_findings",
+                "finding_history",
+                "evidence_links",
+            }
 
             # Safe downgrade when empty
             command.downgrade(config, "011_oidc_auth_transactions")

@@ -332,7 +332,13 @@ def test_migration_013_to_014_sqlite_and_postgres(tmp_path):
 
             command.upgrade(config, "014_resource_tenant_isolation")
             inspector = inspect(engine)
-            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - {
+                "evidence_artifacts",
+                "evidence_chain_entries",
+                "canonical_findings",
+                "finding_history",
+                "evidence_links",
+            }
             with engine.connect() as conn:
                 row = conn.execute(text("SELECT organization_id, project_id FROM repositories WHERE id = 'r-leg'")).first()
                 assert row == (None, None)
