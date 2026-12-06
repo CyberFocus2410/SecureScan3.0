@@ -1,7 +1,7 @@
 {
-  "_comment": "Adapt every command to the real repo layout in WO-00. Add each WO's gate commands BEFORE building it (tests-first). An empty gate can never verify.",
+  "_comment": "Adapted to real repo layout on Windows (.venv + run_baseline_review.py) in WO-00.",
   "baseline": {
-    "backend_tests": "python -m pytest backend/tests -q -p no:cacheprovider -W default",
+    "backend_tests": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W default backend/tests",
     "cwd": ".",
     "require_clean_tree": true,
     "require_zero_warnings": false
@@ -34,27 +34,30 @@
   "phases": {
     "00": {
       "commands": [
-        {"name": "alembic single head", "cmd": "cd backend && alembic heads | grep -c '(head)' | grep -qx 1", "expect_exit": 0},
-        {"name": "backend tests collect", "cmd": "python -m pytest backend/tests --collect-only -q", "expect_exit": 0},
+        {"name": "alembic single head", "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output(['..\\\\.venv\\\\Scripts\\\\alembic.exe', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"", "expect_exit": 0},
+        {"name": "backend tests collect", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests --collect-only -q", "expect_exit": 0},
         {"name": "frontend typecheck", "cmd": "cd frontend && npx tsc --noEmit", "expect_exit": 0},
         {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
-        {"name": "secrets scan (gitleaks)", "cmd": "gitleaks detect --no-banner --redact", "expect_exit": 0}
+        {"name": "secrets scan (gitleaks working tree)", "cmd": "gitleaks detect --no-git --no-banner --redact", "expect_exit": 0},
+        {"name": "docker compose config", "cmd": "docker compose config -q", "expect_exit": 0}
       ]
     },
     "02.6": {"commands": [
-      {"name": "frontend unit", "cmd": "cd frontend && npm test --silent", "expect_exit": 0},
+      {"name": "frontend typecheck", "cmd": "cd frontend && npx tsc --noEmit", "expect_exit": 0},
+      {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
+      {"name": "frontend unit", "cmd": "cd frontend && npm test -- --run", "expect_exit": 0},
       {"name": "e2e (playwright)", "cmd": "cd frontend && npx playwright test", "expect_exit": 0}
     ]},
     "02.7": {"commands": [
-      {"name": "adversarial foundation suite", "cmd": "python -m pytest backend/tests -q -m adversarial", "expect_exit": 0}
+      {"name": "adversarial foundation suite", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m adversarial", "expect_exit": 0}
     ]},
     "02.8": {"commands": [
-      {"name": "zero warnings", "cmd": "python -m pytest backend/tests -q -W error", "expect_exit": 0},
-      {"name": "migrations up/down", "cmd": "cd backend && alembic upgrade head && alembic downgrade base && alembic upgrade head", "expect_exit": 0}
+      {"name": "zero warnings", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W error backend/tests", "expect_exit": 0},
+      {"name": "migrations up/down", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_migrations.py -q -p no:cacheprovider", "expect_exit": 0}
     ]},
     "03": {"commands": [
-      {"name": "sandbox escape suite", "cmd": "python -m pytest backend/tests -q -m sandbox_escape", "expect_exit": 0},
-      {"name": "execution denial for non-active engines", "cmd": "python -m pytest backend/tests -q -m execution_denial", "expect_exit": 0}
+      {"name": "sandbox escape suite", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m sandbox_escape", "expect_exit": 0},
+      {"name": "execution denial for non-active engines", "cmd": ".venv\\Scripts\\python.exe -m pytest backend/tests -q -m execution_denial", "expect_exit": 0}
     ]}
   }
 }

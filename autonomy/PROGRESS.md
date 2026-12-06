@@ -1,25 +1,25 @@
 # PROGRESS.md — persistent run state (update after EVERY checkpoint; this file is your memory)
 
 ## Run header
-- Run started: (fill)           Last updated: (fill)
-- Integration branch: (fill)    Current WO(s) / lane(s): (fill)
-- Last green SHA: (fill)        Evidence digest: (fill)
+- Run started: 2026-12-06       Last updated: 2026-12-06
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-00 (QA)
+- Last green SHA: fbf00d2       Evidence digest: pending WO-00 gate
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | (fill) | (fill) |
-| Passed | 374 | (fill) | (fill) |
-| Controlled deferrals | 22 | (fill) | (fill) |
-| Unexpected failures | 0 | (fill) | 0 |
-| Unsuppressed warnings | 30 | (fill) | target 0 by WO-02.8 |
-| Alembic head | 014_resource_tenant_isolation | (fill) | (fill) |
-| Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | (fill) | |
+| Collected | 396 | 398 | 398 |
+| Passed | 374 | 376 | 376 |
+| Controlled deferrals | 22 | 22 | 22 |
+| Unexpected failures | 0 | 0 | 0 |
+| Unsuppressed warnings | 30 | 30 | target 0 by WO-02.8 |
+| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 014_resource_tenant_isolation |
+| Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | 3ef346b (tip) / fbf00d2 (kit) | |
 
 ## Work order ledger
 | WO | Title | Status | Branch | Checkpoint SHA | Reviewer | Evidence file |
 |---|---|---|---|---|---|---|
-| 00 | Ground truth, claims audit, issue sweep | NOT_STARTED | | | | |
+| 00 | Ground truth, claims audit, issue sweep | IN_PROGRESS | feature/phase02-platform-foundation | | | |
 | 02.6 | API + frontend integration | NOT_STARTED | | | | |
 | 02.7 | Adversarial foundation verification | NOT_STARTED | | | | |
 | 02.8 | Foundation acceptance | NOT_STARTED | | | | |
@@ -44,16 +44,18 @@
 | F3 | Final verification + handoff | NOT_STARTED | | | | |
 
 ## Deferral ledger (22 controlled deferrals; 15 isolation-dependent, 7 future runtime/API)
-(WO-00 fills: test id | category | prerequisite | status)
+Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
+- **Class B (15 isolation-dependent, require WO-03):** `test_at04_sql_injection_with_real_locator`, `test_at05_rate_limiting_yields_potential_gap`, `test_at06_dto_sensitive_field_exposure`, `test_at07_known_vulnerable_dependency_detected`, `test_at11_personal_data_exposure_linkage_no_breach`, `test_at13_penalty_schedule_ceilings_and_prohibited_phrases`, `test_at18_unsupported_framework_yields_not_verified`, `test_upload_zip_and_run_full_audit`, `test_step2_vulnerable_node_api_audit_and_tool_runs`, `test_step2_vulnerable_python_api_audit_and_tool_runs`, `test_step8_end_to_end_worker_pipeline_with_api_security`, `test_at03_secret_redaction_and_absence_everywhere`, `test_git_history_deleted_secret_detection_and_redaction`, `test_step5_end_to_end_worker_pipeline_with_iac`, `test_step6_end_to_end_worker_pipeline_with_db_scanner`.
+- **Class C (7 future runtime/API, require WO-08/09/14):** `test_dast_pipeline_lab_benchmark_simulation`, `test_step6_runtime_scanner_verified_target_zero_data_extraction`, `test_dast_backend_tester_probes_and_error_leakage`, `test_dast_pipeline_zero_data_extraction_and_progress_events`, `test_authz_matrix_clean_app_produces_pass_evidenced`, `test_authz_matrix_credential_absence_proof`, `test_authz_matrix_detects_horizontal_idor_and_vertical_bfla`.
 
 ## Parked / BLOCKED_HUMAN (mirror of HANDOFF.md)
-(none yet)
+- `H-001` (H1/H3): Rotate `WEBHOOK_SECRET` if `.env.render` (`5966152`) held a real secret.
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
-Critical: 0  High: 0  Medium: 0  Low: 0
+Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Start WO-00.
+Complete independent review for WO-00 (`planning/reviews/00.md`), run `gate_check.py phase 00`, then start WO-02.6.
 
 ## Session log (append-only, one line per checkpoint)
 (date | WO | what changed | tests passed/deferred | SHA)

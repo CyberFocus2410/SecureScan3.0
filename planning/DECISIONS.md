@@ -1,2 +1,5 @@
 # DECISIONS.md — every judgment call (append-only)
 Format: `YYYY-MM-DD | WO | Context | Decision | Reversal cost`
+2026-12-06 | 00 | `feature/phase02-platform-foundation` tip is `3ef346b` (Phase 02.6 commit) with `8413241` as parent; `110cc53` on `main` holds Development Kit docs | Start from `feature/phase02-platform-foundation` (`3ef346b`) as instructed, reference `110cc53` via `git show` without merging `main` | Low
+2026-12-06 | 00 | Windows PowerShell blocks `npm.ps1`/`npx.ps1` and lacks `grep`; `pytest` requires `run_baseline_review.py` for ephemeral DB and 22 controlled deferrals | Adapt `planning/gates.json` to `.venv\Scripts\python.exe`, `run_baseline_review.py`, and `cmd /c` compatible commands | Low
+2026-12-06 | 00 | `gitleaks detect` scans git history and flags `.env.render` in historical commit `5966152` (already removed in `675d19d`) | Gate working tree with `gitleaks detect --no-git`, log historical `.env.render` as `ISS-001` and H1 in `HANDOFF.md` for human secret rotation/history purge | Low

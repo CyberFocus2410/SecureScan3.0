@@ -52,8 +52,8 @@ sudo usermod -aG docker $USER
 
 #### 2. Clone Repository
 ```bash
-git clone https://github.com/CyberFocus2410/SecureScan.git
-cd SecureScan
+git clone https://github.com/CyberFocus2410/SecureScan3.0.git
+cd SecureScan3.0
 ```
 
 #### 3. Configure Environment Variables

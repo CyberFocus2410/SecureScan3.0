@@ -1,0 +1,16 @@
+title = "SecureScan 3.0 gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude local virtualenvs, build/cache artifacts, and synthetic redaction test fixtures."
+paths = [
+  '''^\.venv/''',
+  '''^frontend/node_modules/''',
+  '''^frontend/dist/''',
+  '''(^|/)__pycache__/''',
+  '''^tmp/''',
+  '''^backend/tests/security/test_report_redaction\.py$''',
+  '''^backend/tests/unit/test_step7_dast_engine\.py$''',
+]

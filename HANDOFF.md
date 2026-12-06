@@ -1,2 +1,3 @@
 # HANDOFF.md — items that need a human (written by the agent; empty until something is parked)
 For each: ID | Hard-stop type (H1-H8) | What is needed | Why an agent cannot do it | Exact action | How to resume (which WO/gate)
+| H-001 | H1 / H3 | Rotate `WEBHOOK_SECRET` if `.env.render` (commit `5966152`, removed in `675d19d`) held a real secret, and optionally purge from git history | Rotating external secrets and rewriting git history (`filter-repo`/force-push) require human credentials and H3 authorization | Verify if `5966152:.env.render` `WEBHOOK_SECRET` was live; rotate if needed and optionally run `git filter-repo` | Re-run `gitleaks detect --no-banner --redact` at WO-17 / WO-F3 |
