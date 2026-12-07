@@ -22,8 +22,12 @@ if __name__ == "__main__":
         from app.cli.doctor import main as doctor_main
         sys.exit(doctor_main())
     elif cmd == "ci":
-        from app.cli.ci_gate import main as ci_main
-        sys.exit(ci_main(args[1:]))
+        ci_args = args[1:]
+        if "--audit-id" in ci_args:
+            from app.cli.ci_gate import main as ci_main
+            sys.exit(ci_main(ci_args))
+        from app.gateway.cli import securescan_ci
+        sys.exit(securescan_ci(ci_args))
     else:
         print(f"Unknown command: '{cmd}'. Run 'securescan --help' for available commands.")
         sys.exit(1)
