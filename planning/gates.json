@@ -95,6 +95,12 @@
     ]},
     "15": {"commands": [
       {"name": "release gates Gateway suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m release_gates -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "16": {"commands": [
+      {"name": "frontend typecheck", "cmd": "cd frontend && npx tsc --noEmit", "expect_exit": 0},
+      {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
+      {"name": "frontend unit", "cmd": "cd frontend && npm test", "expect_exit": 0},
+      {"name": "e2e (playwright)", "cmd": "cd frontend && npx playwright test", "expect_exit": 0}
     ]}
   }
 }

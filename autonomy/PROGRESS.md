@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-10 (L5 QA) + WO-15 (L1+L8)
-- Last green SHA: 8823ccf       Evidence digest: 3cdbf74bb24a
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-15 (L1 QA) + WO-16 (L7)
+- Last green SHA: cfea81a       Evidence digest: 99931ab8fa78
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 774 |
-| Passed | 374 | 376 | 750 |
+| Collected | 396 | 398 | 864 |
+| Passed | 374 | 376 | 840 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -30,7 +30,7 @@
 | 07 | Engineering assurance E01–E05 | VERIFIED | wo/07-engineering-assurance | 57dd102 | qa-reviewer | planning/evidence/07.json |
 | 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
 | 09 | API + database assurance | VERIFIED | wo/09-api-db-assurance | 4bc1694 | qa-reviewer | planning/evidence/09.json |
-| 10 | Performance + resilience | NOT_STARTED | | | | |
+| 10 | Performance + resilience | VERIFIED | wo/10-perf-resilience | cfea81a | qa-reviewer | planning/evidence/10.json |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
 | 13 | Verified remediation | VERIFIED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
@@ -58,7 +58,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-QA-review & verify Gate 10 (Perf + resilience), build WO-15 (Release gates), then WO-16 (Frontend), WO-17 (Hardening), WO-18 (Release), and F1-F3.
+QA-review & verify Gate 15 (Release gates), build WO-16 (Complete frontend), then WO-17 (Hardening), WO-18 (Release), and F1-F3.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -76,3 +76,4 @@ QA-review & verify Gate 10 (Perf + resilience), build WO-15 (Release gates), the
 2026-12-07 | 09 | API/DB/external-service assurance (E09/E16/E21), zero-write DB connectors + SQL guard, 48 tests | 733 passed / 22 deferred / 0 warnings | 4bc1694 (evidence: 774199c2b167)
 2026-12-07 | 13 | Verified AI remediation (Resolve), isolated worktree, anti-self-approval, 32/32 (100%) retest classifier, fake GitHub App PR | 745 passed / 22 deferred / 0 warnings | c7c9676 (evidence: 65952ac1bae6)
 2026-12-07 | 14 | Sentinel continuous monitoring, default-deny enrollment, 8 §23 categories, reappearance reopening, Prom/OTel telemetry | 750 passed / 22 deferred / 0 warnings | 8823ccf (evidence: 3cdbf74bb24a)
+2026-12-07 | 10 | Performance & resilience (E17-E20), hard load caps, instant cancellation on ThreadingHTTPServer, CircuitBreaker | 840 passed / 22 deferred / 0 warnings | cfea81a (evidence: 99931ab8fa78)
