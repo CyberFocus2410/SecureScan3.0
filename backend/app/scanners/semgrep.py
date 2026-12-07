@@ -10,26 +10,35 @@ from pathlib import Path
 from typing import Any
 
 from app.core.security import redact_text
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry, EngineState
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.schemas.finding import FindingCreate, FindingRemediation
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 from app.scanners.runner import execute_sandboxed_command
 from app.core.tools import find_cli_tool
 
 logger = logging.getLogger(__name__)
 
 
-class SemgrepAdapter(BaseScannerAdapter):
+class SemgrepAdapter(CybersecurityEngineAdapter):
     """
     Adapter for Semgrep SAST engine.
     Detects injection, insecure configurations, and authorization flaws.
     """
     VERSION = "1.102.0"
+    engine_id = "E06"
+    tool_name = "semgrep"
+    version = VERSION
+    timeout_seconds = 180
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = "semgrep"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -70,12 +79,13 @@ class SemgrepAdapter(BaseScannerAdapter):
                 code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
                 result = ScannerExecutionResult(
                     scanner=ScannerName.SEMGREP,
-                    version="unknown",
+                    version=self.VERSION,
                     exit_code=code,
-                    status="COMPLETED" if code in (0, 1) else "FAILED",
+                    status="TIMEOUT" if code in (124, -9) else ("COMPLETED" if code in (0, 1) else "FAILED"),
                     duration_ms=duration_ms,
-                    stdout=stdout,
-                    stderr=stderr
+                    stdout=redact_evidence_text(stdout),
+                    stderr=redact_evidence_text(stderr),
+                    error_message=redact_evidence_text(stderr) if code not in (0, 1) else None,
                 )
                 parsed = self.parse(result, report_file=out_file, worktree_dir=worktree_dir)
                 if not parsed:
@@ -269,7 +279,7 @@ class SemgrepAdapter(BaseScannerAdapter):
                 for item in results:
                     extra = item.get("extra", {})
                     metadata = extra.get("metadata", {})
-                    snippet = redact_text(extra.get("lines", ""))
+                    snippet = redact_evidence_text(extra.get("lines", ""))
 
                     rel_path = item.get("path", "")
                     if worktree_dir and Path(rel_path).is_absolute():
@@ -280,8 +290,8 @@ class SemgrepAdapter(BaseScannerAdapter):
 
                     findings.append(RawFinding(
                         rule_id=item.get("check_id", "semgrep-finding"),
-                        title=metadata.get("title", item.get("check_id", "SAST Finding")),
-                        description=extra.get("message", "Semgrep security finding"),
+                        title=redact_evidence_text(metadata.get("title", item.get("check_id", "SAST Finding"))),
+                        description=redact_evidence_text(extra.get("message", "Semgrep security finding")),
                         category="injection" if "injection" in item.get("check_id", "") else "misconfig",
                         severity=Severity.HIGH,
                         confidence=Confidence.CONFIRMED,
@@ -292,7 +302,9 @@ class SemgrepAdapter(BaseScannerAdapter):
                         cwe_ids=metadata.get("cwe", []),
                         owasp_refs=metadata.get("owasp", []),
                         technical_fix="Refactor code according to OWASP secure coding guidance.",
-                        validation_steps="Rerun Semgrep scan to ensure finding is cleared."
+                        validation_steps="Rerun Semgrep scan to ensure finding is cleared.",
+                        source_tool="semgrep",
+                        source_version=self.VERSION,
                     ))
             except Exception:
                 if result.status == "COMPLETED":
@@ -327,7 +339,7 @@ class SemgrepAdapter(BaseScannerAdapter):
                 end_line=raw.end_line,
                 cwe_ids=raw.cwe_ids,
                 owasp_refs=raw.owasp_refs,
-                redacted_snippet=redact_text(raw.raw_snippet),
+                redacted_snippet=redact_evidence_text(raw.raw_snippet),
                 remediation=FindingRemediation(
                     technical_fix=raw.technical_fix or "Apply input sanitization and secure coding best practices.",
                     validation_steps=raw.validation_steps or "Rescan code with Semgrep."
@@ -335,3 +347,150 @@ class SemgrepAdapter(BaseScannerAdapter):
             )
             normalized.append(fc)
         return normalized
+
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        allow_fixture_fallback: bool = False,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run Semgrep gated by EngineRegistry and normalize into WO-04 CanonicalFinding."""
+        ok, state, msg = self.check_capability(registry, require_active=not allow_fixture_fallback)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+
+        cli_bin = find_cli_tool("semgrep") or ("semgrep" if shutil.which("semgrep") else None)
+        if not cli_bin:
+            if not allow_fixture_fallback:
+                return self.not_verified_result(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    scan_id=scan_id,
+                    asset_id=asset_id,
+                    repo_revision=repo_revision,
+                    environment=environment,
+                    scope=scope,
+                    reason="Semgrep CLI binary unavailable; cannot execute live Semgrep scan.",
+                )
+            fb = self._fallback_sast(worktree_dir)
+            return self.normalize_canonical(
+                fb,
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                fallback=True,
+            )
+
+        ctx = self.prepare(worktree_dir)
+        out_file = ctx["output_file"]
+        if out_file.exists() or out_file.is_symlink():
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason="Pre-existing Semgrep report file rejected.",
+                status="ERROR",
+            )
+        cmd = [
+            cli_bin,
+            "scan",
+            "--config", "auto",
+            "--metrics=off",
+            "--disable-version-check",
+            "--json",
+            "--output", str(out_file),
+            "--quiet",
+        ]
+        try:
+            code, stdout, stderr, _ = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=self.timeout_seconds)
+        except TimeoutError as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"Semgrep timed out: {exc}",
+                exit_code=124,
+                status="TIMEOUT",
+            )
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"Semgrep execution crashed: {exc}",
+                exit_code=2,
+                status="FAILED",
+            )
+
+        if code in (124, -9):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or "Semgrep timed out.",
+                exit_code=code,
+                status="TIMEOUT",
+            )
+        if code not in (0, 1):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or f"Semgrep exited with code {code}.",
+                exit_code=code,
+                status="FAILED",
+            )
+        raw_payload = out_file.read_text(encoding="utf-8", errors="ignore") if out_file.exists() else stdout
+        return self.normalize_canonical(
+            raw_payload,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=code,
+            status="COMPLETED",
+        )

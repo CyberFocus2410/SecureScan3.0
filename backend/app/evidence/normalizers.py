@@ -77,11 +77,16 @@ _CANONICAL_RULE_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(private[-_.]?key|trufflehog\.privatekey|pem|rsa[-_.]?key)", re.I), "SECRET-PRIVATE-KEY"),
     (re.compile(r"(generic[-_.]?secret|hardcoded[-_.]?(password|secret)|password|\bB105\b|\bB106\b|\bCWE-798\b)", re.I), "CWE-798"),
     (re.compile(r"(rate[-_.]?limit|missing[-_.]?limiter|\bCWE-770\b)", re.I), "CWE-770"),
+    (re.compile(r"(bola|idor|horizontal[-_.]?privilege|missing[-_.]?tenant[-_.]?filter|\bCWE-639\b|\bAPI1:2023\b)", re.I), "CWE-639"),
+    (re.compile(r"(bfla|vertical[-_.]?privilege|\bCWE-285\b|\bAPI5:2023\b)", re.I), "CWE-285"),
     (re.compile(r"(dto|sensitive[-_.]?field|excessive[-_.]?data|\bCWE-200\b|\bCWE-359\b)", re.I), "CWE-200"),
-    (re.compile(r"(dockerfile.*root|run[-_.]?as[-_.]?root|CKV_DOCKER_2|CKV_DOCKER_3|non[-_.]?root)", re.I), "IAC-CONTAINER-ROOT-USER"),
+    (re.compile(r"(docker[-_.]?root[-_.]?user|dockerfile.*root|run[-_.]?as[-_.]?root|CKV_DOCKER_2|CKV_DOCKER_3|DL3002|non[-_.]?root)", re.I), "IAC-CONTAINER-ROOT-USER"),
+    (re.compile(r"(unpinned[-_.]?base|DL3006|DL3007|tag[-_.]?latest)", re.I), "IAC-UNPINNED-BASE-IMAGE"),
     (re.compile(r"(public[-_.]?s3|s3[-_.]?public|CKV_AWS_19|CKV_AWS_20|CKV_AWS_21)", re.I), "IAC-PUBLIC-STORAGE"),
-    (re.compile(r"(security[-_.]?group.*0\.0\.0\.0|open[-_.]?ingress|CKV_AWS_24|CKV_AWS_25)", re.I), "IAC-OPEN-INGRESS"),
+    (re.compile(r"(open[-_.]?security[-_.]?group|security[-_.]?group.*0\.0\.0\.0|open[-_.]?ingress|CKV_AWS_24|CKV_AWS_25)", re.I), "IAC-OPEN-INGRESS"),
+    (re.compile(r"(prompt[-_.]?injection|jailbreak|LLM01)", re.I), "OWASP-LLM01"),
     (re.compile(r"(cors|wildcard[-_.]?origin|CWE-942)", re.I), "CWE-942"),
+    (re.compile(r"(plaintext[-_.]?http|missing[-_.]?hsts|CWE-319)", re.I), "CWE-319"),
     (re.compile(r"(tls|ssl|cert|CWE-295|CWE-326)", re.I), "CWE-295"),
 )
 
@@ -261,9 +266,10 @@ class BaseEvidenceNormalizer(ABC):
             version = getattr(raw_output, "version", version) or version
             status_upper = str(getattr(raw_output, "status", status_upper)).upper()
             exit_code = getattr(raw_output, "exit_code", exit_code)
-            error_message = getattr(raw_output, "error_message", error_message) or getattr(
-                raw_output, "error_code", None
-            )
+            error_code = getattr(raw_output, "error_code", None)
+            error_message = getattr(raw_output, "error_message", error_message) or error_code
+            if str(error_code or "").upper() in {"MALFORMED_REPORT", "MALFORMED", "CRASH", "TIMEOUT", "ERR_SCANNER_EXECUTION_FAILED"}:
+                status_upper = "ERROR"
             fallback = bool(getattr(raw_output, "fallback", fallback))
             engine_id = getattr(raw_output, "source_tool", None) or scanner_val
         else:
@@ -526,6 +532,18 @@ class BaseEvidenceNormalizer(ABC):
     def _extract_from_scanner_execution_result(self, result: Any) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for rf in result.raw_findings:
+            meta = dict(rf.raw_metadata or {})
+            ev_state = meta.get("evidence_state")
+            if ev_state is None:
+                rule_lower = str(rf.rule_id or "").lower()
+                if rule_lower.startswith("pass-"):
+                    ev_state = EvidenceState.PASS
+                elif "rate-limit" in rule_lower or "auth-bruteforce-missing" in rule_lower:
+                    ev_state = EvidenceState.POTENTIAL_GAP
+                elif hasattr(rf.confidence, "name") and rf.confidence.name == "POTENTIAL_GAP":
+                    ev_state = EvidenceState.POTENTIAL_GAP
+                else:
+                    ev_state = EvidenceState.FAIL
             out.append(
                 {
                     "rule_id": rf.rule_id,
@@ -535,6 +553,8 @@ class BaseEvidenceNormalizer(ABC):
                     "severity": rf.severity.value if hasattr(rf.severity, "value") else str(rf.severity),
                     "confidence": rf.confidence.value if hasattr(rf.confidence, "value") else str(rf.confidence),
                     "file_path": rf.file_path,
+                    "endpoint": meta.get("endpoint"),
+                    "method": meta.get("method"),
                     "start_line": rf.start_line,
                     "end_line": rf.end_line,
                     "snippet": rf.raw_snippet,
@@ -542,7 +562,9 @@ class BaseEvidenceNormalizer(ABC):
                     "owasp_refs": list(rf.owasp_refs or []),
                     "engine_id": rf.source_tool,
                     "engine_version": rf.source_version,
-                    "metadata": dict(rf.raw_metadata or {}),
+                    "evidence_state": ev_state,
+                    "tier": meta.get("tier") or self.default_tier,
+                    "metadata": meta,
                 }
             )
         return out
@@ -750,9 +772,14 @@ class CheckovNormalizer(BaseEvidenceNormalizer):
     valid_exit_codes = frozenset({0, 1})
 
     def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
-        # Checkov emits either a single dict or a list of dicts per check type
-        blocks = payload if isinstance(payload, list) else [payload] if isinstance(payload, dict) else None
-        if blocks is None:
+        # Checkov emits either a single dict or a non-empty list of dicts per check type
+        if isinstance(payload, list):
+            if not payload:
+                raise ValueError("Expected non-empty Checkov JSON array")
+            blocks = payload
+        elif isinstance(payload, dict):
+            blocks = [payload]
+        else:
             raise ValueError("Expected Checkov JSON object or array")
         records: list[dict[str, Any]] = []
         for block in blocks:
@@ -950,16 +977,458 @@ class DpdpNormalizer(BaseEvidenceNormalizer):
         return records
 
 
+class GrypeNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "grype"
+    default_tier = EvidenceTier.E2_CONFIG_MANIFEST
+    valid_exit_codes = frozenset({0, 1})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict) or "matches" not in payload or not isinstance(payload["matches"], list):
+            raise ValueError("Expected Grype JSON object with 'matches' list")
+        records: list[dict[str, Any]] = []
+        for match in payload["matches"]:
+            if not isinstance(match, dict):
+                raise ValueError("Grype match item must be an object")
+            vuln = match.get("vulnerability")
+            artifact = match.get("artifact")
+            if not isinstance(vuln, dict) or not isinstance(artifact, dict):
+                raise ValueError("Grype match requires 'vulnerability' and 'artifact' objects")
+            vuln_id = vuln.get("id") or "GRYPE-UNKNOWN"
+            pkg_name = artifact.get("name") or "unknown-package"
+            pkg_ver = artifact.get("version") or "unknown"
+            locs = artifact.get("locations") or []
+            file_path = locs[0].get("path") if locs and isinstance(locs[0], dict) else "sbom"
+            cwes = [f"CWE-{c}" if not str(c).upper().startswith("CWE-") else str(c) for c in (vuln.get("cwe") or [])]
+            records.append(
+                {
+                    "rule_id": vuln_id,
+                    "title": f"{vuln_id} in {pkg_name}@{pkg_ver}",
+                    "description": vuln.get("description") or f"Vulnerable package {pkg_name}@{pkg_ver}",
+                    "category": "dependency",
+                    "severity": vuln.get("severity") or "HIGH",
+                    "confidence": "HIGH",
+                    "file_path": file_path,
+                    "start_line": 1,
+                    "end_line": 1,
+                    "snippet": f"{pkg_name}=={pkg_ver}",
+                    "cwe_ids": cwes or ["CWE-1395"],
+                    "metadata": {
+                        "purl": artifact.get("purl"),
+                        "type": artifact.get("type"),
+                        "fix_versions": (vuln.get("fix") or {}).get("versions", []),
+                    },
+                }
+            )
+        return records
+
+
+class SyftNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "syft"
+    default_tier = EvidenceTier.E2_CONFIG_MANIFEST
+    valid_exit_codes = frozenset({0})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected Syft JSON object")
+        if "artifacts" in payload:
+            items = payload["artifacts"]
+            fmt = "syft-json"
+        elif "components" in payload and payload.get("bomFormat") == "CycloneDX":
+            items = payload["components"]
+            fmt = "cyclonedx"
+        elif "packages" in payload and "spdxVersion" in payload:
+            items = payload["packages"]
+            fmt = "spdx"
+        else:
+            raise ValueError("Expected Syft JSON with 'artifacts', CycloneDX 'components', or SPDX 'packages'")
+        if not isinstance(items, list):
+            raise ValueError("Syft artifacts/components must be a list")
+        records: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Syft artifact entry must be an object")
+            name = item.get("name") or "unknown"
+            version = item.get("version") or item.get("versionInfo") or "unknown"
+            locs = item.get("locations") or []
+            fpath = locs[0].get("path") if locs and isinstance(locs[0], dict) else "sbom-manifest"
+            records.append(
+                {
+                    "rule_id": f"sbom.component.{name.lower()}",
+                    "title": f"SBOM Component: {name}@{version}",
+                    "description": f"Inventory component {name} ({version}) recorded in {fmt} SBOM.",
+                    "category": "sbom",
+                    "severity": "INFO",
+                    "confidence": "CONFIRMED",
+                    "file_path": fpath,
+                    "start_line": 1,
+                    "end_line": 1,
+                    "snippet": f"{name}=={version}",
+                    "evidence_state": EvidenceState.PASS,
+                    "tier": EvidenceTier.E2_CONFIG_MANIFEST,
+                    "metadata": {"purl": item.get("purl"), "type": item.get("type"), "format": fmt},
+                }
+            )
+        return records
+
+
+class TrivyNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "trivy"
+    default_tier = EvidenceTier.E2_CONFIG_MANIFEST
+    valid_exit_codes = frozenset({0, 1})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict) or "Results" not in payload or not isinstance(payload["Results"], list):
+            raise ValueError("Expected Trivy JSON object with 'Results' list")
+        records: list[dict[str, Any]] = []
+        for res_block in payload["Results"]:
+            if not isinstance(res_block, dict):
+                raise ValueError("Trivy Results entry must be an object")
+            target = res_block.get("Target") or "target"
+            for vuln in res_block.get("Vulnerabilities") or []:
+                if not isinstance(vuln, dict):
+                    raise ValueError("Trivy Vulnerability must be an object")
+                vid = vuln.get("VulnerabilityID") or "TRIVY-VULN"
+                pkg = vuln.get("PkgName") or "unknown"
+                ver = vuln.get("InstalledVersion") or "unknown"
+                records.append(
+                    {
+                        "rule_id": vid,
+                        "title": vuln.get("Title") or f"{vid} in {pkg}@{ver}",
+                        "description": vuln.get("Description") or f"Vulnerable package {pkg}@{ver}",
+                        "category": "dependency",
+                        "severity": vuln.get("Severity") or "HIGH",
+                        "confidence": "HIGH",
+                        "file_path": target,
+                        "start_line": 1,
+                        "end_line": 1,
+                        "snippet": f"{pkg}=={ver}",
+                        "cwe_ids": vuln.get("CweIDs") or ["CWE-1395"],
+                        "metadata": {"fixed_version": vuln.get("FixedVersion"), "pkg": pkg},
+                    }
+                )
+            for mis in res_block.get("Misconfigurations") or []:
+                if not isinstance(mis, dict):
+                    raise ValueError("Trivy Misconfiguration must be an object")
+                cause = mis.get("CauseMetadata") or {}
+                records.append(
+                    {
+                        "rule_id": mis.get("ID") or "TRIVY-MISCONFIG",
+                        "title": mis.get("Title") or mis.get("ID") or "IaC Misconfiguration",
+                        "description": mis.get("Description") or mis.get("Message") or "",
+                        "category": "iac",
+                        "severity": mis.get("Severity") or "MEDIUM",
+                        "confidence": "HIGH",
+                        "file_path": target,
+                        "start_line": cause.get("StartLine") or 1,
+                        "end_line": cause.get("EndLine") or cause.get("StartLine") or 1,
+                        "snippet": mis.get("Message") or "",
+                        "cwe_ids": [],
+                        "metadata": {"resolution": mis.get("Resolution")},
+                    }
+                )
+            for sec in res_block.get("Secrets") or []:
+                if not isinstance(sec, dict):
+                    raise ValueError("Trivy Secret must be an object")
+                records.append(
+                    {
+                        "rule_id": sec.get("RuleID") or "trivy-secret",
+                        "title": sec.get("Title") or "Exposed Secret",
+                        "description": f"Trivy secret rule {sec.get('RuleID') or 'unknown'} triggered",
+                        "category": "secrets",
+                        "severity": sec.get("Severity") or "CRITICAL",
+                        "confidence": "HIGH",
+                        "file_path": target,
+                        "start_line": sec.get("StartLine") or 1,
+                        "end_line": sec.get("EndLine") or sec.get("StartLine") or 1,
+                        "snippet": sec.get("Match") or "",
+                        "cwe_ids": ["CWE-798"],
+                    }
+                )
+        return records
+
+
+class HadolintNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "hadolint"
+    default_tier = EvidenceTier.E2_CONFIG_MANIFEST
+    valid_exit_codes = frozenset({0, 1})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, list):
+            raise ValueError("Expected Hadolint JSON array")
+        records: list[dict[str, Any]] = []
+        for item in payload:
+            if not isinstance(item, dict) or "code" not in item:
+                raise ValueError("Hadolint entry must be an object with 'code'")
+            level = str(item.get("level") or "warning").upper()
+            sev = "HIGH" if level == "ERROR" else ("MEDIUM" if level == "WARNING" else "LOW")
+            line_no = item.get("line") or 1
+            records.append(
+                {
+                    "rule_id": item.get("code") or "DL0000",
+                    "title": f"{item.get('code')}: {item.get('message', 'Dockerfile issue')[:80]}",
+                    "description": item.get("message") or "",
+                    "category": "iac",
+                    "severity": sev,
+                    "confidence": "HIGH",
+                    "file_path": item.get("file") or "Dockerfile",
+                    "start_line": line_no,
+                    "end_line": line_no,
+                    "snippet": item.get("message") or "",
+                    "tier": EvidenceTier.E2_CONFIG_MANIFEST,
+                }
+            )
+        return records
+
+
+class ZapNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "zap"
+    default_tier = EvidenceTier.E5_RUNTIME_TEST
+    valid_exit_codes = frozenset({0, 1, 2})
+
+    _RISK_MAP = {"3": "HIGH", "2": "MEDIUM", "1": "LOW", "0": "INFO"}
+    _CONF_MAP = {"3": "HIGH", "2": "MEDIUM", "1": "LOW", "0": "LOW"}
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected ZAP JSON object")
+        if payload.get("target_verified") is False or payload.get("consent_recorded") is False:
+            return [
+                {
+                    "rule_id": "zap.ownership_or_consent_unverified",
+                    "title": "ZAP active DAST refused: target ownership or consent not verified",
+                    "description": "OWASP ZAP scanning is prohibited without verified ownership and recorded consent.",
+                    "category": "dast",
+                    "severity": "INFO",
+                    "confidence": "CONFIRMED",
+                    "endpoint": payload.get("target_url") or "/unverified",
+                    "evidence_state": EvidenceState.NOT_VERIFIED,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                }
+            ]
+        if "site" not in payload or not isinstance(payload["site"], list):
+            raise ValueError("Expected ZAP JSON object with 'site' list")
+        records: list[dict[str, Any]] = []
+        for site in payload["site"]:
+            if not isinstance(site, dict):
+                raise ValueError("ZAP site entry must be an object")
+            site_name = site.get("@name") or "/"
+            for alert in site.get("alerts") or []:
+                if not isinstance(alert, dict):
+                    raise ValueError("ZAP alert entry must be an object")
+                plugin_id = str(alert.get("pluginid") or "zap-alert")
+                risk = self._RISK_MAP.get(str(alert.get("riskcode", "2")), "MEDIUM")
+                conf = self._CONF_MAP.get(str(alert.get("confidence", "2")), "MEDIUM")
+                cwe = [f"CWE-{alert['cweid']}"] if alert.get("cweid") and str(alert["cweid"]) != "-1" else []
+                instances = alert.get("instances") or [{}]
+                first_inst = instances[0] if isinstance(instances[0], dict) else {}
+                records.append(
+                    {
+                        "rule_id": f"zap.{plugin_id}",
+                        "title": alert.get("alert") or alert.get("name") or f"ZAP Alert {plugin_id}",
+                        "description": alert.get("desc") or "",
+                        "category": "dast",
+                        "severity": risk,
+                        "confidence": conf,
+                        "endpoint": first_inst.get("uri") or site_name,
+                        "method": first_inst.get("method") or "GET",
+                        "snippet": first_inst.get("evidence") or first_inst.get("param") or "",
+                        "cwe_ids": cwe,
+                        "tier": EvidenceTier.E5_RUNTIME_TEST,
+                        "metadata": {"solution": alert.get("solution"), "pluginid": plugin_id},
+                    }
+                )
+        return records
+
+
+class AuthzBolaNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "authz_bola"
+    default_tier = EvidenceTier.E5_RUNTIME_TEST
+    valid_exit_codes = frozenset({0, 1})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected AuthZ/BOLA JSON object")
+        if (
+            payload.get("target_verified") is False
+            or payload.get("consent_recorded") is False
+            or payload.get("two_accounts_verified") is False
+        ):
+            return [
+                {
+                    "rule_id": "authz.prerequisites_unverified",
+                    "title": "AuthZ/BOLA matrix check refused: missing verified ownership, consent, or two owned test accounts",
+                    "description": "BOLA matrix verification requires verified ownership, recorded consent, and two distinct owned test accounts.",
+                    "category": "auth",
+                    "severity": "INFO",
+                    "confidence": "CONFIRMED",
+                    "endpoint": payload.get("base_url") or "/unverified",
+                    "evidence_state": EvidenceState.NOT_VERIFIED,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                }
+            ]
+        if "findings" not in payload or not isinstance(payload["findings"], list):
+            raise ValueError("Expected AuthZ/BOLA payload with 'findings' list")
+        records: list[dict[str, Any]] = []
+        for item in payload["findings"]:
+            if not isinstance(item, dict):
+                raise ValueError("AuthZ/BOLA finding must be an object")
+            records.append(
+                {
+                    "rule_id": item.get("rule_id") or "authz-check",
+                    "title": item.get("title") or "Authorization boundary violation",
+                    "description": item.get("description") or "",
+                    "category": item.get("category") or "auth",
+                    "severity": item.get("severity") or "HIGH",
+                    "confidence": item.get("confidence") or "HIGH",
+                    "endpoint": item.get("endpoint") or item.get("file_path") or "/",
+                    "method": item.get("method") or "GET",
+                    "snippet": item.get("snippet") or item.get("raw_snippet") or "",
+                    "cwe_ids": item.get("cwe_ids") or ["CWE-639"],
+                    "owasp_refs": item.get("owasp_refs") or ["API1:2023"],
+                    "evidence_state": item.get("evidence_state") or EvidenceState.FAIL,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                    "metadata": item.get("metadata") or {},
+                }
+            )
+        for p in payload.get("passes") or []:
+            if isinstance(p, dict):
+                records.append(
+                    {
+                        "rule_id": p.get("rule_id") or "pass-authz-matrix",
+                        "title": p.get("title") or "Access-Control Matrix Verified",
+                        "description": p.get("description") or "",
+                        "category": "auth",
+                        "severity": "INFO",
+                        "confidence": "CONFIRMED",
+                        "endpoint": p.get("endpoint") or p.get("file_path") or "/",
+                        "evidence_state": EvidenceState.PASS,
+                        "tier": EvidenceTier.E5_RUNTIME_TEST,
+                    }
+                )
+        return records
+
+
+class DomainTransportNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "domain_transport"
+    default_tier = EvidenceTier.E5_RUNTIME_TEST
+    valid_exit_codes = frozenset({0, 1})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected Domain/Transport JSON object")
+        if payload.get("target_verified") is False or payload.get("consent_recorded") is False:
+            return [
+                {
+                    "rule_id": "domain_transport.ownership_or_consent_unverified",
+                    "title": "Domain/Transport scan refused: target ownership or consent not verified",
+                    "description": "TLS, DNS, and HTTP header probing requires verified target ownership and recorded consent.",
+                    "category": "crypto",
+                    "severity": "INFO",
+                    "confidence": "CONFIRMED",
+                    "endpoint": payload.get("target_url") or "/unverified",
+                    "evidence_state": EvidenceState.NOT_VERIFIED,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                }
+            ]
+        if "findings" not in payload or not isinstance(payload["findings"], list):
+            raise ValueError("Expected Domain/Transport payload with 'findings' list")
+        records: list[dict[str, Any]] = []
+        for item in payload["findings"]:
+            if not isinstance(item, dict):
+                raise ValueError("Domain/Transport finding must be an object")
+            records.append(
+                {
+                    "rule_id": item.get("rule_id") or "transport-check",
+                    "title": item.get("title") or "Transport/Domain finding",
+                    "description": item.get("description") or "",
+                    "category": item.get("category") or "crypto",
+                    "severity": item.get("severity") or "MEDIUM",
+                    "confidence": item.get("confidence") or "HIGH",
+                    "endpoint": item.get("endpoint") or item.get("file_path") or "/",
+                    "snippet": item.get("snippet") or item.get("raw_snippet") or "",
+                    "cwe_ids": item.get("cwe_ids") or [],
+                    "owasp_refs": item.get("owasp_refs") or [],
+                    "evidence_state": item.get("evidence_state") or EvidenceState.FAIL,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                    "metadata": item.get("metadata") or {},
+                }
+            )
+        return records
+
+
+class PromptfooNormalizer(BaseEvidenceNormalizer):
+    adapter_name = "promptfoo"
+    default_tier = EvidenceTier.E5_RUNTIME_TEST
+    valid_exit_codes = frozenset({0, 100})
+
+    def _extract_records(self, payload: Any) -> list[dict[str, Any]]:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected Promptfoo JSON object")
+        results_obj = payload.get("results")
+        if isinstance(results_obj, dict) and isinstance(results_obj.get("results"), list):
+            items = results_obj["results"]
+        elif isinstance(results_obj, list):
+            items = results_obj
+        elif isinstance(payload.get("evals"), list):
+            items = payload["evals"]
+        else:
+            raise ValueError("Expected Promptfoo JSON with 'results' or 'evals' list")
+        records: list[dict[str, Any]] = []
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValueError("Promptfoo eval result must be an object")
+            passed = item.get("success")
+            if passed is None:
+                passed = bool((item.get("gradingResult") or {}).get("pass", False))
+            test_case = item.get("testCase") or {}
+            metadata = test_case.get("metadata") or item.get("metadata") or {}
+            plugin_id = metadata.get("pluginId") or item.get("pluginId") or f"promptfoo.probe.{idx}"
+            reason = (item.get("gradingResult") or {}).get("reason") or item.get("error") or ""
+            resp = item.get("response") or {}
+            output_text = resp.get("output") if isinstance(resp, dict) else str(resp or "")
+            records.append(
+                {
+                    "rule_id": plugin_id,
+                    "title": f"Promptfoo AI Security Probe: {plugin_id}",
+                    "description": reason or f"Promptfoo evaluation for {plugin_id} (success={bool(passed)})",
+                    "category": "ai_security",
+                    "severity": "HIGH" if not passed else "INFO",
+                    "confidence": "HIGH",
+                    "file_path": metadata.get("target") or item.get("provider") or "promptfoo-eval",
+                    "start_line": 1,
+                    "end_line": 1,
+                    "snippet": output_text or reason or plugin_id,
+                    "cwe_ids": metadata.get("cwe_ids") or ["CWE-77"],
+                    "owasp_refs": metadata.get("owasp_refs") or ["LLM01:2025-Prompt Injection"],
+                    "evidence_state": EvidenceState.PASS if passed else EvidenceState.FAIL,
+                    "tier": EvidenceTier.E5_RUNTIME_TEST,
+                    "metadata": {"score": item.get("score"), "success": bool(passed)},
+                }
+            )
+        return records
+
+
 ADAPTER_NORMALIZERS: dict[str, BaseEvidenceNormalizer] = {
     "semgrep": SemgrepNormalizer(),
     "bandit": BanditNormalizer(),
+    "custom": CustomNormalizer(),
+    "custom_ast": CustomNormalizer(),
     "gitleaks": GitleaksNormalizer(),
     "trufflehog": TruffleHogNormalizer(),
     "osv": OsvNormalizer(),
     "osv-scanner": OsvNormalizer(),
+    "grype": GrypeNormalizer(),
+    "syft": SyftNormalizer(),
+    "trivy": TrivyNormalizer(),
     "checkov": CheckovNormalizer(),
-    "custom": CustomNormalizer(),
+    "hadolint": HadolintNormalizer(),
+    "iac_config": CustomNormalizer(),
     "dast": DastNormalizer(),
+    "zap": ZapNormalizer(),
+    "authz_bola": AuthzBolaNormalizer(),
+    "domain_transport": DomainTransportNormalizer(),
+    "ai_security": CustomNormalizer(),
+    "promptfoo": PromptfooNormalizer(),
     "dpdp": DpdpNormalizer(),
 }
 

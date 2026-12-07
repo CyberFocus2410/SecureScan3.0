@@ -9,26 +9,35 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.schemas.finding import FindingCreate, FindingRemediation
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 from app.scanners.runner import execute_sandboxed_command
 from app.core.tools import find_cli_tool
 
 logger = logging.getLogger(__name__)
 
 
-class OsvScannerAdapter(BaseScannerAdapter):
+class OsvScannerAdapter(CybersecurityEngineAdapter):
     """
     Adapter for OSV-Scanner dependency vulnerability detection.
     Honesty Rule (FR-SCN-04): Missing lockfile results in NOT_VERIFIED, NEVER '0 CVEs'.
     """
     VERSION = "1.9.2"
+    engine_id = "E11"
+    tool_name = "osv-scanner"
+    version = VERSION
+    timeout_seconds = 120
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = "osv-scanner"
 
     SUPPORTED_LOCKFILES = [
         "package-lock.json",
@@ -325,7 +334,7 @@ class OsvScannerAdapter(BaseScannerAdapter):
                 end_line=raw.end_line,
                 cwe_ids=raw.cwe_ids,
                 owasp_refs=raw.owasp_refs,
-                redacted_snippet=raw.raw_snippet,
+                redacted_snippet=redact_evidence_text(raw.raw_snippet),
                 remediation=FindingRemediation(
                     technical_fix=raw.technical_fix or "Upgrade dependency to a patched version.",
                     validation_steps=raw.validation_steps or "Rescan lockfile with OSV-Scanner."
@@ -333,6 +342,155 @@ class OsvScannerAdapter(BaseScannerAdapter):
             )
             normalized.append(fc)
         return normalized
+
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        allow_fixture_fallback: bool = False,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run OSV-Scanner gated by EngineRegistry and normalize into WO-04 CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=not allow_fixture_fallback)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+
+        ctx = self.prepare(worktree_dir)
+        lockfiles = ctx.get("lockfiles") or []
+        if not lockfiles:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason="No recognized dependency lockfile found. Dependency vulnerabilities could not be verified.",
+            )
+
+        cli_bin = find_cli_tool("osv-scanner")
+        if not cli_bin:
+            if not allow_fixture_fallback:
+                return self.not_verified_result(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    scan_id=scan_id,
+                    asset_id=asset_id,
+                    repo_revision=repo_revision,
+                    environment=environment,
+                    scope=scope,
+                    reason="osv-scanner CLI binary unavailable; cannot execute live OSV scan.",
+                )
+            fb_findings = self._resolve_advisories(self._parse_lockfiles(lockfiles, worktree_dir), worktree_dir)
+            for f in fb_findings:
+                f.source_tool = "builtin_dependency_advisories"
+                f.source_version = "unversioned"
+            fb_res = ScannerExecutionResult(
+                ScannerName.BUILTIN_DEPENDENCY_ADVISORIES,
+                "unversioned",
+                "COMPLETED",
+                10,
+                raw_findings=fb_findings,
+                source_tool="builtin_dependency_advisories",
+                fallback=True,
+            )
+            return self.normalize_canonical(
+                fb_res,
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                fallback=True,
+            )
+
+        cmd = [cli_bin, "--format", "json", "-r", str(worktree_dir)]
+        try:
+            code, stdout, stderr, _ = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=self.timeout_seconds)
+        except (TimeoutError, subprocess.TimeoutExpired) as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"osv-scanner timed out: {exc}",
+                exit_code=124,
+                status="TIMEOUT",
+            )
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"osv-scanner crashed: {exc}",
+                exit_code=2,
+                status="FAILED",
+            )
+
+        if code in (124, -9):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or "osv-scanner timed out.",
+                exit_code=code,
+                status="TIMEOUT",
+            )
+        if code not in (0, 1):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or f"osv-scanner exited with code {code}.",
+                exit_code=code,
+                status="FAILED",
+            )
+        return self.normalize_canonical(
+            stdout,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=code,
+            status="COMPLETED",
+        )
 
 
 def os_walk_safe(base_dir: Path):

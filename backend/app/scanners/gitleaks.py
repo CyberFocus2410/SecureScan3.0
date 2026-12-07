@@ -8,25 +8,35 @@ from pathlib import Path
 from typing import Any
 
 from app.core.security import redact_text, redact
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.schemas.finding import FindingCreate, FindingRemediation
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 from app.scanners.runner import execute_sandboxed_command
 from app.core.tools import find_cli_tool
 
 
-class GitleaksAdapter(BaseScannerAdapter):
+class GitleaksAdapter(CybersecurityEngineAdapter):
     """
     Adapter for Gitleaks secret scanner.
     Mandatory Rule: Secrets are redacted at the parser boundary.
     The literal secret string never reaches database models or log entries.
     """
     VERSION = "8.21.2"
+    engine_id = "E10"
+    tool_name = "gitleaks"
+    version = VERSION
+    timeout_seconds = 120
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = "gitleaks"
+    version_arg = "version"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -167,7 +177,7 @@ class GitleaksAdapter(BaseScannerAdapter):
                         raw_line = item.get("Match", "")
                         if raw_secret and raw_line:
                             raw_line = raw_line.replace(raw_secret, redact(raw_secret))
-                        redacted_snippet = redact_text(raw_line) if raw_line else redact(raw_secret)
+                        redacted_snippet = redact_evidence_text(raw_line) if raw_line else redact(raw_secret)
 
                         rel_file = item.get("File", "")
                         if worktree_dir:
@@ -178,7 +188,7 @@ class GitleaksAdapter(BaseScannerAdapter):
 
                         findings.append(RawFinding(
                             rule_id=item.get("RuleID", "generic-secret"),
-                            title=item.get("Description", "Hardcoded Secret"),
+                            title=redact_evidence_text(item.get("Description", "Hardcoded Secret")),
                             description=f"Potential credential exposure: {item.get('RuleID')}",
                             category="secrets",
                             severity=Severity.CRITICAL if "key" in item.get("RuleID", "").lower() else Severity.HIGH,
@@ -190,7 +200,9 @@ class GitleaksAdapter(BaseScannerAdapter):
                             cwe_ids=["CWE-798"],
                             owasp_refs=["A07:2025"],
                             technical_fix="Rotate the exposed secret in your provider dashboard and load via environment variables.",
-                            validation_steps="Run Gitleaks locally to ensure the secret is removed."
+                            validation_steps="Run Gitleaks locally to ensure the secret is removed.",
+                            source_tool="gitleaks",
+                            source_version=self.VERSION,
                         ))
             except Exception:
                 if result.status == "COMPLETED":
@@ -211,7 +223,7 @@ class GitleaksAdapter(BaseScannerAdapter):
             fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 
             # Ensure snippet contains NO raw secret
-            scrubbed_snippet = redact_text(raw.raw_snippet)
+            scrubbed_snippet = redact_evidence_text(raw.raw_snippet)
 
             fc = FindingCreate(
                 audit_id=uuid.UUID(audit_id),
@@ -219,8 +231,8 @@ class GitleaksAdapter(BaseScannerAdapter):
                 scanner_name=ScannerName.GITLEAKS,
                 scanner_version=self.VERSION,
                 rule_id=raw.rule_id,
-                title=raw.title,
-                description=raw.description,
+                title=redact_evidence_text(raw.title),
+                description=redact_evidence_text(raw.description),
                 category=raw.category,
                 severity=raw.severity,
                 confidence=raw.confidence,
@@ -237,6 +249,153 @@ class GitleaksAdapter(BaseScannerAdapter):
             )
             normalized.append(fc)
         return normalized
+
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        allow_fixture_fallback: bool = False,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run Gitleaks gated by EngineRegistry and normalize into WO-04 CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=not allow_fixture_fallback)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+
+        cli_bin = find_cli_tool("gitleaks")
+        if not cli_bin:
+            if not allow_fixture_fallback:
+                return self.not_verified_result(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    scan_id=scan_id,
+                    asset_id=asset_id,
+                    repo_revision=repo_revision,
+                    environment=environment,
+                    scope=scope,
+                    reason="Gitleaks verified CLI binary unavailable; cannot execute live Gitleaks scan.",
+                )
+            fb = self._fallback_scan(worktree_dir)
+            for f in fb.raw_findings:
+                self.redact_raw_finding(f)
+            return self.normalize_canonical(
+                fb,
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                fallback=True,
+            )
+
+        report_path = worktree_dir / "gitleaks_report.json"
+        if report_path.exists() or report_path.is_symlink():
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason="Pre-existing Gitleaks report file rejected.",
+                status="ERROR",
+            )
+        cmd = [
+            cli_bin,
+            "detect",
+            "--no-git",
+            "--source", str(worktree_dir),
+            "--report-format", "json",
+            "--report-path", str(report_path),
+            "--exit-code", "0",
+        ]
+        try:
+            code, stdout, stderr, _ = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=self.timeout_seconds)
+        except TimeoutError as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"Gitleaks timed out: {exc}",
+                exit_code=124,
+                status="TIMEOUT",
+            )
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"Gitleaks execution crashed: {exc}",
+                exit_code=2,
+                status="FAILED",
+            )
+
+        if code in (124, -9):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or "Gitleaks timed out.",
+                exit_code=code,
+                status="TIMEOUT",
+            )
+        if code != 0:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or f"Gitleaks exited with code {code}.",
+                exit_code=code,
+                status="FAILED",
+            )
+        raw_payload = report_path.read_text(encoding="utf-8", errors="ignore") if report_path.exists() else stdout
+        return self.normalize_canonical(
+            raw_payload,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=code,
+            status="COMPLETED",
+        )
 
 
 def os_walk_safe(base_dir: Path):
