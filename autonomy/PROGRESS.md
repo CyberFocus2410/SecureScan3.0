@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-06 (L4) + WO-07 (L5) + WO-08 (L5) + WO-12 (L6)
-- Last green SHA: 05f8656       Evidence digest: 2212b84d1b79
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-06 (L4) + WO-07 (L5) + WO-12 (L6) + WO-09 (L5)
+- Last green SHA: 5829240       Evidence digest: 4f68718a7bd4
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 489 |
-| Passed | 374 | 376 | 465 |
+| Collected | 396 | 398 | 589 |
+| Passed | 374 | 376 | 565 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -28,7 +28,7 @@
 | 05 | Repository Intelligence + Atlas | VERIFIED | wo/05-repo-intelligence-atlas | f63cae3 | qa-reviewer | planning/evidence/05.json |
 | 06 | AI Swarm (24 agents) | NOT_STARTED | | | | |
 | 07 | Engineering assurance E01–E05 | NOT_STARTED | | | | |
-| 08 | Cybersecurity engines | NOT_STARTED | | | | |
+| 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
 | 09 | API + database assurance | NOT_STARTED | | | | |
 | 10 | Performance + resilience | NOT_STARTED | | | | |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
@@ -56,7 +56,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-QA-review & verify Gate 08 (Cybersecurity engines), and complete WO-06 (AI Swarm), WO-07 (Engineering E01-E05), and WO-12 (Financial risk) in parallel.
+QA-review & verify Gates 06, 07, 12, and build WO-09 (API + database assurance) + WO-14 (Continuous monitoring).
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -67,3 +67,4 @@ QA-review & verify Gate 08 (Cybersecurity engines), and complete WO-06 (AI Swarm
 2026-12-07 | 04 | CanonicalFinding + 7 states + enforced lifecycle, 9 normalizers, encrypted hash-chained store, correlator (83.33% dedupe, 100% provenance), migration 015 | 452 passed / 22 deferred / 0 warnings | 0a040ac (evidence: 9fc30937b3fc)
 2026-12-07 | 05 | AST/static indexer, NetworkX+SQLAlchemy Atlas graph (observed/inferred/contradicted/not_verified), migration 016, ground-truth fixture | 459 passed / 22 deferred / 0 warnings | f63cae3 (evidence: 240cc0075f5e)
 2026-12-07 | 11 | Signed DPDP+Global policy packs (G.S.R. 843(E)/846(E) verified), as_of_date commencement, 12 frameworks, non-summed ceilings, H4 logged | 465 passed / 22 deferred / 0 warnings | 05f8656 (evidence: 2212b84d1b79)
+2026-12-07 | 08 | 17 cybersecurity adapters (E06-E08, E10-E12, E14, E15), Precision=1.0000 Recall=0.9630 (16 cases), 0 active engines, Error/Redaction/BOLA | 565 passed / 22 deferred / 0 warnings | 5829240 (evidence: 4f68718a7bd4)

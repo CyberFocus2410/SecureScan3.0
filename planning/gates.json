@@ -71,6 +71,18 @@
     ]},
     "11": {"commands": [
       {"name": "compliance & DPDP suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m compliance -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "06": {"commands": [
+      {"name": "ai swarm contracts & security suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m swarm -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "07": {"commands": [
+      {"name": "engineering assurance E01-E05 suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m engineering_engines -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "12": {"commands": [
+      {"name": "financial risk E24 suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m financial_risk -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "09": {"commands": [
+      {"name": "api & database assurance suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m api_db_assurance -p no:cacheprovider -W error", "expect_exit": 0}
     ]}
   }
 }
