@@ -15,6 +15,14 @@ import pytest
 from app.core.db import SessionLocal
 
 
+def pytest_configure(config):
+    """Register WO-07 marker locally without modifying pyproject.toml."""
+    config.addinivalue_line(
+        "markers",
+        "engineering_engines: Engineering assurance engines E01-E05 tests (WO-07)",
+    )
+
+
 @pytest.fixture(autouse=True)
 def isolate_rate_limit_requests():
     """Give each test its own request history while keeping rate limiting active."""
