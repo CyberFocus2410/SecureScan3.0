@@ -628,3 +628,90 @@ class FindingLifecycleMachine:
             occurred_at=now,
         )
         return updated, event
+
+    @classmethod
+    def reopen_reappearance(
+        cls,
+        finding: CanonicalFinding,
+        *,
+        actor_id: str,
+        new_evidence_references: list[EvidenceReference],
+        target_state: FindingLifecycleState = FindingLifecycleState.STILL_VULNERABLE,
+        reason: str = "Continuous monitoring detected reappearance of previously verified-fixed finding.",
+    ) -> tuple[CanonicalFinding, FindingTransitionEvent]:
+        """Reopen a Verified fixed finding upon evidence-backed regression in continuous monitoring.
+
+        Preserves all historical evidence_references, original severity, and confidence,
+        requires non-empty new_evidence_references, and emits an append-only transition event.
+        """
+        if not actor_id or not actor_id.strip():
+            raise IllegalLifecycleTransitionError("actor_id is required to reopen a finding.")
+        if finding.validation_state != FindingLifecycleState.VERIFIED_FIXED:
+            raise IllegalLifecycleTransitionError(
+                f"reopen_reappearance requires state 'Verified fixed', got '{finding.validation_state.value}'."
+            )
+        if not new_evidence_references:
+            raise IllegalLifecycleTransitionError(
+                "Reopening a Verified fixed finding requires non-empty new reappearance evidence references."
+            )
+        allowed_reopen_targets = frozenset({
+            FindingLifecycleState.DISCOVERED,
+            FindingLifecycleState.INVESTIGATING,
+            FindingLifecycleState.STILL_VULNERABLE,
+        })
+        if target_state not in allowed_reopen_targets:
+            raise IllegalLifecycleTransitionError(
+                f"Illegal reopen target state '{target_state.value}' for Verified fixed finding."
+            )
+
+        merged_refs = list(finding.evidence_references)
+        existing_ids = {ref.evidence_id for ref in merged_refs}
+        for ref in new_evidence_references:
+            if ref.evidence_id not in existing_ids:
+                merged_refs.append(ref)
+                existing_ids.add(ref.evidence_id)
+
+        now = utc_now()
+        rem = finding.remediation_status.model_copy()
+        ver = finding.verification_status.model_copy()
+
+        rem.status = (
+            "still_vulnerable"
+            if target_state == FindingLifecycleState.STILL_VULNERABLE
+            else "open"
+        )
+        rem.updated_at = now
+        ver.status = (
+            "still_vulnerable"
+            if target_state == FindingLifecycleState.STILL_VULNERABLE
+            else "unverified"
+        )
+        ver.verified_at = now
+        ver.verifier_id = actor_id
+        ver.verification_evidence_ids = [
+            *ver.verification_evidence_ids,
+            *[r.evidence_id for r in new_evidence_references],
+        ]
+
+        updated = finding.model_copy(
+            update={
+                "evidence_state": EvidenceState.FAIL,
+                "validation_state": target_state,
+                "evidence_references": merged_refs,
+                "verification_status": ver,
+                "remediation_status": rem,
+                "updated_at": now,
+            }
+        )
+        event = FindingTransitionEvent(
+            finding_id=finding.finding_id,
+            organization_id=finding.organization_id,
+            project_id=finding.project_id,
+            from_state=FindingLifecycleState.VERIFIED_FIXED,
+            to_state=target_state,
+            actor_id=actor_id,
+            reason=redact_evidence_text(reason),
+            evidence_references=list(new_evidence_references),
+            occurred_at=now,
+        )
+        return updated, event
