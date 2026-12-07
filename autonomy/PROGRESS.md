@@ -27,7 +27,7 @@
 | 04 | Universal Evidence Engine | VERIFIED | wo/04-universal-evidence-engine | 0a040ac | qa-reviewer | planning/evidence/04.json |
 | 05 | Repository Intelligence + Atlas | VERIFIED | wo/05-repo-intelligence-atlas | f63cae3 | qa-reviewer | planning/evidence/05.json |
 | 06 | AI Swarm (24 agents) | VERIFIED | | | | |
-| 07 | Engineering assurance E01–E05 | NOT_STARTED | | | | |
+| 07 | Engineering assurance E01–E05 | VERIFIED | | | | |
 | 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
 | 09 | API + database assurance | NOT_STARTED | | | | |
 | 10 | Performance + resilience | NOT_STARTED | | | | |

@@ -1,0 +1,23 @@
+{
+  "gate": "07",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "engineering assurance E01-E05 suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m engineering_engines -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 36.3,
+      "output_sha256": "9461b56cd30cb9a9f5f1bfcc9f0b67952d30d74a45e0c870802bb1a12a62c4ca",
+      "output_tail": "........................................................................ [ 93%]\n.....                                                                    [100%]\n77 passed, 632 deselected in 24.61s"
+    }
+  ],
+  "git": "1ae0fa50f991284ddd3cc55f0a5ef9aea49295cf",
+  "ts": "2026-12-07T18:45:47+0530",
+  "prev_digest": "",
+  "digest": "4125a5e50cc0fec2c7111b8b8db5c9e8578c2cb16319ebb66485a30d0f293657"
+}
