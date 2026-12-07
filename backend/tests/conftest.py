@@ -15,6 +15,14 @@ import pytest
 from app.core.db import SessionLocal
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Register WO-12 marker without modifying protected pyproject.toml."""
+    config.addinivalue_line(
+        "markers",
+        "financial_risk: Financial and operational risk engine tests (WO-12)",
+    )
+
+
 @pytest.fixture(autouse=True)
 def isolate_rate_limit_requests():
     """Give each test its own request history while keeping rate limiting active."""
