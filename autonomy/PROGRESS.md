@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-09 (L5 QA) + WO-13 (L4) + WO-14 (L5)
-- Last green SHA: 6666027       Evidence digest: 86e6052d3cd6
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-10 (L5) + WO-13 (L4 QA) + WO-14 (L5 QA)
+- Last green SHA: 4bc1694       Evidence digest: 774199c2b167
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 709 |
-| Passed | 374 | 376 | 685 |
+| Collected | 396 | 398 | 757 |
+| Passed | 374 | 376 | 733 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -29,7 +29,7 @@
 | 06 | AI Swarm (24 agents) | VERIFIED | wo/06-ai-swarm | 6ea9698 | qa-reviewer | planning/evidence/06.json |
 | 07 | Engineering assurance E01–E05 | VERIFIED | wo/07-engineering-assurance | 57dd102 | qa-reviewer | planning/evidence/07.json |
 | 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
-| 09 | API + database assurance | NOT_STARTED | | | | |
+| 09 | API + database assurance | VERIFIED | wo/09-api-db-assurance | 4bc1694 | qa-reviewer | planning/evidence/09.json |
 | 10 | Performance + resilience | NOT_STARTED | | | | |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
@@ -57,7 +57,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-QA-review & verify Gate 09 (API + DB assurance), launch WO-10 (Perf + resilience), and complete WO-13 (Remediation) + WO-14 (Monitoring).
+QA-review & verify Gates 13 & 14, complete WO-10 (Perf + resilience), then build WO-15 (Release gates) and WO-16 (Complete frontend).
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -72,3 +72,4 @@ QA-review & verify Gate 09 (API + DB assurance), launch WO-10 (Perf + resilience
 2026-12-07 | 06 | 24-agent AI Swarm (A01-A24), permission matrix, delegation policy, ModelGateway + MockModelBackend, DAG orchestrator, 37 swarm tests | 602 passed / 22 deferred / 0 warnings | 6ea9698 (evidence: 3c2a392ebe50)
 2026-12-07 | 07 | Engineering assurance E01-E05, tools.lock pins, 40/40 (100%) build/functional classification, default-deny sandbox | 679 passed / 22 deferred / 0 warnings | 57dd102 (evidence: 4125a5e50cc0)
 2026-12-07 | 12 | FAIR-inspired E24 financial risk + Monte Carlo, mandatory assumptions/uncertainty, non-summed DPDP ceilings, ROI engine | 685 passed / 22 deferred / 0 warnings | 6666027 (evidence: 86e6052d3cd6)
+2026-12-07 | 09 | API/DB/external-service assurance (E09/E16/E21), zero-write DB connectors + SQL guard, 48 tests | 733 passed / 22 deferred / 0 warnings | 4bc1694 (evidence: 774199c2b167)
