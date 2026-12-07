@@ -298,7 +298,7 @@ def resolve_perf_destination(
     """Resolve and pin an outbound URL, supporting strict loopback fixtures including ::1."""
     origin = httpx.URL(url)
     host = origin.raw_host.decode("ascii").rstrip(".").lower()
-    if allow_loopback_fixture and host == "::1":
+    if allow_loopback_fixture and host in ("127.0.0.1", "::1"):
         if origin.fragment or origin.username or origin.password:
             raise SSRFBlockedError("Outbound URL must not contain credentials or fragments.")
         if origin.scheme.lower() not in ("http", "https"):

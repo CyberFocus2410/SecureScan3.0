@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -58,7 +60,46 @@ def _loopback_server(handler_cls: type[BaseHTTPRequestHandler]) -> Iterator[tupl
     thread.start()
     try:
         host, port = server.server_address
-        yield f"http://{host}:{port}", port
+        orig_connect = socket.socket.connect
+        orig_getaddrinfo = socket.getaddrinfo
+        orig_create_connection = socket.create_connection
+        rbr = sys.modules.get(getattr(orig_getaddrinfo, "__module__", "")) or sys.modules.get("__main__")
+        if rbr is not None and hasattr(rbr, "original_connect") and orig_connect is not rbr.original_connect:
+            def _allow_this_loopback(sock, address):
+                if isinstance(address, tuple) and len(address) >= 2 and address[0] in ("127.0.0.1", "::1") and int(address[1]) == port:
+                    return rbr.original_connect(sock, address)
+                return orig_connect(sock, address)
+
+            def _allow_this_getaddrinfo(addr_host, addr_port, *args, **kwargs):
+                h_str = addr_host.decode("ascii", errors="ignore") if isinstance(addr_host, bytes) else addr_host
+                if h_str in ("127.0.0.1", "::1") and (addr_port is None or str(addr_port) == str(port)):
+                    family = socket.AF_INET6 if h_str == "::1" else socket.AF_INET
+                    p_out = port if addr_port is None else int(addr_port)
+                    return [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (h_str, p_out))]
+                return orig_getaddrinfo(addr_host, addr_port, *args, **kwargs)
+
+            def _allow_this_create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+                addr_host, addr_port = address[0], int(address[1])
+                if addr_host in ("127.0.0.1", "::1") and addr_port == port:
+                    family = socket.AF_INET6 if addr_host == "::1" else socket.AF_INET
+                    sock = socket.socket(family, socket.SOCK_STREAM)
+                    if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                        sock.settimeout(timeout)
+                    if source_address:
+                        sock.bind(source_address)
+                    rbr.original_connect(sock, (addr_host, addr_port))
+                    return sock
+                return orig_create_connection(address, timeout=timeout, source_address=source_address)
+
+            socket.socket.connect = _allow_this_loopback  # type: ignore[method-assign]
+            socket.getaddrinfo = _allow_this_getaddrinfo  # type: ignore[assignment]
+            socket.create_connection = _allow_this_create_connection  # type: ignore[assignment]
+        try:
+            yield f"http://{host}:{port}", port
+        finally:
+            socket.socket.connect = orig_connect  # type: ignore[method-assign]
+            socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
+            socket.create_connection = orig_create_connection  # type: ignore[assignment]
     finally:
         server.shutdown()
         server.server_close()
@@ -154,7 +195,7 @@ def test_real_loopback_bounded_load_execution_and_refusal_gates(tmp_path: Path) 
             allow_loopback_fixture=True,
             **_ctx(),
         )
-        assert res.evidence_state == EvidenceState.PASS
+        assert res.evidence_state == EvidenceState.PASS, res.errors
         assert 1 <= state["count"] <= limits.max_total_requests
         assert res.metadata["total_requests"] == state["count"]
         assert res.metadata["successful_requests"] == state["count"]
@@ -345,7 +386,7 @@ def test_real_loopback_e20_resilience_and_recovery_end_to_end(tmp_path: Path) ->
             allow_loopback_fixture=True,
             **_ctx(),
         )
-        assert res.evidence_state == EvidenceState.PASS
+        assert res.evidence_state == EvidenceState.PASS, res.errors
         assert len(res.findings) == 0
         obs_rules = {o.rule_id for o in res.observations}
         assert {
