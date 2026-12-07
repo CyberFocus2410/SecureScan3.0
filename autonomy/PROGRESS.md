@@ -2,18 +2,18 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-05 (L3) + WO-08 (L5) + WO-11 (L6)
-- Last green SHA: 0a040ac       Evidence digest: 9fc30937b3fc
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-06 (L4) + WO-07 (L5) + WO-08 (L5) + WO-12 (L6)
+- Last green SHA: 05f8656       Evidence digest: 2212b84d1b79
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 474 |
-| Passed | 374 | 376 | 452 |
+| Collected | 396 | 398 | 489 |
+| Passed | 374 | 376 | 465 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
-| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 015_universal_evidence_engine |
+| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 016_repo_intelligence_atlas |
 | Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | 3ef346b (tip) / fbf00d2 (kit) | |
 
 ## Work order ledger
@@ -25,13 +25,13 @@
 | 02.8 | Foundation acceptance | VERIFIED | wo/02.8-foundation-acceptance | 360d178 | qa-reviewer | planning/evidence/02.8.json |
 | 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |
 | 04 | Universal Evidence Engine | VERIFIED | wo/04-universal-evidence-engine | 0a040ac | qa-reviewer | planning/evidence/04.json |
-| 05 | Repository Intelligence + Atlas | VERIFIED | | | | |
+| 05 | Repository Intelligence + Atlas | VERIFIED | wo/05-repo-intelligence-atlas | f63cae3 | qa-reviewer | planning/evidence/05.json |
 | 06 | AI Swarm (24 agents) | NOT_STARTED | | | | |
 | 07 | Engineering assurance E01–E05 | NOT_STARTED | | | | |
 | 08 | Cybersecurity engines | NOT_STARTED | | | | |
 | 09 | API + database assurance | NOT_STARTED | | | | |
 | 10 | Performance + resilience | NOT_STARTED | | | | |
-| 11 | DPDP + global compliance | NOT_STARTED | | | | |
+| 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | NOT_STARTED | | | | |
 | 13 | Verified remediation | NOT_STARTED | | | | |
 | 14 | Continuous monitoring | NOT_STARTED | | | | |
@@ -50,12 +50,13 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 
 ## Parked / BLOCKED_HUMAN (mirror of HANDOFF.md)
 - `H-001` (H1/H3): Rotate `WEBHOOK_SECRET` if `.env.render` (`5966152`) held a real secret.
+- `H-002..H-006` (H4): Legal-review items for DPDP §19 / global frameworks (explicitly listed in `HANDOFF.md`).
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Run WO-05 (Repo Intelligence + Atlas), WO-08 (Cybersecurity engines), and WO-11 (DPDP + global compliance) in parallel.
+QA-review & verify Gate 08 (Cybersecurity engines), and complete WO-06 (AI Swarm), WO-07 (Engineering E01-E05), and WO-12 (Financial risk) in parallel.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -64,3 +65,5 @@ Run WO-05 (Repo Intelligence + Atlas), WO-08 (Cybersecurity engines), and WO-11 
 2026-12-07 | 02.8 | Resolved all 30 warnings (-W error green), migration chain verified, foundation checkpoint tagged | 403 passed / 22 deferred / 0 warnings | 360d178 (evidence: feddb926111b)
 2026-12-07 | 03 | Hardened Docker sandbox, 24-engine registry (all non-active), scheduler/leases/quotas/creds/teardown ledger, 16 escape/denial tests | 419 passed / 22 deferred / 0 warnings | ddcb858 (evidence: 124ca2cc88a1)
 2026-12-07 | 04 | CanonicalFinding + 7 states + enforced lifecycle, 9 normalizers, encrypted hash-chained store, correlator (83.33% dedupe, 100% provenance), migration 015 | 452 passed / 22 deferred / 0 warnings | 0a040ac (evidence: 9fc30937b3fc)
+2026-12-07 | 05 | AST/static indexer, NetworkX+SQLAlchemy Atlas graph (observed/inferred/contradicted/not_verified), migration 016, ground-truth fixture | 459 passed / 22 deferred / 0 warnings | f63cae3 (evidence: 240cc0075f5e)
+2026-12-07 | 11 | Signed DPDP+Global policy packs (G.S.R. 843(E)/846(E) verified), as_of_date commencement, 12 frameworks, non-summed ceilings, H4 logged | 465 passed / 22 deferred / 0 warnings | 05f8656 (evidence: 2212b84d1b79)
