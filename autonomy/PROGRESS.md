@@ -25,7 +25,7 @@
 | 02.8 | Foundation acceptance | VERIFIED | wo/02.8-foundation-acceptance | 360d178 | qa-reviewer | planning/evidence/02.8.json |
 | 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |
 | 04 | Universal Evidence Engine | VERIFIED | wo/04-universal-evidence-engine | 0a040ac | qa-reviewer | planning/evidence/04.json |
-| 05 | Repository Intelligence + Atlas | NOT_STARTED | | | | |
+| 05 | Repository Intelligence + Atlas | VERIFIED | | | | |
 | 06 | AI Swarm (24 agents) | NOT_STARTED | | | | |
 | 07 | Engineering assurance E01–E05 | NOT_STARTED | | | | |
 | 08 | Cybersecurity engines | NOT_STARTED | | | | |

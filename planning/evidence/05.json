@@ -1,0 +1,23 @@
+{
+  "gate": "05",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "atlas intelligence suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m atlas -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 35.3,
+      "output_sha256": "765def97068e6517b24c81a0e702992615b827aa638ccfa911123d43201d9086",
+      "output_tail": "........                                                                 [100%]\n8 passed, 481 deselected in 15.40s"
+    }
+  ],
+  "git": "645ed1578b9193d50171da0b34c9e7e58788e363",
+  "ts": "2026-12-07T17:26:31+0530",
+  "prev_digest": "",
+  "digest": "240cc0075f5ee6569cf6f3c12ab103ffcdb4d00572b0cc295cde3cba3988e66c"
+}
