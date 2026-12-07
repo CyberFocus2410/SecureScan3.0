@@ -33,7 +33,7 @@
 | 10 | Performance + resilience | NOT_STARTED | | | | |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
-| 13 | Verified remediation | NOT_STARTED | | | | |
+| 13 | Verified remediation | VERIFIED | | | | |
 | 14 | Continuous monitoring | NOT_STARTED | | | | |
 | 15 | Release gates | NOT_STARTED | | | | |
 | 16 | Complete frontend | NOT_STARTED | | | | |

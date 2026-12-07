@@ -1,0 +1,23 @@
+{
+  "gate": "13",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "verified remediation Resolve suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m remediation -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 50.8,
+      "output_sha256": "b27c876e20fb40ae2673f2867703207cfbb7f293cac1fd1ed21324d7522c1741",
+      "output_tail": "............                                                             [100%]\n12 passed, 762 deselected in 38.47s"
+    }
+  ],
+  "git": "ced67f59a301cc645f0646ce7847842248478e43",
+  "ts": "2026-12-07T19:19:09+0530",
+  "prev_digest": "",
+  "digest": "65952ac1bae64f9abc35aad6107c97ea6eae4f81d458ff0734bb1c1f77aceeec"
+}
