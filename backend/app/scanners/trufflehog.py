@@ -10,14 +10,17 @@ from pathlib import Path
 from typing import Any, List, Dict, Tuple, Optional
 
 from app.core.security import redact_text, redact, assert_no_raw_secret
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.schemas.finding import FindingCreate, FindingRemediation
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 from app.scanners.runner import execute_sandboxed_command
 from app.core.tools import find_cli_tool
 
@@ -79,7 +82,7 @@ FRONTEND_PATH_INDICATORS = [
 ]
 
 
-class TruffleHogAdapter(BaseScannerAdapter):
+class TruffleHogAdapter(CybersecurityEngineAdapter):
     """
     Adapter for TruffleHog secret detector with native git history analysis.
     Categorizes:
@@ -90,6 +93,12 @@ class TruffleHogAdapter(BaseScannerAdapter):
     - provider rotation guidance
     """
     VERSION = "3.88.3"
+    engine_id = "E10"
+    tool_name = "trufflehog"
+    version = VERSION
+    timeout_seconds = 180
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = "trufflehog"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -165,10 +174,9 @@ class TruffleHogAdapter(BaseScannerAdapter):
         )
 
     def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
+        for f in result.raw_findings:
+            self.redact_raw_finding(f)
         return result.raw_findings
-
-    def normalize(self, raw_findings: list[RawFinding], audit_id: str) -> list[Any]:
-        return []
 
     def _is_placeholder(self, snippet: str) -> bool:
         for p in PLACEHOLDER_PATTERNS:
@@ -230,7 +238,7 @@ class TruffleHogAdapter(BaseScannerAdapter):
                     if secret_match:
                         stype, raw_val = secret_match
                         if not self._is_placeholder(raw_val):
-                            redacted_snippet = redact_text(deleted_content)
+                            redacted_snippet = redact_evidence_text(deleted_content)
                             assert_no_raw_secret(redacted_snippet, raw_val)
 
                             rule_id = f"trufflehog.git_history.{stype.lower()}"
@@ -278,7 +286,7 @@ class TruffleHogAdapter(BaseScannerAdapter):
                     if match:
                         stype, raw_val = match
                         if not self._is_placeholder(raw_val):
-                            redacted_snippet = redact_text(line)
+                            redacted_snippet = redact_evidence_text(line)
                             assert_no_raw_secret(redacted_snippet, raw_val)
 
                             exposure_title = f"Exposed {stype} in Frontend Bundle" if is_frontend else f"Hardcoded {stype} in Source Code"
@@ -339,7 +347,7 @@ class TruffleHogAdapter(BaseScannerAdapter):
                 file_path = source_meta.get("file", "unknown")
                 line_no = source_meta.get("line", 1)
 
-                redacted_snippet = redact_text(raw_secret)
+                redacted_snippet = redact_evidence_text(raw_secret)
                 if raw_secret:
                     assert_no_raw_secret(redacted_snippet, raw_secret)
 
@@ -358,9 +366,154 @@ class TruffleHogAdapter(BaseScannerAdapter):
                         owasp_refs=["A07:2021-Identification and Authentication Failures"],
                         raw_snippet=redacted_snippet,
                         technical_fix=self._get_rotation_guidance(detector_name),
-                        validation_steps="Verify with securescan doctor and invalidate compromised key."
+                        validation_steps="Verify with securescan doctor and invalidate compromised key.",
+                        source_tool="trufflehog",
+                        source_version=self.VERSION,
                     )
                 )
             except Exception as exc:
                 raise ValueError("Malformed TruffleHog scanner output") from exc
         return findings
+
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        allow_fixture_fallback: bool = False,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run TruffleHog gated by EngineRegistry and normalize into WO-04 CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=not allow_fixture_fallback)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+
+        cli_bin = find_cli_tool("trufflehog")
+        if not cli_bin:
+            if not allow_fixture_fallback:
+                return self.not_verified_result(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    scan_id=scan_id,
+                    asset_id=asset_id,
+                    repo_revision=repo_revision,
+                    environment=environment,
+                    scope=scope,
+                    reason="TruffleHog CLI binary unavailable; cannot execute live TruffleHog scan.",
+                )
+            fb_findings = self._scan_git_history(worktree_dir) + self._scan_working_tree_regex(worktree_dir)
+            for f in fb_findings:
+                f.source_tool = "builtin_trufflehog_fallback"
+                f.source_version = "unversioned"
+                self.redact_raw_finding(f)
+            fb_res = ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unversioned",
+                status="COMPLETED",
+                duration_ms=10,
+                raw_findings=fb_findings,
+                source_tool="builtin_trufflehog_fallback",
+                fallback=True,
+            )
+            return self.normalize_canonical(
+                fb_res,
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                fallback=True,
+            )
+
+        cmd = [
+            cli_bin,
+            "filesystem",
+            str(worktree_dir),
+            "--json",
+            "--no-update",
+            "--no-verification",
+        ]
+        try:
+            code, stdout, stderr, _ = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=self.timeout_seconds)
+        except TimeoutError as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"TruffleHog timed out: {exc}",
+                exit_code=124,
+                status="TIMEOUT",
+            )
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"TruffleHog execution crashed: {exc}",
+                exit_code=2,
+                status="FAILED",
+            )
+
+        if code in (124, -9):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or "TruffleHog timed out.",
+                exit_code=code,
+                status="TIMEOUT",
+            )
+        if code not in (0, 1):
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=redact_evidence_text(stderr) or f"TruffleHog exited with code {code}.",
+                exit_code=code,
+                status="FAILED",
+            )
+        return self.normalize_canonical(
+            stdout,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=code,
+            status="COMPLETED",
+        )

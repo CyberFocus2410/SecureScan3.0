@@ -6,13 +6,16 @@ import re
 from typing import Dict, List, Optional, Set, Any
 
 from app.core.security import redact_text
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     ScannerExecutionResult,
     RawFinding,
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +58,7 @@ DESTRUCTIVE_TOOL_REGEX = re.compile(
 VECTOR_SEARCH_REGEX = re.compile(r"""collection\.query\s*\(([^)]+)\)""")
 
 
-class AiSecurityScanner(BaseScannerAdapter):
+class AiSecurityScanner(CybersecurityEngineAdapter):
     """
     Static analyzer for AI / LLM applications auditing against the OWASP LLM Top 10 (2025).
     Evaluates:
@@ -67,7 +70,12 @@ class AiSecurityScanner(BaseScannerAdapter):
     - LLM10: Unbounded Consumption (Missing Rate/Token Caps)
     """
     VERSION = "2.0.0"
+    engine_id = "E15"
     tool_name = "ai_security"
+    version = VERSION
+    timeout_seconds = 90
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = None
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -324,20 +332,78 @@ class AiSecurityScanner(BaseScannerAdapter):
                     validation_steps=""
                 ))
 
+        all_findings = findings + passes
+        for rf in all_findings:
+            rf.source_tool = self.tool_name
+            rf.source_version = self.VERSION
+            self.redact_raw_finding(rf)
+
         return ScannerExecutionResult(
             scanner=ScannerName.CUSTOM,
             version=self.VERSION,
             status="COMPLETED",
             duration_ms=50,
-            raw_findings=findings + passes,
+            raw_findings=all_findings,
+            source_tool=self.tool_name,
             stdout=f"AI Security Scanner processed {repo_dir}. Found {len(findings)} issues, {len(passes)} verified passes.",
             stderr=""
         )
 
     def parse(self, result: ScannerExecutionResult | str, **kwargs) -> list[RawFinding]:
         if isinstance(result, ScannerExecutionResult):
+            for rf in result.raw_findings:
+                self.redact_raw_finding(rf)
             return result.raw_findings
         return []
 
-    def normalize(self, findings: list[RawFinding], audit_id: str = "") -> list[Any]:
-        return []
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run AI security static analyzer gated by EngineRegistry and normalize to CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=False)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+        try:
+            exec_res = self.execute(worktree_dir)
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"AiSecurityScanner crashed: {exc}",
+            )
+        return self.normalize_canonical(
+            exec_res,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=0,
+            status=exec_res.status,
+        )

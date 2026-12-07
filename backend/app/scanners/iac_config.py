@@ -8,18 +8,21 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from app.core.security import redact_text
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 
 logger = logging.getLogger(__name__)
 
 
-class IacConfigScanner(BaseScannerAdapter):
+class IacConfigScanner(CybersecurityEngineAdapter):
     """
     Static analyzer for Infrastructure as Code, Container definitions, CI/CD workflows,
     and Cloud / PaaS deployment configurations.
@@ -30,7 +33,12 @@ class IacConfigScanner(BaseScannerAdapter):
     - PaaS / Cloud configs (Vercel, Render, Netlify, Firebase rules, committed .env, production source maps, open admin/debug routes)
     """
     VERSION = "1.0.0"
+    engine_id = "E12"
     tool_name = "iac_config"
+    version = VERSION
+    timeout_seconds = 60
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = None
 
     def __init__(self):
         self.last_evidenced_passes: list[dict[str, str]] = []
@@ -84,19 +92,72 @@ class IacConfigScanner(BaseScannerAdapter):
         for finding in findings:
             finding.source_tool = "builtin_iac_config"
             finding.source_version = self.VERSION
+            self.redact_raw_finding(finding)
         return ScannerExecutionResult(
             scanner=ScannerName.CUSTOM,
             version=self.VERSION,
             status="COMPLETED",
             duration_ms=45,
-            raw_findings=findings
+            raw_findings=findings,
+            source_tool="builtin_iac_config",
         )
 
     def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
+        for f in result.raw_findings:
+            self.redact_raw_finding(f)
         return result.raw_findings
 
-    def normalize(self, raw_findings: list[RawFinding], audit_id: str) -> list[Any]:
-        return []
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run IaC config scanner gated by EngineRegistry and normalize to CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=False)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+        try:
+            res = self.execute(worktree_dir, {})
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"IacConfigScanner crashed: {exc}",
+            )
+        return self.normalize_canonical(
+            res,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=0,
+            status=res.status,
+        )
 
     # -------------------------------------------------------------------------
     # 1. Dockerfile Analyzer
