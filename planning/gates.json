@@ -92,6 +92,9 @@
     ]},
     "14": {"commands": [
       {"name": "continuous monitoring Sentinel suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m monitoring -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "15": {"commands": [
+      {"name": "release gates Gateway suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m release_gates -p no:cacheprovider -W error", "expect_exit": 0}
     ]}
   }
 }

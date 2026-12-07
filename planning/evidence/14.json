@@ -1,0 +1,23 @@
+{
+  "gate": "14",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "continuous monitoring Sentinel suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m monitoring -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 42.1,
+      "output_sha256": "a2ac6a7bb279a4f354701840ddab0b855270586407a768d9ffab2cdc3cbc98e7",
+      "output_tail": ".....                                                                    [100%]\n5 passed, 769 deselected in 34.43s"
+    }
+  ],
+  "git": "1dc6bdb048573f0239daa8acc173d09fc218adb5",
+  "ts": "2026-12-07T19:28:48+0530",
+  "prev_digest": "",
+  "digest": "3cdbf74bb24a12fe884c2a6129de417578e530918f662d24fdaac4bc94307532"
+}

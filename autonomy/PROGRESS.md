@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-10 (L5) + WO-13 (L4 QA) + WO-14 (L5 QA)
-- Last green SHA: 4bc1694       Evidence digest: 774199c2b167
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-10 (L5 QA) + WO-15 (L1+L8)
+- Last green SHA: 8823ccf       Evidence digest: 3cdbf74bb24a
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 757 |
-| Passed | 374 | 376 | 733 |
+| Collected | 396 | 398 | 774 |
+| Passed | 374 | 376 | 750 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -33,8 +33,8 @@
 | 10 | Performance + resilience | NOT_STARTED | | | | |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
-| 13 | Verified remediation | VERIFIED | | | | |
-| 14 | Continuous monitoring | NOT_STARTED | | | | |
+| 13 | Verified remediation | VERIFIED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
+| 14 | Continuous monitoring | VERIFIED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
 | 15 | Release gates | NOT_STARTED | | | | |
 | 16 | Complete frontend | NOT_STARTED | | | | |
 | 17 | Production hardening | NOT_STARTED | | | | |
@@ -52,12 +52,13 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 - `H-001` (H1/H3): Rotate `WEBHOOK_SECRET` if `.env.render` (`5966152`) held a real secret.
 - `H-002..H-006` (H4): Legal-review items for DPDP §19 / global frameworks (explicitly listed in `HANDOFF.md`).
 - `H-007` (H4): External CyberRiskIQ reuse/license clearance (if any external CyberRiskIQ model/code is ever imported).
+- `H-008` / `H-009` (H1/H2): GitHub App credentials & live PR write activation (gated OFF until human authorization).
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-QA-review & verify Gates 13 & 14, complete WO-10 (Perf + resilience), then build WO-15 (Release gates) and WO-16 (Complete frontend).
+QA-review & verify Gate 10 (Perf + resilience), build WO-15 (Release gates), then WO-16 (Frontend), WO-17 (Hardening), WO-18 (Release), and F1-F3.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -73,3 +74,5 @@ QA-review & verify Gates 13 & 14, complete WO-10 (Perf + resilience), then build
 2026-12-07 | 07 | Engineering assurance E01-E05, tools.lock pins, 40/40 (100%) build/functional classification, default-deny sandbox | 679 passed / 22 deferred / 0 warnings | 57dd102 (evidence: 4125a5e50cc0)
 2026-12-07 | 12 | FAIR-inspired E24 financial risk + Monte Carlo, mandatory assumptions/uncertainty, non-summed DPDP ceilings, ROI engine | 685 passed / 22 deferred / 0 warnings | 6666027 (evidence: 86e6052d3cd6)
 2026-12-07 | 09 | API/DB/external-service assurance (E09/E16/E21), zero-write DB connectors + SQL guard, 48 tests | 733 passed / 22 deferred / 0 warnings | 4bc1694 (evidence: 774199c2b167)
+2026-12-07 | 13 | Verified AI remediation (Resolve), isolated worktree, anti-self-approval, 32/32 (100%) retest classifier, fake GitHub App PR | 745 passed / 22 deferred / 0 warnings | c7c9676 (evidence: 65952ac1bae6)
+2026-12-07 | 14 | Sentinel continuous monitoring, default-deny enrollment, 8 §23 categories, reappearance reopening, Prom/OTel telemetry | 750 passed / 22 deferred / 0 warnings | 8823ccf (evidence: 3cdbf74bb24a)

@@ -14,4 +14,5 @@ markers = [
     "perf_resilience: Performance & resilience E17-E20 tests (WO-10)",
     "remediation: Verified AI remediation Resolve tests (WO-13)",
     "monitoring: Continuous monitoring Sentinel tests (WO-14)",
+    "release_gates: Release gates Gateway & CI/export tests (WO-15)",
 ]
