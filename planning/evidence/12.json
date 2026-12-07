@@ -1,0 +1,23 @@
+{
+  "gate": "12",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "financial risk E24 suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m financial_risk -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 47.1,
+      "output_sha256": "53aafb340face0d05c32b66bdf7b37057b4040a8b93e8d5270e11a18b16f0cf6",
+      "output_tail": "......                                                                   [100%]\n6 passed, 703 deselected in 34.22s"
+    }
+  ],
+  "git": "5967e68d971f28f83d9421ff2f177824be87e910",
+  "ts": "2026-12-07T18:53:54+0530",
+  "prev_digest": "",
+  "digest": "86e6052d3cd6f72885a1968066c1f0a63a429b6665846176b07b136330592165"
+}
