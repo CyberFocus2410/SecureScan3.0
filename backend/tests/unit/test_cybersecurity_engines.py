@@ -598,7 +598,7 @@ def test_authz_bola_two_owned_accounts_and_refusal_gates(tmp_path: Path) -> None
 
     def make_client_fn(tc: TestClient):
         def _call(session: AuthRoleSession, method: str, url: str):
-            path = url.replace("https://securescanbox.xyz", "")
+            path = url.replace("https://app.example.com", "")
             resp = tc.request(method, path, headers=session.get_headers())
             return resp.status_code, resp.text, dict(resp.headers)
 
@@ -606,7 +606,7 @@ def test_authz_bola_two_owned_accounts_and_refusal_gates(tmp_path: Path) -> None
 
     insecure_res = adapter.execute_canonical(
         tmp_path,
-        base_url="https://securescanbox.xyz",
+        base_url="https://app.example.com",
         target_verified=True,
         consent_recorded=True,
         user_a=acct_a,
@@ -626,7 +626,7 @@ def test_authz_bola_two_owned_accounts_and_refusal_gates(tmp_path: Path) -> None
 
     clean_res = adapter.execute_canonical(
         tmp_path,
-        base_url="https://securescanbox.xyz",
+        base_url="https://app.example.com",
         target_verified=True,
         consent_recorded=True,
         user_a=acct_a,
