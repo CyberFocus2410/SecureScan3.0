@@ -128,8 +128,8 @@ def test_tools_lock_pins_all_e01_to_e05_tools_and_verifies_builtin_hashes() -> N
         assert isinstance(entry.get("timeout_seconds"), int) and entry["timeout_seconds"] > 0
 
     eng_dir = Path(__file__).resolve().parents[2] / "app" / "scanners" / "engineering"
-    e03_sha = hashlib.sha256((eng_dir / "e03_build.py").read_bytes()).hexdigest()
-    e04_sha = hashlib.sha256((eng_dir / "e04_runtime.py").read_bytes()).hexdigest()
+    e03_sha = hashlib.sha256((eng_dir / "e03_build.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    e04_sha = hashlib.sha256((eng_dir / "e04_runtime.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     assert tools["build-dependency-diagnostics"]["sha256"] == e03_sha
     assert tools["runtime-log-analyzer"]["sha256"] == e04_sha
 
@@ -152,10 +152,19 @@ def test_adapter_contract_declaration_and_lock_consistency(tool_name: str) -> No
     assert contract.failure_semantics.never_pass_on_error_or_missing is True
 
 
+def _active_registry(engine_id: str) -> EngineRegistry:
+    from app.execution.engine_registry import EngineState
+
+    reg = EngineRegistry()
+    reg.set_state(engine_id, EngineState.ACTIVE)
+    return reg
+
+
 @pytest.mark.parametrize("tool_name", ALL_TOOL_NAMES)
 def test_crash_maps_strictly_to_error(tmp_path: Path, tool_name: str) -> None:
     repo = _make_applicable_repo(tmp_path)
     adapter = get_engineering_adapter(tool_name)
+    reg = _active_registry(adapter.engine_id)
 
     # 1. Direct crash exit code in normalize
     res_exit = adapter.normalize("fatal internal crash", exit_code=137, status="FAILED", **CTX)
@@ -164,7 +173,7 @@ def test_crash_maps_strictly_to_error(tmp_path: Path, tool_name: str) -> None:
 
     # 2. Sandbox raising RuntimeError during execution
     sb = FakeSandbox(raise_exc=RuntimeError("container segfault"))
-    exec_res = adapter.run_in_sandbox(repo, sandbox=sb)
+    exec_res = adapter.run_in_sandbox(repo, sandbox=sb, registry=reg)
     assert exec_res.status == "FAILED"
     norm = adapter.normalize(exec_res, **CTX)
     assert norm.evidence_state == EvidenceState.ERROR
@@ -175,17 +184,18 @@ def test_crash_maps_strictly_to_error(tmp_path: Path, tool_name: str) -> None:
 def test_timeout_maps_strictly_to_error(tmp_path: Path, tool_name: str) -> None:
     repo = _make_applicable_repo(tmp_path)
     adapter = get_engineering_adapter(tool_name)
+    reg = _active_registry(adapter.engine_id)
 
     # 1. Sandbox TimeoutError
     sb_exc = FakeSandbox(raise_exc=TimeoutError("deadline exceeded"))
-    exec_res = adapter.run_in_sandbox(repo, sandbox=sb_exc)
+    exec_res = adapter.run_in_sandbox(repo, sandbox=sb_exc, registry=reg)
     assert exec_res.status == "TIMEOUT"
     norm_exc = adapter.normalize(exec_res, **CTX)
     assert norm_exc.evidence_state == EvidenceState.ERROR
 
     # 2. DockerSandbox timeout exit code (-1 + timed out stderr)
     sb_timeout = FakeSandbox(exit_code=-1, stderr="Docker execution timed out after 120 seconds")
-    exec_res2 = adapter.run_in_sandbox(repo, sandbox=sb_timeout)
+    exec_res2 = adapter.run_in_sandbox(repo, sandbox=sb_timeout, registry=reg)
     assert exec_res2.status == "TIMEOUT"
     norm_to = adapter.normalize(exec_res2, **CTX)
     assert norm_to.evidence_state == EvidenceState.ERROR
@@ -221,9 +231,10 @@ def test_malformed_output_maps_strictly_to_error(tool_name: str, malformed_paylo
 def test_tool_unavailable_maps_to_not_verified_never_pass(tmp_path: Path, tool_name: str) -> None:
     repo = _make_applicable_repo(tmp_path)
     adapter = get_engineering_adapter(tool_name)
+    reg = _active_registry(adapter.engine_id)
 
     sb_unavail = FakeSandbox(available=False)
-    exec_res = adapter.run_in_sandbox(repo, sandbox=sb_unavail)
+    exec_res = adapter.run_in_sandbox(repo, sandbox=sb_unavail, registry=reg)
     assert exec_res.status == "UNAVAILABLE"
     norm = adapter.normalize(exec_res, **CTX)
     assert norm.evidence_state == EvidenceState.NOT_VERIFIED
@@ -238,7 +249,8 @@ def test_not_applicable_maps_to_not_applicable(tmp_path: Path, tool_name: str) -
     empty_dir = tmp_path / "empty"
     empty_dir.mkdir()
     adapter = get_engineering_adapter(tool_name)
-    exec_res = adapter.run_in_sandbox(empty_dir, sandbox=FakeSandbox())
+    reg = _active_registry(adapter.engine_id)
+    exec_res = adapter.run_in_sandbox(empty_dir, sandbox=FakeSandbox(), registry=reg)
     assert exec_res.status == "NOT_APPLICABLE"
     norm = adapter.normalize(exec_res, **CTX)
     assert norm.evidence_state == EvidenceState.NOT_APPLICABLE
@@ -251,6 +263,9 @@ def test_wo03_registry_denies_non_active_engineering_engines(tmp_path: Path, too
     reg = EngineRegistry()
     with pytest.raises(EngineNotActiveError):
         adapter.run_in_sandbox(repo, sandbox=FakeSandbox(), registry=reg)
+    # Default-deny when registry is omitted
+    with pytest.raises(EngineNotActiveError):
+        adapter.run_in_sandbox(repo, sandbox=FakeSandbox())
 
 
 def test_secret_redaction_at_parser_boundary_for_all_tools() -> None:

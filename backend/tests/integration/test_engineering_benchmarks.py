@@ -148,9 +148,13 @@ def test_reproducible_python_fixture_pipeline(tmp_path: Path) -> None:
         }
     )
 
+    from app.execution.engine_registry import EngineRegistry, EngineState
+    reg = EngineRegistry()
+    for eid in ("E01", "E02", "E05"):
+        reg.set_state(eid, EngineState.ACTIVE)
     adapters = [RuffAdapter(), MypyAdapter(), RadonAdapter(), PytestFunctionalAdapter()]
-    run_1 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox), **CTX) for a in adapters]
-    run_2 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox), **CTX) for a in adapters]
+    run_1 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox, registry=reg), **CTX) for a in adapters]
+    run_2 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox, registry=reg), **CTX) for a in adapters]
 
     for r1, r2 in zip(run_1, run_2):
         assert r1.evidence_state == r2.evidence_state
@@ -201,9 +205,13 @@ def test_reproducible_ts_node_fixture_pipeline(tmp_path: Path) -> None:
         }
     )
 
+    from app.execution.engine_registry import EngineRegistry, EngineState
+    reg = EngineRegistry()
+    for eid in ("E01", "E05"):
+        reg.set_state(eid, EngineState.ACTIVE)
     adapters = [EslintAdapter(), TypeScriptCompilerAdapter(), VitestFunctionalAdapter(), PlaywrightFunctionalAdapter()]
-    run_1 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox), **CTX) for a in adapters]
-    run_2 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox), **CTX) for a in adapters]
+    run_1 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox, registry=reg), **CTX) for a in adapters]
+    run_2 = [a.normalize(a.run_in_sandbox(repo, sandbox=sandbox, registry=reg), **CTX) for a in adapters]
 
     for r1, r2 in zip(run_1, run_2):
         assert r1.evidence_state == r2.evidence_state

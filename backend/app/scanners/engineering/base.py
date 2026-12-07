@@ -290,7 +290,7 @@ class BaseEngineeringAdapter(ABC):
         *,
         sandbox: SandboxEngine | None = None,
         registry: EngineRegistry | None = None,
-        enforce_registry: bool = False,
+        enforce_registry: bool = True,
         context: dict[str, Any] | None = None,
         limits_override: dict[str, Any] | None = None,
     ) -> EngineeringExecutionResult:
