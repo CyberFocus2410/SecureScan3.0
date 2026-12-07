@@ -15,11 +15,6 @@ import pytest
 from app.core.db import SessionLocal
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    """Register WO-06 swarm marker without modifying pyproject.toml."""
-    config.addinivalue_line("markers", "swarm: AI Swarm 24-agent tests (WO-06)")
-
-
 @pytest.fixture(autouse=True)
 def isolate_rate_limit_requests():
     """Give each test its own request history while keeping rate limiting active."""

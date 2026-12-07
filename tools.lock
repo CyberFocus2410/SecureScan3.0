@@ -107,3 +107,137 @@ tools:
     release_url: "https://github.com/securego/gosec/releases/download/v2.21.4/gosec_2.21.4_linux_amd64.tar.gz"
     description: "Go source code AST security analysis engine"
     sha256: "9229dbfdc092b176e628b9ea6e4210757373b819f47365cedd9f9e12d3b2c173"
+
+  # SecureScan 3.0 Engineering Assurance Tools (WO-07, E01-E05)
+  ruff:
+    engine_id: "E01"
+    version: "0.8.6"
+    type: "pip"
+    package: "ruff==0.8.6"
+    description: "Fast Python linter and code quality analyzer"
+    capabilities:
+      - "python_lint"
+      - "code_quality"
+      - "static_analysis"
+    timeout_seconds: 120
+    digest_status: "pending_wheel_lock"
+
+  mypy:
+    engine_id: "E01"
+    version: "1.14.1"
+    type: "pip"
+    package: "mypy==1.14.1"
+    description: "Static type checker for Python"
+    capabilities:
+      - "python_static_typing"
+      - "type_checking"
+    timeout_seconds: 180
+    digest_status: "pending_wheel_lock"
+
+  eslint:
+    engine_id: "E01"
+    version: "9.18.0"
+    type: "npm"
+    package: "eslint@9.18.0"
+    description: "Pluggable JavaScript and TypeScript linter"
+    capabilities:
+      - "js_ts_lint"
+      - "code_quality"
+      - "static_analysis"
+    timeout_seconds: 120
+    digest_status: "pending_tarball_lock"
+
+  typescript:
+    engine_id: "E01"
+    version: "5.9.3"
+    type: "npm"
+    package: "typescript@5.9.3"
+    description: "TypeScript compiler (tsc --noEmit) for static type verification"
+    capabilities:
+      - "typescript_static_typing"
+      - "type_checking"
+      - "compile_check"
+    timeout_seconds: 180
+    integrity: "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="
+    digest_status: "verified_from_frontend_lockfile"
+
+  radon:
+    engine_id: "E02"
+    version: "6.0.1"
+    type: "pip"
+    package: "radon==6.0.1"
+    description: "Python cyclomatic complexity and maintainability index analyzer"
+    capabilities:
+      - "cyclomatic_complexity"
+      - "maintainability_index"
+      - "halstead_metrics"
+    timeout_seconds: 120
+    digest_status: "pending_wheel_lock"
+
+  build-dependency-diagnostics:
+    engine_id: "E03"
+    version: "3.0.0"
+    type: "builtin"
+    module: "app.scanners.engineering.e03_build"
+    description: "Build, manifest, lockfile drift, and dependency-resolution diagnostics"
+    capabilities:
+      - "build_diagnostics"
+      - "lockfile_validation"
+      - "dependency_resolution"
+      - "build_failure_classification"
+    timeout_seconds: 120
+    sha256: "418aeb34ad2419f9b76e4faf15d89d82732f90bb47f177311a6ea7b751cf2d49"
+    digest_status: "verified_module_sha256"
+
+  runtime-log-analyzer:
+    engine_id: "E04"
+    version: "3.0.0"
+    type: "builtin"
+    module: "app.scanners.engineering.e04_runtime"
+    description: "Runtime log, traceback, OOM, and unhandled exception analyzer with redaction"
+    capabilities:
+      - "exception_extraction"
+      - "traceback_classification"
+      - "oom_crash_detection"
+      - "secret_redaction"
+    timeout_seconds: 60
+    sha256: "5b037094b44a02310370ce3a6fbde01837543010780377f4051679f014dad774"
+    digest_status: "verified_module_sha256"
+
+  pytest:
+    engine_id: "E05"
+    version: "8.3.4"
+    type: "pip"
+    package: "pytest==8.3.4"
+    description: "Python functional test runner and JUnit/JSON result classifier"
+    capabilities:
+      - "functional_test_execution"
+      - "unit_integration_classification"
+      - "junit_xml_parsing"
+    timeout_seconds: 300
+    digest_status: "pinned_in_requirements_windows_lock"
+
+  vitest:
+    engine_id: "E05"
+    version: "3.0.4"
+    type: "npm"
+    package: "vitest@3.0.4"
+    description: "Vite-native JavaScript/TypeScript functional test runner"
+    capabilities:
+      - "functional_test_execution"
+      - "frontend_unit_classification"
+    timeout_seconds: 240
+    digest_status: "pending_tarball_lock"
+
+  playwright:
+    engine_id: "E05"
+    version: "1.65.2"
+    type: "npm"
+    package: "@playwright/test@1.65.2"
+    description: "End-to-end browser functional test runner"
+    capabilities:
+      - "e2e_browser_testing"
+      - "functional_test_classification"
+    timeout_seconds: 360
+    integrity: "sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg=="
+    digest_status: "verified_from_frontend_lockfile"
