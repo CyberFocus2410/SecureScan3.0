@@ -11,4 +11,7 @@ markers = [
     "engineering_engines: Engineering assurance E01-E05 tests (WO-07)",
     "financial_risk: Financial & operational risk E24 tests (WO-12)",
     "api_db_assurance: API & database assurance E09/E16/E21 tests (WO-09)",
+    "perf_resilience: Performance & resilience E17-E20 tests (WO-10)",
+    "remediation: Verified AI remediation Resolve tests (WO-13)",
+    "monitoring: Continuous monitoring Sentinel tests (WO-14)",
 ]
