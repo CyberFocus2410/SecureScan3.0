@@ -1,0 +1,32 @@
+{
+  "gate": "F1",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "adversarial cross-subsystem sweep",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m \"adversarial or sandbox_escape or execution_denial\" -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 79.8,
+      "output_sha256": "d8780f694b34bb6bbb609677cb1e7974b2ce67e451c407964b5e4fd3b4a62ad0",
+      "output_tail": "................................ss...                                    [100%]\n35 passed, 2 skipped, 847 deselected in 70.32s (0:01:10)"
+    },
+    {
+      "name": "gitleaks working tree scan",
+      "cmd": "gitleaks detect --no-git --no-banner --redact",
+      "exit": 0,
+      "passed": true,
+      "secs": 2.5,
+      "output_sha256": "41c1167e4289ffd7db30f0bffcdf35d6267fbc7ea8c9d8862b702468dc7b3df9",
+      "output_tail": "\u001b[90m7:46AM\u001b[0m \u001b[32mINF\u001b[0m \u001b[1mscanned ~5123916 bytes (5.12 MB) in 1.35s\u001b[0m\n\u001b[90m7:46AM\u001b[0m \u001b[32mINF\u001b[0m \u001b[1mno leaks found\u001b[0m"
+    }
+  ],
+  "git": "fbb0517961b4d1f76f89f1f672ab07654799544e",
+  "ts": "2026-12-08T07:54:26+0530",
+  "prev_digest": "",
+  "digest": "112bf99041f089a85451ab003dea936a63cd16369420c2d3f0fed61cc6d26ad3"
+}

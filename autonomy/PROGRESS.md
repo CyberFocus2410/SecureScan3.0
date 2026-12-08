@@ -39,7 +39,7 @@
 | 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
 | 17 | Production hardening | VERIFIED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
 | 18 | Controlled release package | VERIFIED | wo/18-controlled-release | 2048cf3 | qa-reviewer | planning/evidence/18.json |
-| F1 | Final adversarial sweep | NOT_STARTED | | | | |
+| F1 | Final adversarial sweep | VERIFIED | | | | |
 | F2 | Documentation truth pass | NOT_STARTED | | | | |
 | F3 | Final verification + handoff | NOT_STARTED | | | | |
 
