@@ -205,10 +205,17 @@ def get_fix_pack_export(
             "title": f.title,
             "file_path": f.file_path,
             "start_line": f.start_line,
+            "snippet": getattr(f, "redacted_snippet", None),
+            "how_to_fix": getattr(f, "how_to_fix", None),
+            "technical_fix": getattr(f, "technical_fix", None),
         }
         for f in audit.findings
     ]
-    pack = FixPackGenerator.generate_scan_fix_pack(scan_id=audit_id, target=target_name, findings=findings)
+    pack = FixPackGenerator.generate_scan_fix_pack(
+        scan_id=audit_id,
+        target=target_name,
+        findings=findings,
+    )
 
     if format.lower() == "markdown" or format.lower() == "md":
         return Response(content=pack.to_markdown(), media_type="text/markdown")

@@ -84,16 +84,20 @@ class BanditAdapter(CybersecurityEngineAdapter):
                 "-q"
             ]
             code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
-            result = ScannerExecutionResult(
-                scanner=ScannerName.BANDIT,
-                version=self.VERSION,
-                exit_code=code,
-                status="TIMEOUT" if code in (124, -9) else ("COMPLETED" if code in (0, 1) else "FAILED"),
-                duration_ms=duration_ms,
-                stdout=redact_evidence_text(stdout),
-                stderr=redact_evidence_text(stderr),
-                error_message=redact_evidence_text(stderr) if code not in (0, 1) else None,
-            )
+            if code in (126, 127):
+                # Minimal sandbox container lacks host Python/bandit binary; use honest AST fallback
+                result = self._fallback_bandit(worktree_dir)
+            else:
+                result = ScannerExecutionResult(
+                    scanner=ScannerName.BANDIT,
+                    version=self.VERSION,
+                    exit_code=code,
+                    status="TIMEOUT" if code in (124, -9) else ("COMPLETED" if code in (0, 1) else "FAILED"),
+                    duration_ms=duration_ms,
+                    stdout=redact_evidence_text(stdout),
+                    stderr=redact_evidence_text(stderr),
+                    error_message=redact_evidence_text(stderr) if code not in (0, 1) else None,
+                )
         else:
             result = self._fallback_bandit(worktree_dir)
 

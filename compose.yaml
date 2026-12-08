@@ -40,7 +40,7 @@ services:
     container_name: securescan-api
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
     ports:
@@ -63,7 +63,7 @@ services:
     container_name: securescan-worker
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       SANDBOX_BACKEND: auto
     depends_on:

@@ -24,6 +24,7 @@ from app.auth.session_deps import (
     require_csrf_and_origin,
     session_cookie_name,
     set_session_cookie,
+    validate_trusted_origin,
 )
 from app.auth.session_service import (
     SessionSecurityError,
@@ -31,6 +32,8 @@ from app.auth.session_service import (
     renew_and_rotate_session,
     revoke_all_user_sessions,
     revoke_session,
+    rotate_csrf_token,
+    validate_authenticated_session,
 )
 from app.authorization.interfaces import AuthenticatedPrincipal
 from app.core.config import settings
@@ -40,6 +43,34 @@ from app.models.platform import AuthenticatedSessionModel, ExternalIdentityModel
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 _BINDING_COOKIE_NAME = "securescan_oidc_bind"
+
+
+def _binding_cookie_name(cfg=settings) -> str:
+    return "__Host-securescan_oidc_bind" if cfg.ENVIRONMENT.lower() not in ("development", "test") else _BINDING_COOKIE_NAME
+
+
+def _set_binding_cookie(response: Response, token: str, *, max_age: int) -> None:
+    is_prod = settings.ENVIRONMENT.lower() not in ("development", "test")
+    response.set_cookie(
+        key=_binding_cookie_name(settings),
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=is_prod,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _delete_binding_cookie(response: Response) -> None:
+    is_prod = settings.ENVIRONMENT.lower() not in ("development", "test")
+    response.delete_cookie(
+        key=_binding_cookie_name(settings),
+        path="/",
+        secure=is_prod,
+        httponly=True,
+        samesite="lax",
+    )
 
 
 class OidcLoginResponse(BaseModel):
@@ -178,11 +209,9 @@ def list_linked_identities(
 
 
 def _require_recent_auth(validated: ValidatedSession) -> None:
-    """Require recent authentication (<= 15 min) for sensitive account-linking ops."""
+    """Require recent interactive authentication (<= 15 min) for sensitive account-linking ops."""
     now = datetime.utcnow()
-    if (now - validated.session.created_at) > timedelta(minutes=15) and (
-        now - validated.session.last_activity_at
-    ) > timedelta(minutes=15):
+    if (now - validated.session.created_at) > timedelta(minutes=15):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Recent authentication required for identity linking operations.",
@@ -217,13 +246,10 @@ def start_identity_link(
     except MultiProviderAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    response.set_cookie(
-        key=_BINDING_COOKIE_NAME,
-        value=initiation.client_binding_token,
+    _set_binding_cookie(
+        response,
+        initiation.client_binding_token,
         max_age=int(settings.OIDC_AUTH_TRANSACTION_TTL_SECONDS),
-        httponly=True,
-        secure=settings.ENVIRONMENT.lower() not in ("development", "test"),
-        samesite="lax",
     )
     return OidcLoginResponse(
         authorization_url=initiation.authorization_url,
@@ -274,13 +300,10 @@ def oidc_login(
             detail=str(exc),
         ) from exc
 
-    response.set_cookie(
-        key=_BINDING_COOKIE_NAME,
-        value=initiation.client_binding_token,
+    _set_binding_cookie(
+        response,
+        initiation.client_binding_token,
         max_age=config.auth_transaction_ttl_seconds,
-        httponly=True,
-        secure=settings.ENVIRONMENT.lower() not in ("development", "test"),
-        samesite="lax",
     )
     return OidcLoginResponse(
         authorization_url=initiation.authorization_url,
@@ -290,17 +313,18 @@ def oidc_login(
 
 @router.get("/oidc/callback", response_model=OidcCallbackResponse)
 def oidc_callback(
+    request: Request,
     response: Response,
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
     error_description: str | None = Query(default=None),
-    binding_token: str | None = Cookie(default=None, alias=_BINDING_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
     """Handle OIDC callback, verify ID token, and issue a durable opaque session."""
     response.headers["Cache-Control"] = "no-store"
-    response.delete_cookie(key=_BINDING_COOKIE_NAME)
+    binding_token = request.cookies.get(_binding_cookie_name(settings)) or request.cookies.get(_BINDING_COOKIE_NAME)
+    _delete_binding_cookie(response)
     try:
         config = load_trusted_oidc_config(settings)
         result = complete_oidc_callback(
@@ -378,6 +402,27 @@ def list_own_sessions(
         .all()
     )
     return [_to_session_status(r) for r in rows]
+
+
+class CsrfRefreshResponse(BaseModel):
+    csrf_token: str
+
+
+@router.post("/csrf/refresh", response_model=CsrfRefreshResponse)
+def refresh_csrf_token(
+    request: Request,
+    response: Response,
+    validated: ValidatedSession = Depends(get_validated_session),
+    db: Session = Depends(get_db),
+):
+    """Restore a fresh in-memory CSRF token on page reload for an Origin-verified active session."""
+    response.headers["Cache-Control"] = "no-store"
+    validate_trusted_origin(request, cfg=settings)
+    try:
+        token = rotate_csrf_token(db, session=validated.session)
+    except SessionSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return CsrfRefreshResponse(csrf_token=token)
 
 
 @router.post("/session/renew", response_model=SessionRenewResponse)
@@ -488,13 +533,10 @@ def provider_login(
     except MultiProviderAuthError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    response.set_cookie(
-        key=_BINDING_COOKIE_NAME,
-        value=initiation.client_binding_token,
+    _set_binding_cookie(
+        response,
+        initiation.client_binding_token,
         max_age=int(settings.OIDC_AUTH_TRANSACTION_TTL_SECONDS),
-        httponly=True,
-        secure=settings.ENVIRONMENT.lower() not in ("development", "test"),
-        samesite="lax",
     )
     return OidcLoginResponse(
         authorization_url=initiation.authorization_url,
@@ -509,19 +551,36 @@ def provider_callback(
     response: Response,
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
+    iss: str | None = Query(default=None),
     error: str | None = Query(default=None),
     error_description: str | None = Query(default=None),
-    binding_token: str | None = Cookie(default=None, alias=_BINDING_COOKIE_NAME),
     db: Session = Depends(get_db),
 ):
     """Handle multi-provider callback, verify identity, and issue durable opaque session."""
     response.headers["Cache-Control"] = "no-store"
-    response.delete_cookie(key=_BINDING_COOKIE_NAME)
+    binding_token = request.cookies.get(_binding_cookie_name(settings)) or request.cookies.get(_BINDING_COOKIE_NAME)
+    _delete_binding_cookie(response)
     if error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Identity provider returned error '{error}': {error_description or 'access denied'}",
         )
+    current_user_id: str | None = None
+    recent_auth_ok = False
+    raw_session_cred = request.cookies.get(session_cookie_name(settings))
+    if raw_session_cred:
+        try:
+            active_sess = validate_authenticated_session(
+                db,
+                raw_credential=raw_session_cred,
+                cfg=settings,
+                touch_activity=False,
+            )
+            current_user_id = active_sess.user.id
+            recent_auth_ok = (datetime.utcnow() - active_sess.session.created_at) <= timedelta(minutes=15)
+        except SessionSecurityError:
+            current_user_id = None
+            recent_auth_ok = False
     try:
         result = complete_provider_callback(
             db,
@@ -530,6 +589,9 @@ def provider_callback(
             code=code or "",
             state=state or "",
             client_binding_token=binding_token,
+            current_user_id=current_user_id,
+            recent_auth_ok=recent_auth_ok,
+            callback_iss=iss,
             user_agent=request.headers.get("user-agent"),
             source_ip=request.client.host if request.client else None,
         )

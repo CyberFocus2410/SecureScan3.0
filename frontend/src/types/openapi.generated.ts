@@ -78,6 +78,9 @@ export interface OpenApiPaths {
   '/api/v1/audits/{audit_id}/security/findings': {
     GET: true;
   };
+  '/api/v1/auth/csrf/refresh': {
+    POST: true;
+  };
   '/api/v1/auth/identities': {
     GET: true;
   };
@@ -425,6 +428,10 @@ export interface ControlResult {
 }
 
 export interface ControlState {
+}
+
+export interface CsrfRefreshResponse {
+  csrf_token: string;
 }
 
 export interface DataFlowItem {

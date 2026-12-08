@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -47,6 +47,8 @@ def list_session_audits(
     q: Optional[str] = Query(default=None, max_length=120),
     organization_id: Optional[str] = Query(default=None),
     project_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -63,7 +65,7 @@ def list_session_audits(
             query = query.join(RepositoryModel, RepositoryModel.id == AuditModel.repository_id).filter(
                 RepositoryModel.canonical_url.ilike(like)
             )
-        audits = query.order_by(AuditModel.created_at.desc()).all()
+        audits = query.order_by(AuditModel.created_at.desc()).offset(offset).limit(limit).all()
     else:
         audits = (
             db.query(AuditModel)
@@ -78,6 +80,8 @@ def list_session_audits(
                 (AuditModel.target_id.is_(None)) | (TargetModel.organization_id.is_(None)),
             )
             .order_by(AuditModel.created_at.desc())
+            .offset(offset)
+            .limit(limit)
             .all()
         )
 
@@ -106,6 +110,7 @@ def list_session_audits(
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def start_audit(
     payload: AuditCreate,
+    background_tasks: BackgroundTasks,
     principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -172,6 +177,8 @@ def start_audit(
 
     new_audit = AuditModel(
         id=audit_id,
+        organization_id=repo.organization_id,
+        project_id=repo.project_id,
         repository_id=repo.id,
         session_id=session_id,
         target_id=payload.target_id,
@@ -203,12 +210,15 @@ def start_audit(
                 execute_import_pipeline, audit_id, job_id=audit_id
             )
     except Exception:
-        db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
-            "status": "FAILED", "current_stage": "FAILED", "completed_at": datetime.utcnow(),
-        })
-        db.commit()
-        log_audit_event(db, audit_id, "FAILED", "ERROR", "Audit queue submission failed.")
-        raise HTTPException(status_code=503, detail="Required audit queue is unavailable.")
+        if settings.ENVIRONMENT.lower() in ("development", "dev") and settings.EXECUTION_ENABLED:
+            background_tasks.add_task(execute_import_pipeline, audit_id)
+        else:
+            db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+                "status": "FAILED", "current_stage": "FAILED", "completed_at": datetime.utcnow(),
+            })
+            db.commit()
+            log_audit_event(db, audit_id, "FAILED", "ERROR", "Audit queue submission failed.")
+            raise HTTPException(status_code=503, detail="Required audit queue is unavailable.")
 
     return {
         "audit_id": audit_id,
@@ -237,6 +247,8 @@ def get_audit(
 @router.get("/{audit_id}/events", response_model=list[AuditEvent])
 def get_audit_events(
     audit_id: str,
+    limit: int = Query(default=500, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -246,7 +258,7 @@ def get_audit_events(
 
     events = db.query(AuditEventModel).filter(
         AuditEventModel.audit_id == audit_id
-    ).order_by(AuditEventModel.timestamp.asc()).all()
+    ).order_by(AuditEventModel.timestamp.asc()).offset(offset).limit(limit).all()
 
     return events
 

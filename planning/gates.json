@@ -9,6 +9,7 @@
   "deps": {
     "00": [],
     "02.6": ["00"],
+    "02.6b": ["02.6"],
     "02.7": ["02.6"],
     "02.8": ["02.7"],
     "03": ["02.8"],
@@ -119,6 +120,12 @@
     "F3": {"commands": [
       {"name": "alembic single head", "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output([sys.executable, '-m', 'alembic', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"", "expect_exit": 0},
       {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0}
+    ]},
+    "02.6b": {"commands": [
+      {"name": "provider & OIDC auth tests", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_multi_provider_auth.py backend/tests/integration/test_oidc_authentication.py -q -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "session & CSRF regressions", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_session_lifecycle.py -q -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "tenant isolation & RBAC", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_tenant_isolation.py backend/tests/integration/test_rbac_authorization.py -q -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "frontend e2e (playwright)", "cmd": "cd frontend && npx.cmd playwright test", "expect_exit": 0}
     ]}
   }
 }

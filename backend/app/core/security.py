@@ -87,7 +87,12 @@ def is_safe_redirect_url(target_url: str, allowed_hosts: Sequence[str] | None = 
         return False
 
     url = target_url.strip()
-    if "\r" in url or "\n" in url or "\0" in url:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return False
+
+    # Reject backslashes in path/authority to defeat WHATWG vs RFC3986 userinfo/path confusion
+    before_query = url.split("?", 1)[0].split("#", 1)[0]
+    if "\\" in before_query:
         return False
 
     # Disallow protocol-relative or Windows-path-relative: '//', '/\', '\\'
@@ -107,13 +112,19 @@ def is_safe_redirect_url(target_url: str, allowed_hosts: Sequence[str] | None = 
     # Absolute URL check
     try:
         parsed = urlparse(url)
-        if parsed.scheme.lower() not in ("http", "https"):
+        if parsed.username or parsed.password:
+            return False
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
             return False
         if not parsed.hostname:
             return False
+        host = parsed.hostname.lower().strip()
+        if scheme == "http" and host not in ("localhost", "127.0.0.1"):
+            return False
         if allowed_hosts:
             allowed = [h.lower().strip() for h in allowed_hosts]
-            return parsed.hostname.lower().strip() in allowed
+            return host in allowed
         return False
     except Exception:
         return False

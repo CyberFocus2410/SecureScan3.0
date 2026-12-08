@@ -1,0 +1,50 @@
+{
+  "gate": "02.6b",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "provider & OIDC auth tests",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_multi_provider_auth.py backend/tests/integration/test_oidc_authentication.py -q -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 23.1,
+      "output_sha256": "a1dcc25653111da53f1754be179eb6065c90d9e578f6b737c7853aa89441c2bb",
+      "output_tail": "...........                                                              [100%]\n11 passed in 18.79s"
+    },
+    {
+      "name": "session & CSRF regressions",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_session_lifecycle.py -q -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 19.1,
+      "output_sha256": "98bd5fa33e1676e50923f443b8794321fb0ffaf0be826e58b6710fca32b7ec18",
+      "output_tail": "..........                                                               [100%]\n10 passed in 15.74s"
+    },
+    {
+      "name": "tenant isolation & RBAC",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_tenant_isolation.py backend/tests/integration/test_rbac_authorization.py -q -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 31.8,
+      "output_sha256": "5f9ec8f89c47dd0c65b995df98b85380f85ff56ea9b8047eb5db4747c37f96af",
+      "output_tail": "................                                                         [100%]\n16 passed in 28.71s"
+    },
+    {
+      "name": "frontend e2e (playwright)",
+      "cmd": "cd frontend && npx.cmd playwright test",
+      "exit": 0,
+      "passed": true,
+      "secs": 83.4,
+      "output_sha256": "49cf4c5cd49f105f120099ad86e32691053a8d08c91e90e4c6db67009ebe88af",
+      "output_tail": "[WebServer] INFO  [alembic.runtime.migration] Running upgrade 007_audit_target_fk -> 008_evidence_indexes, Create evidence lookup indexes already modeled by the ORM.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 008_evidence_indexes -> 009_sbom_component_scope, Preserve validated component scope and installation depth.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 009_sbom_component_scope -> 010_platform_foundation, Add multi-tenant identity, organization, and project foundation tables.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 010_platform_foundation -> 011_oidc_auth_transactions, Add OIDC authorization transaction persistence table.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 011_oidc_auth_transactions -> 012_authenticated_sessions, Add centralized authenticated sessions and session audit event tables.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 012_authenticated_sessions -> 013_authorization_foundation, Add authorization audit events table for RBAC and role-change tracking.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 013_authorization_foundation -> 014_resource_tenant_isolation, Add nullable tenant/project ownership columns and composite FKs to top-level resources.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 014_resource_tenant_isolation -> 015_universal_evidence_engine, Add Universal Evidence Engine tables (artifacts, hash chain, canonical findings, history, links).\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 015_universal_evidence_engine -> 016_repo_intelligence_atlas, Add Repository Intelligence & Atlas tables (atlas_nodes, atlas_edges).\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 016_repo_intelligence_atlas -> 017_audit1_persistence_tables, Add tenant-scoped persistence tables for WO-06, 12, 13, 14, 15, 16 (AUDIT 1).\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 017_audit1_persistence_tables -> 018_multi_provider_auth, Extend oidc_auth_transactions for multi-provider login & account-linking (TASK 09/14).\n[WebServer] INFO:     Started server process [28424]\n[WebServer] INFO:     Waiting for application startup.\n[WebServer] INFO:     Application startup complete.\n[WebServer] INFO:     Uvicorn running on http://127.0.0.1:18000 (Press CTRL+C to quit)"
+    }
+  ],
+  "git": "b029118a2ef5fbeca018900962579518a5f0bb36",
+  "ts": "2026-12-08T16:17:53+0530",
+  "prev_digest": "",
+  "digest": "c66cfabc47d596a6bac9b01866b0c883f7fd0370c1e8792def2e84e759a9ba76"
+}

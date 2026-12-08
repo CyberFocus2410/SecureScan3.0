@@ -1,6 +1,5 @@
 """Fix Pack Generator: Human Checklists, Unified Diffs, Agent-Ready Prompts, and Verification Commands (Step 12)."""
 from dataclasses import dataclass, field
-import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -45,7 +44,7 @@ class ScanFixPack:
 
     def to_markdown(self) -> str:
         lines = [
-            f"# SecureScan 2.0 — Remediation Fix Pack",
+            "# SecureScan 3.0 — Remediation Fix Pack",
             f"**Scan ID:** `{self.scan_id}`  ",
             f"**Target:** `{self.target}`  ",
             f"**Total Fix Artifacts:** {self.total_fixes}  \n",
@@ -64,7 +63,7 @@ class ScanFixPack:
             lines.extend([
                 "\n### 2. Suggested Patch (Unified Diff)",
                 "```diff",
-                art.suggested_diff,
+                art.suggested_diff.rstrip("\n"),
                 "```",
                 "\n### 3. Agent-Ready Instruction Prompt (Copy-Paste to Coding Agent)",
                 "```text",
@@ -78,49 +77,189 @@ class ScanFixPack:
         return "\n".join(lines)
 
 
+def _is_non_actionable_finding(finding: Dict[str, Any]) -> bool:
+    """Return True for PASS / informational / non-file records that need no remediation."""
+    rule_id = str(finding.get("rule_id") or "").strip().lower()
+    title = str(finding.get("title") or "").strip().upper()
+    evidence_state = str(finding.get("evidence_state") or "").strip().lower()
+    file_path = str(finding.get("file_path") or "").strip()
+
+    if rule_id.startswith("pass-") or title.startswith("PASS:") or evidence_state == "pass":
+        return True
+    if file_path in ("", "."):
+        return True
+    return False
+
+
+def _read_context_lines(file_path: str, line: int, repo_root: Optional[Path]) -> Optional[List[str]]:
+    """Safely read up to 3 lines centered at `line` from `repo_root / file_path`."""
+    if repo_root is None:
+        return None
+    try:
+        root_resolved = repo_root.resolve()
+        candidate = (root_resolved / file_path).resolve()
+        candidate.relative_to(root_resolved)
+        if not candidate.is_file():
+            return None
+        all_lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not all_lines:
+            return None
+        idx = max(0, min(line - 1, len(all_lines) - 1))
+        start = max(0, idx - 1)
+        end = min(len(all_lines), idx + 2)
+        return all_lines[start:end]
+    except Exception:
+        return None
+
+
+def _rule_guidance(rule_id: str, title: str, file_path: str, finding: Dict[str, Any]) -> tuple[str, str, int, List[str]]:
+    """Return (patch_comment_or_example, verification_cmd, effort_mins, extra_checklist_steps)."""
+    rl = rule_id.lower()
+    stem = Path(file_path).stem
+
+    if any(k in rl for k in ("secret", "key", "password", "databaseuri", "gitleaks", "trufflehog")):
+        verif = "gitleaks detect --source . --verbose"
+        effort = 20
+        replacement = "# Load secret/URI from environment variable (e.g. os.environ['SECRET'] or ${VAR})"
+        steps = [
+            f"Verify whether `{file_path}` contains a real credential or a development-only placeholder/documentation example.",
+            "Replace any hardcoded credential or connection string with an environment variable reference and rotate exposed secrets.",
+        ]
+    elif "pagination" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 15
+        replacement = "limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)  # Enforce bounded pagination"
+        steps = [
+            "Add bounded `limit` (e.g. `ge=1, le=500`) and `offset` (`ge=0`) query parameters to the endpoint.",
+            "Apply `.offset(offset).limit(limit)` to the database query before `.all()`.",
+        ]
+    elif "bola" in rl or "idor" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 20
+        replacement = "# Enforce central tenant/object authorization (require_org_permission / authorize_*_access) before access"
+        steps = [
+            "Verify central RBAC/tenant ownership check (`authorize_*_access` or `require_org_permission`) runs before reading/mutating the resource.",
+            "Add a negative cross-tenant authorization test confirming 403/404 for unauthorized callers.",
+        ]
+    elif "dto" in rl or "sensitive-exposure" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 15
+        replacement = "# Restrict response schema fields to non-sensitive public attributes and set Cache-Control: no-store"
+        steps = [
+            "Confirm the Pydantic response DTO excludes tokens, password hashes, and internal secrets.",
+            "Ensure sensitive endpoints set `Cache-Control: no-store`.",
+        ]
+    elif "llm" in rl or "prompt-injection" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 30
+        replacement = "# Wrap untrusted content in explicit XML/fence delimiters and validate model output with Pydantic"
+        steps = [
+            "Separate system instructions from untrusted repository/user text using explicit delimiters.",
+            "Validate structured LLM outputs with Pydantic and reject unexpected tool/scope requests.",
+        ]
+    elif "sql" in rl or "sqli" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else "pytest -k sql"
+        effort = 30
+        replacement = "# Use parameterized queries / SQLAlchemy bindparams instead of string interpolation"
+        steps = [
+            "Replace dynamic string formatting in SQL with parameterized bind variables (`:param`).",
+            "Confirm untrusted input cannot alter SQL syntax or identifiers.",
+        ]
+    elif "ssrf" in rl:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 25
+        replacement = "# Validate URL scheme (https), exact host allowlist, and block private/loopback/metadata IP ranges"
+        steps = [
+            "Enforce HTTPS-only scheme, exact allowlisted hostnames, and DNS-rebinding/private-IP checks.",
+        ]
+    elif file_path.endswith((".tf", ".tfvars")) or "iac" in rl:
+        verif = f"trivy config {file_path}"
+        effort = 20
+        replacement = "# Restrict ingress/public ACLs to private/least-privilege defaults"
+        steps = [
+            "Apply least-privilege network/IAM/ACL settings in the IaC resource definition.",
+        ]
+    elif file_path.endswith((".yaml", ".yml")):
+        verif = "docker compose config -q" if "compose" in stem.lower() else f"yamllint {file_path}"
+        effort = 15
+        replacement = "# Parameterize sensitive values via ${ENV_VAR} and enforce least-privilege runtime settings"
+        steps = [
+            "Replace literal secrets/URIs with `${ENV_VAR}` substitutions and validate compose/YAML syntax.",
+        ]
+    else:
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 15
+        replacement = finding.get("technical_fix") or finding.get("how_to_fix") or f"# Remediate {title} ({rule_id})"
+        steps = [
+            "Apply the recommended control or parameterization for this rule.",
+        ]
+
+    return str(replacement).strip(), verif, effort, steps
+
+
 class FixPackGenerator:
     """Generates standardized fix packs containing human checklists, diffs, agent prompts, and test commands."""
 
     @classmethod
-    def generate_finding_fix(cls, finding: Dict[str, Any]) -> FindingFixArtifact:
+    def generate_finding_fix(
+        cls,
+        finding: Dict[str, Any],
+        *,
+        repo_root: Optional[Path] = None,
+    ) -> FindingFixArtifact:
         fid = str(finding.get("id", "finding-1"))
-        rule_id = finding.get("rule_id", "security-issue")
-        title = finding.get("title", "Security Issue")
-        file_path = finding.get("file_path", "app/main.py")
+        rule_id = str(finding.get("rule_id") or "security-issue")
+        title = str(finding.get("title") or "Security Issue")
+        file_path = str(finding.get("file_path") or "app/main.py")
         line = int(finding.get("start_line", 1) or 1)
 
+        replacement, verif_cmd, effort, rule_steps = _rule_guidance(rule_id, title, file_path, finding)
+
         checklist = [
-            f"Open file `{file_path}` at line {line}.",
-            "Inspect untrusted user inputs or configuration values.",
-            "Apply input validation or parameterization according to the suggested diff.",
-            "Execute the verification command to confirm the vulnerability is resolved without regressions."
+            f"Open `{file_path}` around line {line}.",
+            *rule_steps,
+            "Execute the verification command to confirm the vulnerability is resolved without regressions.",
         ]
 
-        # Generate realistic unified diff
-        diff = (
-            f"--- a/{file_path}\n"
-            f"+++ b/{file_path}\n"
-            f"@@ -{max(1, line-1)},3 +{max(1, line-1)},3 @@\n"
-            f"-    # Vulnerable implementation: direct concatenation or missing validation\n"
-            f"+    # Secure implementation: parameterized, validated, and bounded\n"
-        )
+        context_lines = _read_context_lines(file_path, line, repo_root)
+        hunk_start = max(1, line - 1)
+        if context_lines:
+            diff_lines = [
+                f"--- a/{file_path}",
+                f"+++ b/{file_path}",
+                f"@@ -{hunk_start},{len(context_lines)} +{hunk_start},{len(context_lines) + 1} @@",
+            ]
+            for ctx in context_lines:
+                diff_lines.append(f" {ctx}")
+            diff_lines.append(f"+{replacement}")
+            diff = "\n".join(diff_lines) + "\n"
+        else:
+            snippet = str(finding.get("snippet") or "").strip()
+            snippet_lines = [ln for ln in snippet.splitlines() if ln.strip()] if snippet else []
+            if snippet_lines:
+                old_block = "\n".join(f"-{ln}" for ln in snippet_lines[:4])
+                diff = (
+                    f"--- a/{file_path}\n"
+                    f"+++ b/{file_path}\n"
+                    f"@@ -{hunk_start},{len(snippet_lines[:4])} +{hunk_start},1 @@\n"
+                    f"{old_block}\n"
+                    f"+{replacement}\n"
+                )
+            else:
+                diff = (
+                    f"--- a/{file_path}\n"
+                    f"+++ b/{file_path}\n"
+                    f"@@ -{hunk_start},1 +{hunk_start},1 @@\n"
+                    f"-# Flagged at {file_path}:{line} ({rule_id})\n"
+                    f"+{replacement}\n"
+                )
 
         agent_prompt = (
             f"You are a senior security engineer. In repository file '{file_path}' around line {line}, "
-            f"resolve the security vulnerability '{title}' ({rule_id}). "
-            f"Ensure all inputs are properly parameterized and validated. Do NOT introduce any functional regressions or breaking API changes. "
-            f"Run tests afterward to verify stability."
+            f"inspect and resolve '{title}' ({rule_id}). "
+            f"First verify whether this is a true positive or an intentional pattern/test fixture; "
+            f"if actionable, apply a minimal, regression-free fix and run `{verif_cmd}` to verify."
         )
-
-        verif_cmd = f"pytest tests -k {Path(file_path).stem}" if file_path.endswith(".py") else f"npm test -- {Path(file_path).stem}"
-
-        effort = 15
-        if "sql" in rule_id.lower() or "injection" in rule_id.lower():
-            effort = 30
-            verif_cmd = "pytest tests -k sql"
-        elif "secret" in rule_id.lower() or "key" in rule_id.lower():
-            effort = 20
-            verif_cmd = "gitleaks detect --source . --verbose"
 
         return FindingFixArtifact(
             finding_id=fid,
@@ -136,8 +275,16 @@ class FixPackGenerator:
         )
 
     @classmethod
-    def generate_scan_fix_pack(cls, scan_id: str, target: str, findings: List[Dict[str, Any]]) -> ScanFixPack:
-        artifacts = [cls.generate_finding_fix(f) for f in findings]
+    def generate_scan_fix_pack(
+        cls,
+        scan_id: str,
+        target: str,
+        findings: List[Dict[str, Any]],
+        *,
+        repo_root: Optional[Path] = None,
+    ) -> ScanFixPack:
+        actionable = [f for f in findings if not _is_non_actionable_finding(f)]
+        artifacts = [cls.generate_finding_fix(f, repo_root=repo_root) for f in actionable]
         return ScanFixPack(
             scan_id=scan_id,
             target=target,

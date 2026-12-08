@@ -1,22 +1,20 @@
 {
   "gate": "baseline",
-  "ok": false,
+  "ok": true,
   "exit": 0,
   "counts": {
-    "passed": 875,
+    "passed": 881,
     "failed": 0,
-    "skipped": 24,
+    "skipped": 22,
     "deselected": 0,
     "xfailed": 0,
     "xpassed": 0,
     "errors": 0,
     "warnings": 0
   },
-  "problems": [
-    "working tree not clean:\nM planning/evidence/baseline.json"
-  ],
-  "output_sha256": "9379db35c888d306597d082e899fa9f5a7e48cb05fc2e1a724865e24ff1151ee",
-  "git": "8d5cc6313da6f26a153a37e24b18fc398a84a67f",
-  "secs": 228.8,
-  "ts": "2026-12-08T14:38:53+0530"
+  "problems": [],
+  "output_sha256": "e2a7b4d977c7bc54f88958d9f55d96a4a32f03a2986bf0300f45d3140008fdf3",
+  "git": "91b1c9be9e18cd3a64f5c83abcfd9d033728971f",
+  "secs": 597.9,
+  "ts": "2026-12-08T17:15:29+0530"
 }

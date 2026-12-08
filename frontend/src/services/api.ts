@@ -99,8 +99,12 @@ export async function completeProviderCallback(
   providerId: string,
   code: string,
   state: string,
+  iss?: string | null,
 ): Promise<OidcCallbackResponse> {
   const params = new URLSearchParams({ code, state });
+  if (iss) {
+    params.set('iss', iss);
+  }
   const res = await secureRequest<OidcCallbackResponse>(
     `/auth/${encodeURIComponent(providerId)}/callback?${params.toString()}`,
   );
@@ -154,6 +158,14 @@ export async function renewSession(): Promise<{ session: SessionStatus; csrf_tok
   });
   setInMemoryCsrfToken(res.csrf_token);
   return res;
+}
+
+export async function refreshCsrfToken(): Promise<string> {
+  const res = await secureRequest<{ csrf_token: string }>('/auth/csrf/refresh', {
+    method: 'POST',
+  });
+  setInMemoryCsrfToken(res.csrf_token);
+  return res.csrf_token;
 }
 
 export async function logoutSession(): Promise<{ revoked_count: number }> {
@@ -306,16 +318,30 @@ export async function submitRepository(
   });
 }
 
-export async function uploadRepositoryArchive(file: File, projectName?: string): Promise<Repository> {
+export async function uploadRepositoryArchive(
+  file: File,
+  projectName?: string,
+  organizationId?: string,
+  projectId?: string
+): Promise<Repository> {
   const formData = new FormData();
   formData.append('file', file);
   if (projectName) formData.append('project_name', projectName);
+  if (organizationId) formData.append('organization_id', organizationId);
+  if (projectId) formData.append('project_id', projectId);
   return secureRequest<Repository>('/repositories/upload', { method: 'POST', body: formData });
 }
 
-export async function uploadRepositoryFolder(files: File[], projectName?: string): Promise<Repository> {
+export async function uploadRepositoryFolder(
+  files: File[],
+  projectName?: string,
+  organizationId?: string,
+  projectId?: string
+): Promise<Repository> {
   const formData = new FormData();
   if (projectName) formData.append('project_name', projectName);
+  if (organizationId) formData.append('organization_id', organizationId);
+  if (projectId) formData.append('project_id', projectId);
   for (const file of files) {
     const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     formData.append('files', file);

@@ -85,6 +85,10 @@ class JwksCache:
         for idx, jwk_dict in enumerate(raw_keys[:32]):
             if not isinstance(jwk_dict, dict):
                 continue
+            if jwk_dict.get("kty") not in ("RSA", "EC", "OKP"):
+                continue
+            if jwk_dict.get("use") not in (None, "sig"):
+                continue
             try:
                 jwk_obj = PyJWK.from_dict(jwk_dict)
             except Exception:
@@ -210,6 +214,6 @@ def verify_id_token(
         iat=int(claims["iat"]),
         nonce=token_nonce,
         email=email,
-        email_verified=bool(claims.get("email_verified", False)),
+        email_verified=claims.get("email_verified") is True,
         name=str(claims["name"]).strip() if isinstance(claims.get("name"), str) else None,
     )

@@ -1,6 +1,6 @@
 """Security API routes: controls evaluation, coverage ratio, and remediations."""
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Header, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, status
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal
@@ -24,6 +24,8 @@ router = APIRouter(tags=["Security Controls"])
 @router.get("/audits/{audit_id}/security/controls", response_model=list[ControlResult])
 def get_security_controls(
     audit_id: UUID,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -33,7 +35,7 @@ def get_security_controls(
     controls = db.query(ControlResultModel).filter(
         ControlResultModel.audit_id == str(audit_id),
         ControlResultModel.domain == "SECURITY"
-    ).all()
+    ).offset(offset).limit(limit).all()
 
     bundle = get_policy_bundle()
     ctrl_meta = {c.id: c.title for c in bundle.security_controls.controls}
@@ -109,6 +111,8 @@ def get_security_coverage(
 @router.get("/audits/{audit_id}/remediations", response_model=list[RemediationAction])
 def get_remediations(
     audit_id: UUID,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -117,7 +121,7 @@ def get_remediations(
 
     remediations = db.query(RemediationActionModel).filter(
         RemediationActionModel.audit_id == str(audit_id)
-    ).all()
+    ).offset(offset).limit(limit).all()
 
     return [
         RemediationAction(

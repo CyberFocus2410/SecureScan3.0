@@ -40,7 +40,7 @@ services:
     container_name: securescan-api
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
       AS_OF_DATE: "2026-11-14"
@@ -64,7 +64,7 @@ services:
     container_name: securescan-worker
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://securescan:securescan_secret@postgres:5432/securescan
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       AS_OF_DATE: "2026-11-14"
     depends_on:
@@ -85,7 +85,7 @@ services:
       - api
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0.7
+    image: quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81
     container_name: securescan-keycloak
     profiles:
       - auth

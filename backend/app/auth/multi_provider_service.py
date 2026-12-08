@@ -175,6 +175,9 @@ def complete_provider_callback(
     code: str,
     state: str,
     client_binding_token: str | None,
+    current_user_id: str | None = None,
+    recent_auth_ok: bool = False,
+    callback_iss: str | None = None,
     jwks_cache: JwksCache = _DEFAULT_JWKS_CACHE,
     transport: httpx.BaseTransport | None = None,
     user_agent: str | None = None,
@@ -198,37 +201,63 @@ def complete_provider_callback(
     if tx is None:
         raise MultiProviderAuthError("Invalid or unknown authentication state.")
 
-    # Prevent provider mix-up attacks: transaction provider MUST match callback provider
-    if tx.provider_name != adapter.provider_id.value:
-        tx.status = "FAILED"
-        tx.consumed_at = datetime.utcnow()
-        db.commit()
-        raise MultiProviderAuthError("Provider mix-up rejected: callback provider does not match transaction.")
-
     if tx.status != "PENDING":
         raise MultiProviderAuthError("Authentication transaction has already been consumed.")
 
     now = datetime.utcnow()
+    # Prevent provider mix-up attacks: transaction provider MUST match callback provider
+    if tx.provider_name != adapter.provider_id.value:
+        db.query(OidcAuthTransactionModel).filter(
+            OidcAuthTransactionModel.id == tx.id,
+            OidcAuthTransactionModel.status == "PENDING",
+        ).update({"status": "FAILED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
+        db.commit()
+        raise MultiProviderAuthError("Provider mix-up rejected: callback provider does not match transaction.")
+
+    # RFC 9207: verify iss query param if supplied by the authorization server
+    if callback_iss is not None and callback_iss.strip().rstrip("/") != tx.issuer.rstrip("/"):
+        db.query(OidcAuthTransactionModel).filter(
+            OidcAuthTransactionModel.id == tx.id,
+            OidcAuthTransactionModel.status == "PENDING",
+        ).update({"status": "FAILED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
+        db.commit()
+        raise MultiProviderAuthError("Provider mix-up rejected: callback 'iss' parameter mismatch.")
+
     if tx.expires_at <= now:
-        tx.status = "EXPIRED"
-        tx.consumed_at = now
+        db.query(OidcAuthTransactionModel).filter(
+            OidcAuthTransactionModel.id == tx.id,
+            OidcAuthTransactionModel.status == "PENDING",
+        ).update({"status": "EXPIRED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
         db.commit()
         raise MultiProviderAuthError("Authentication transaction has expired.")
 
     if not hmac.compare_digest(tx.client_binding_hash, _sha256_hex(client_binding_token)):
-        tx.status = "FAILED"
-        tx.consumed_at = now
+        db.query(OidcAuthTransactionModel).filter(
+            OidcAuthTransactionModel.id == tx.id,
+            OidcAuthTransactionModel.status == "PENDING",
+        ).update({"status": "FAILED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
         db.commit()
         raise MultiProviderAuthError("Browser binding mismatch.")
 
-    # Atomically consume transaction BEFORE network exchange to prevent replay races
+    if tx.intent == "link":
+        if (
+            not current_user_id
+            or not tx.linking_user_id
+            or not hmac.compare_digest(current_user_id, tx.linking_user_id)
+        ):
+            raise MultiProviderAuthError("Active authenticated session for the linking user is required.")
+        if not recent_auth_ok:
+            raise MultiProviderAuthError("Recent authentication required to complete account linking.")
+
+    pkce_verifier = tx.pkce_verifier
+    # Atomically consume transaction BEFORE network exchange and scrub pkce_verifier
     updated = (
         db.query(OidcAuthTransactionModel)
         .filter(
             OidcAuthTransactionModel.id == tx.id,
             OidcAuthTransactionModel.status == "PENDING",
         )
-        .update({"status": "CONSUMED", "consumed_at": now})
+        .update({"status": "CONSUMED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
     )
     db.commit()
     if updated != 1:
@@ -238,7 +267,7 @@ def complete_provider_callback(
         verified: VerifiedExternalIdentity = adapter.exchange_and_verify(
             settings,
             code=code,
-            code_verifier=tx.pkce_verifier,
+            code_verifier=pkce_verifier,
             expected_nonce_hash=tx.nonce_hash,
             redirect_uri=tx.redirect_uri,
             jwks_cache=jwks_cache,
@@ -326,7 +355,8 @@ def complete_provider_callback(
                 )
                 is_new_user = True
             except FoundationConflictError:
-                # Concurrent sign-in race: re-fetch existing identity cleanly
+                # Concurrent sign-in race: rollback orphan nested UserModel and re-fetch winner
+                db.rollback()
                 raced_user = get_user_by_external_identity(db, issuer=verified.issuer, subject=verified.subject)
                 if raced_user is None or raced_user.status != "ACTIVE":
                     raise MultiProviderAuthError("Concurrent sign-in conflict; user unavailable.")
@@ -363,6 +393,15 @@ def complete_provider_callback(
 
 def unlink_user_identity(db: Session, *, user_id: str, identity_id: str) -> None:
     """Remove a linked external identity while ensuring at least one usable identity remains."""
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    if dialect == "sqlite":
+        db.rollback()
+        db.query(UserModel).filter(UserModel.id == user_id).update(
+            {"updated_at": datetime.utcnow()}, synchronize_session=False
+        )
+    else:
+        db.query(UserModel).filter(UserModel.id == user_id).with_for_update().first()
+
     identities = (
         db.query(ExternalIdentityModel)
         .filter(ExternalIdentityModel.user_id == user_id)
@@ -370,8 +409,10 @@ def unlink_user_identity(db: Session, *, user_id: str, identity_id: str) -> None
     )
     target = next((i for i in identities if i.id == identity_id), None)
     if target is None:
+        db.rollback()
         raise MultiProviderAuthError("Linked identity not found.")
     if len(identities) <= 1:
+        db.rollback()
         raise MultiProviderAuthError("Cannot unlink your final authentication method.")
     _record_identity_audit(
         db,
@@ -382,4 +423,13 @@ def unlink_user_identity(db: Session, *, user_id: str, identity_id: str) -> None
         subject=target.subject,
     )
     db.delete(target)
+    db.flush()
+    remaining = (
+        db.query(ExternalIdentityModel)
+        .filter(ExternalIdentityModel.user_id == user_id)
+        .count()
+    )
+    if remaining < 1:
+        db.rollback()
+        raise MultiProviderAuthError("Cannot unlink your final authentication method.")
     db.commit()

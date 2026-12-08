@@ -1,7 +1,7 @@
 """Repository submission, local upload, and discovery endpoints."""
 import shutil
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -30,6 +30,8 @@ router = APIRouter(prefix="/repositories", tags=["Repositories"])
 def list_repositories(
     organization_id: str | None = None,
     project_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
@@ -55,7 +57,7 @@ def list_repositories(
         q = db.query(RepositoryModel).filter(RepositoryModel.organization_id == organization_id)
         if project_id:
             q = q.filter(RepositoryModel.project_id == project_id)
-        return q.order_by(RepositoryModel.created_at.desc()).all()
+        return q.order_by(RepositoryModel.created_at.desc()).offset(offset).limit(limit).all()
 
     return (
         db.query(RepositoryModel)
@@ -65,6 +67,8 @@ def list_repositories(
             RepositoryAccessModel.session_id == session_id,
         )
         .order_by(RepositoryModel.created_at.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
@@ -177,6 +181,31 @@ async def upload_repository(
         relative_paths = [str(p) for p in form.getlist("relative_paths")]
         raw_project_name = form.get("project_name")
         project_name = str(raw_project_name) if raw_project_name else None
+        raw_org_id = form.get("organization_id")
+        raw_proj_id = form.get("project_id")
+        organization_id = str(raw_org_id) if raw_org_id else None
+        project_id = str(raw_proj_id) if raw_proj_id else None
+
+        if principal is not None:
+            if not organization_id or not project_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="organization_id and project_id are required for authenticated repository upload.",
+                )
+            try:
+                require_authorized(
+                    db,
+                    AuthorizationRequest(
+                        principal=principal,
+                        permission=Permission.REPOSITORY_INGEST,
+                        organization_id=organization_id,
+                        project_id=project_id,
+                        resource_type="repository",
+                    ),
+                    not_found_on_deny=True,
+                )
+            except AuthorizationDeniedError as exc:
+                raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
 
         has_single = single_file is not None and hasattr(single_file, "read")
         if not has_single and not multi_files:
@@ -224,6 +253,8 @@ async def upload_repository(
 
     new_repo = RepositoryModel(
         id=repo_id,
+        organization_id=organization_id,
+        project_id=project_id,
         github_owner="local-upload",
         github_repo=safe_name,
         canonical_url=f"upload://local/{repo_id}/{safe_name}",
@@ -233,8 +264,9 @@ async def upload_repository(
         detected_frameworks=meta["frameworks"],
     )
     db.add(new_repo)
-    db.flush()
-    db.add(RepositoryAccessModel(repository_id=new_repo.id, session_id=session_id))
+    if principal is None:
+        db.flush()
+        db.add(RepositoryAccessModel(repository_id=new_repo.id, session_id=session_id))
     db.commit()
     db.refresh(new_repo)
     return new_repo

@@ -7,9 +7,11 @@ import {
   completeProviderCallback,
   fetchCurrentPrincipal,
   fetchCurrentSession,
+  getInMemoryCsrfToken,
   initiateOidcLogin,
   initiateProviderLogin,
   logoutSession,
+  refreshCsrfToken,
   registerUnauthorizedHandler,
   renewSession,
 } from '../services/api';
@@ -26,7 +28,7 @@ interface AuthContextValue {
   startOidcLogin: () => Promise<void>;
   startProviderLogin: (providerId: string) => Promise<void>;
   handleOidcCallback: (code: string, state: string) => Promise<void>;
-  handleProviderCallback: (providerId: string | undefined, code: string, state: string) => Promise<string>;
+  handleProviderCallback: (providerId: string | undefined, code: string, state: string, iss?: string | null) => Promise<string>;
   renewCurrentSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -76,6 +78,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!me.is_active || sess.status !== 'ACTIVE') {
         clearAuthState();
         return;
+      }
+      if (!getInMemoryCsrfToken()) {
+        await refreshCsrfToken();
       }
       setPrincipal(me);
       setSession(sess);
@@ -129,12 +134,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [clearAuthState, refreshAuth]);
 
   const handleProviderCallback = useCallback(
-    async (providerId: string | undefined, code: string, state: string): Promise<string> => {
+    async (providerId: string | undefined, code: string, state: string, iss?: string | null): Promise<string> => {
       setStatus('loading');
       setError(null);
       try {
         const res = providerId
-          ? await completeProviderCallback(providerId, code, state)
+          ? await completeProviderCallback(providerId, code, state, iss)
           : await completeOidcCallback(code, state);
         setPrincipal(res.principal);
         setStatus('authenticated');
