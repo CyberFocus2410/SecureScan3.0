@@ -556,3 +556,25 @@ class ModelGateway:
                 payload={"task_id": validated_input.task_id, "error": str(exc)},
             )
             raise ModelOutputValidationError(str(exc)) from exc
+
+
+def get_configured_llm_backend() -> ModelBackend:
+    """Return OpenAICompatibleBackend when SWARM_LLM_PROVIDER is configured, else MockModelBackend."""
+    from app.core.config import settings
+
+    provider = (getattr(settings, "SWARM_LLM_PROVIDER", "mock") or "mock").strip().lower()
+    if provider == "mock":
+        return MockModelBackend()
+
+    base_url = getattr(settings, "SWARM_LLM_BASE_URL", None)
+    if not base_url and provider == "ollama":
+        base_url = "http://127.0.0.1:11434/v1"
+    if not base_url:
+        return MockModelBackend()
+
+    api_key = getattr(settings, "SWARM_LLM_API_KEY", None)
+    return OpenAICompatibleBackend(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+    )

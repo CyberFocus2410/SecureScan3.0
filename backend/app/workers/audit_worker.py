@@ -166,7 +166,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 denial = "Tenant or project worker ownership validation failed."
         if denial is None and execution_capabilities()["static"] != "AVAILABLE":
             denial = UNAVAILABLE_MESSAGE
-        elif denial is None and (audit.target_id or "DAST" in (audit.scopes or [])):
+        elif denial is None and (audit.target_id or "DAST" in (audit.scopes or [])) and execution_capabilities()["dynamic"] != "AVAILABLE":
             denial = "Dynamic assessment is unavailable."
         elif denial is None and audit.organization_id is None and not db.get(RepositoryAccessModel, (audit.repository_id, audit.session_id)):
             denial = "Assessment authorization is unavailable."
@@ -371,6 +371,99 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         except Exception:
             db.rollback()
             _record_component(db, audit_id, "sbom", "FAILED")
+
+        # 3b. OPTIONAL DYNAMIC (DAST) & RUNTIME DATABASE SCANNERS (capability-gated)
+        if audit.target_id and execution_capabilities().get("dynamic") == "AVAILABLE":
+            from app.models.models import TargetModel
+            from app.dast.pipeline import DastPipeline
+            target_obj = db.get(TargetModel, audit.target_id)
+            target_url = getattr(target_obj, "url", None) or getattr(target_obj, "primary_url", None) if target_obj else None
+            if target_url:
+                try:
+                    dast_res = DastPipeline.run_scan(target_url=target_url, target_id=audit.target_id, db=db)
+                    for df in dast_res.findings:
+                        db.add(FindingModel(
+                            id=str(uuid.uuid4()),
+                            audit_id=audit_id,
+                            fingerprint=str(df.get("fingerprint") or uuid.uuid4().hex[:16]),
+                            scanner_name="dast_zap",
+                            scanner_version="2.15.0",
+                            rule_id=str(df.get("rule_id") or "dast-finding"),
+                            category=str(df.get("category") or "dast"),
+                            severity=str(df.get("severity") or "MEDIUM"),
+                            confidence=str(df.get("confidence") or "POTENTIAL"),
+                            title=str(df.get("title") or "DAST Finding")[:255],
+                            description=str(df.get("description") or ""),
+                            file_path=str(df.get("url") or target_url)[:1024],
+                            start_line=1,
+                            end_line=1,
+                            technical_fix=str(df.get("remediation") or "Apply runtime HTTP/TLS hardening."),
+                        ))
+                    db.add(ScannerRunModel(
+                        id=str(uuid.uuid4()),
+                        audit_id=audit_id,
+                        scanner="dast_zap",
+                        version="2.15.0",
+                        status="COMPLETED",
+                        duration_ms=int(dast_res.duration_seconds * 1000),
+                        findings_count=len(dast_res.findings),
+                    ))
+                    _record_component(db, audit_id, "dast", "COMPLETED")
+                except Exception as exc:
+                    db.add(ScannerRunModel(
+                        id=str(uuid.uuid4()),
+                        audit_id=audit_id,
+                        scanner="dast_zap",
+                        version="2.15.0",
+                        status="FAILED",
+                        duration_ms=0,
+                        findings_count=0,
+                        error_code=type(exc).__name__,
+                    ))
+                    _record_component(db, audit_id, "dast", "FAILED")
+
+        if audit.target_id and execution_capabilities().get("runtime_database") == "AVAILABLE":
+            from app.scanners.database_runtime import DatabaseRuntimeScanner
+            try:
+                rt_res = DatabaseRuntimeScanner(db).execute_runtime_scan(audit.target_id)
+                rt_findings = rt_res.get("findings") or []
+                for rf in rt_findings:
+                    db.add(FindingModel(
+                        id=str(uuid.uuid4()),
+                        audit_id=audit_id,
+                        fingerprint=str(getattr(rf, "fingerprint", None) or uuid.uuid4().hex[:16]),
+                        scanner_name="database_runtime",
+                        scanner_version=DatabaseRuntimeScanner.VERSION,
+                        rule_id=str(getattr(rf, "rule_id", "db-runtime")),
+                        category=str(getattr(rf, "category", "database")),
+                        severity=str(getattr(getattr(rf, "severity", None), "value", getattr(rf, "severity", "HIGH"))),
+                        confidence=str(getattr(getattr(rf, "confidence", None), "value", getattr(rf, "confidence", "CONFIRMED"))),
+                        title=str(getattr(rf, "title", "Runtime Database Finding"))[:255],
+                        description=str(getattr(rf, "description", "")),
+                        file_path=str(getattr(rf, "file_path", "runtime:database"))[:1024],
+                        start_line=1,
+                        end_line=1,
+                    ))
+                db.add(ScannerRunModel(
+                    id=str(uuid.uuid4()),
+                    audit_id=audit_id,
+                    scanner="database_runtime",
+                    version=DatabaseRuntimeScanner.VERSION,
+                    status="COMPLETED",
+                    duration_ms=0,
+                    findings_count=len(rt_findings),
+                ))
+            except Exception as exc:
+                db.add(ScannerRunModel(
+                    id=str(uuid.uuid4()),
+                    audit_id=audit_id,
+                    scanner="database_runtime",
+                    version=DatabaseRuntimeScanner.VERSION,
+                    status="FAILED",
+                    duration_ms=0,
+                    findings_count=0,
+                    error_code=type(exc).__name__,
+                ))
 
         # 4. CONTROLS EVALUATION & REMEDIATION Stage (M3)
         log_audit_event(

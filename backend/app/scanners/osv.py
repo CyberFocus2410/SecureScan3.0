@@ -20,7 +20,7 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command
+from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 logger = logging.getLogger(__name__)
@@ -83,10 +83,12 @@ class OsvScannerAdapter(CybersecurityEngineAdapter):
         external_status = "UNAVAILABLE"
         exit_code = None
         cli_bin = find_cli_tool("osv-scanner")
-        if cli_bin:
+        in_docker = cli_bin is None and sandbox_tool_available("osv-scanner")
+        if cli_bin or in_docker:
             try:
                 exit_code, stdout, _, duration = execute_sandboxed_command(
-                    [cli_bin, "--format", "json", "-r", str(worktree_dir)], worktree_dir
+                    ["osv-scanner" if in_docker else cli_bin, "--format", "json", "-r", "/repo" if in_docker else str(worktree_dir)],
+                    worktree_dir,
                 )
                 if exit_code in (124, -9):
                     external_status = "TIMEOUT"

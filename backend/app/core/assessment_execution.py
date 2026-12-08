@@ -17,7 +17,7 @@ def execution_capabilities() -> dict[str, str]:
     return {
         "static": "AVAILABLE",
         "dynamic": "AVAILABLE" if settings.DAST_ENABLED else "UNAVAILABLE",
-        "runtime_database": "UNAVAILABLE",
+        "runtime_database": "AVAILABLE" if getattr(settings, "RUNTIME_DB_ENABLED", False) else "UNAVAILABLE",
     }
 
 

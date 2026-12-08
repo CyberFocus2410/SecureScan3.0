@@ -31,9 +31,18 @@ class Settings(BaseSettings):
     # Sandbox Isolation (Architecture §5, ADR-002)
     EXECUTION_ENABLED: bool = False
     DAST_ENABLED: bool = False
+    RUNTIME_DB_ENABLED: bool = False
     SANDBOX_BACKEND: str = "auto"
     SANDBOX_IMAGE: str = "securescan-012b-static:local"
     SANDBOX_ALLOW_HOSTED_SUBPROCESS: bool = False
+
+    # AI Swarm LLM & Remediation Integrations (opt-in)
+    SWARM_LLM_PROVIDER: str = "mock"
+    SWARM_LLM_BASE_URL: str | None = None
+    SWARM_LLM_MODEL: str = "llama3.1"
+    SWARM_LLM_API_KEY: str | None = None
+    LIVE_GITHUB_WRITES_ENABLED: bool = False
+    GITHUB_TOKEN: str | None = None
 
     # Security & CORS
     CORS_ORIGINS: list[str] = [
