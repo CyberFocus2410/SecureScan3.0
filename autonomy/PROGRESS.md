@@ -2,8 +2,8 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-16 (L7 Complete Frontend)
-- Last green SHA: 520cfc7       Evidence digest: 18678f2cac27
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-17 (Production Hardening) -> WO-18 -> F1..F3
+- Last green SHA: a6c16ab       Evidence digest: aa0e2556e584
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
@@ -36,7 +36,7 @@
 | 13 | Verified remediation | VERIFIED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
 | 14 | Continuous monitoring | VERIFIED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
 | 15 | Release gates | VERIFIED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
-| 16 | Complete frontend | NOT_STARTED | | | | |
+| 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
 | 17 | Production hardening | NOT_STARTED | | | | |
 | 18 | Controlled release package | NOT_STARTED | | | | |
 | F1 | Final adversarial sweep | NOT_STARTED | | | | |
@@ -58,7 +58,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Complete WO-16 (Complete 25-page frontend + Playwright/axe e2e), then WO-17 (Production hardening), WO-18 (Release package), and F1-F3.
+Execute WO-17 (Production hardening: THREAT_MODEL.md, backup/restore test, SBOM, licences, self-assessment), then WO-18 and F1-F3.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -78,3 +78,4 @@ Complete WO-16 (Complete 25-page frontend + Playwright/axe e2e), then WO-17 (Pro
 2026-12-07 | 14 | Sentinel continuous monitoring, default-deny enrollment, 8 §23 categories, reappearance reopening, Prom/OTel telemetry | 750 passed / 22 deferred / 0 warnings | 8823ccf (evidence: 3cdbf74bb24a)
 2026-12-07 | 10 | Performance & resilience (E17-E20), hard load caps, instant cancellation on ThreadingHTTPServer, CircuitBreaker | 840 passed / 22 deferred / 0 warnings | cfea81a (evidence: 99931ab8fa78)
 2026-12-07 | 15 | Gateway release gates (4 decisions, anti-averaging), YAML/JSON policy-as-code, SARIF/CycloneDX/SPDX/JSON/PDF exports, securescan ci CLI | 858 passed / 22 deferred / 0 warnings | 520cfc7 (evidence: 18678f2cac27)
+2026-12-08 | 16 | Complete 25-page frontend, /api/v1/platform/* RBAC/CSRF endpoints, OpenAPI types, Playwright+axe full journey | 858 passed + 2 e2e / 22 deferred / 0 warnings | a6c16ab (evidence: aa0e2556e584)
