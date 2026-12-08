@@ -21,7 +21,7 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command
+from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 
@@ -118,20 +118,24 @@ class TruffleHogAdapter(CybersecurityEngineAdapter):
         start_time = time.time()
         findings: list[RawFinding] = []
         cli_bin = find_cli_tool("trufflehog")
-        has_cli = cli_bin is not None
+        in_docker = cli_bin is None and sandbox_tool_available("trufflehog")
+        has_cli = cli_bin is not None or in_docker
 
         external_status = "UNAVAILABLE"
         code = None
         if has_cli:
             cmd = [
-                cli_bin,
+                "trufflehog" if in_docker else cli_bin,
                 "filesystem",
-                str(worktree_dir),
+                "/repo" if in_docker else str(worktree_dir),
                 "--json",
                 "--no-update",
                 "--no-verification"
             ]
-            code, stdout, stderr, dur = execute_sandboxed_command(cmd, worktree_dir)
+            try:
+                code, stdout, stderr, dur = execute_sandboxed_command(cmd, worktree_dir)
+            except Exception:
+                code, stdout, stderr, dur = -1, "", "sandbox unavailable", 0
             if code == 0:
                 try:
                     cli_findings = self._parse_trufflehog_cli_json(stdout, worktree_dir)
@@ -339,12 +343,16 @@ class TruffleHogAdapter(CybersecurityEngineAdapter):
                 continue
             try:
                 item = json.loads(line)
+                if "DetectorName" not in item and "level" in item and "msg" in item:
+                    continue
                 detector_name = item.get("DetectorName")
                 if not isinstance(detector_name, str) or not detector_name:
                     raise ValueError("Missing detector identity")
                 raw_secret = item.get("Raw", "")
                 source_meta = item.get("SourceMetadata", {}).get("Data", {}).get("Filesystem", {})
                 file_path = source_meta.get("file", "unknown")
+                if isinstance(file_path, str) and file_path.startswith("/repo/"):
+                    file_path = file_path[len("/repo/"):]
                 line_no = source_meta.get("line", 1)
 
                 redacted_snippet = redact_evidence_text(raw_secret)

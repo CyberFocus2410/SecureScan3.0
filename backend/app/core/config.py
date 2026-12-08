@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     EXECUTION_ENABLED: bool = False
     DAST_ENABLED: bool = False
     SANDBOX_BACKEND: str = "auto"
+    SANDBOX_IMAGE: str = "securescan-012b-static:local"
     SANDBOX_ALLOW_HOSTED_SUBPROCESS: bool = False
 
     # Security & CORS

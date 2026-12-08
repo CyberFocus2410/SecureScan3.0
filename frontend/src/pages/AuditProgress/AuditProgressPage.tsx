@@ -155,8 +155,8 @@ export const AuditProgressPage: React.FC = () => {
           {scannerRuns.map((run) => (
             <div key={run.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="font-semibold text-xs sm:text-sm capitalize text-slate-900 dark:text-white truncate">{run.evidence_classification?.engine ?? 'Unknown engine'}</span>
-                <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version ?? 'Unknown version'}</span>
+                <span className="font-semibold text-xs sm:text-sm capitalize text-slate-900 dark:text-white truncate">{run.evidence_classification?.engine || run.scanner.replace(/_/g, ' ')}</span>
+                <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version || run.version || '1.0.0'}</span>
               </div>
               <ScannerRunStatus run={run} />
               <p className="text-xs text-slate-500">{run.findings_count} findings discovered</p>

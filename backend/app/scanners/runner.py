@@ -1,5 +1,6 @@
 """Sandboxed container execution runner (Architecture §5, NFR-03, ADR-002)."""
-from app.core.assessment_execution import require_static_execution
+from app.core.assessment_execution import execution_capabilities, require_static_execution
+from functools import lru_cache
 import re
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import time
 from pathlib import Path
 from typing import List, Tuple, Optional
 
+from app.core.config import settings
 from app.core.limits import limits
 from app.core.errors import SecureScanException, ErrorCode
 from app.sandbox import get_sandbox_engine, SandboxUnavailableError
@@ -57,6 +59,43 @@ def build_sandbox_docker_cmd(
     ]
     cmd.extend(command_args)
     return cmd
+
+
+def is_docker_sandbox_active() -> bool:
+    """Return True when static execution is enabled and the active sandbox engine is Docker."""
+    if execution_capabilities().get("static") != "AVAILABLE":
+        return False
+    try:
+        return get_sandbox_engine().name == "docker"
+    except SandboxUnavailableError:
+        return False
+
+
+@lru_cache(maxsize=32)
+def _check_tool_in_image(binary: str, image: str, tool_name: str) -> bool:
+    try:
+        res = subprocess.run(
+            [binary, "run", "--rm", "--entrypoint", "which", image, tool_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def sandbox_tool_available(tool_name: str) -> bool:
+    """Verify whether `tool_name` is installed inside the active Docker sandbox image."""
+    if not is_docker_sandbox_active():
+        return False
+    if not re.fullmatch(r"[a-z0-9._-]+", tool_name):
+        return False
+    binary = shutil.which("docker") or shutil.which("podman")
+    if not binary:
+        return False
+    image = getattr(settings, "SANDBOX_IMAGE", "python:3.11-slim")
+    return _check_tool_in_image(binary, image, tool_name)
 
 
 def execute_sandboxed_command(

@@ -19,7 +19,7 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command
+from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 
@@ -56,7 +56,8 @@ class GitleaksAdapter(CybersecurityEngineAdapter):
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         report_path = context.get("report_path") or (worktree_dir / "gitleaks_report.json")
         cli_bin = find_cli_tool("gitleaks")
-        has_gitleaks_cli = cli_bin is not None
+        in_docker = cli_bin is None and sandbox_tool_available("gitleaks")
+        has_gitleaks_cli = cli_bin is not None or in_docker
 
         if has_gitleaks_cli:
             if report_path.exists() or report_path.is_symlink():
@@ -64,12 +65,12 @@ class GitleaksAdapter(CybersecurityEngineAdapter):
                     ScannerName.GITLEAKS, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
                 )
             cmd = [
-                cli_bin,
+                "gitleaks" if in_docker else cli_bin,
                 "detect",
                 "--no-git",
-                "--source", str(worktree_dir),
+                "--source", "/repo" if in_docker else str(worktree_dir),
                 "--report-format", "json",
-                "--report-path", str(report_path),
+                "--report-path", "/dev/stdout" if in_docker else str(report_path),
                 "--exit-code", "0"
             ]
             code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
@@ -163,9 +164,15 @@ class GitleaksAdapter(CybersecurityEngineAdapter):
             return result.raw_findings
 
         findings: list[RawFinding] = []
+        raw_json_text: str | None = None
         if report_path and report_path.exists():
+            raw_json_text = report_path.read_text(encoding="utf-8", errors="ignore")
+        elif result.stdout and result.stdout.strip().startswith(("[", "null")):
+            raw_json_text = result.stdout.strip()
+
+        if raw_json_text is not None:
             try:
-                data = json.loads(report_path.read_text(encoding="utf-8", errors="ignore"))
+                data = json.loads(raw_json_text)
                 if data is None:
                     data = []  # Gitleaks may encode an empty report as JSON null.
                 if not isinstance(data, list):
@@ -180,7 +187,9 @@ class GitleaksAdapter(CybersecurityEngineAdapter):
                         redacted_snippet = redact_evidence_text(raw_line) if raw_line else redact(raw_secret)
 
                         rel_file = item.get("File", "")
-                        if worktree_dir:
+                        if rel_file.startswith("/repo/"):
+                            rel_file = rel_file[len("/repo/"):]
+                        elif worktree_dir:
                             try:
                                 rel_file = str(Path(rel_file).resolve().relative_to(Path(worktree_dir).resolve())).replace("\\", "/")
                             except Exception:

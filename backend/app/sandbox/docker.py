@@ -52,7 +52,7 @@ class DockerSandbox(SandboxEngine):
                 [self._binary, "info"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=3,
+                timeout=8,
             )
             return res.returncode == 0
         except Exception:
@@ -84,6 +84,7 @@ class DockerSandbox(SandboxEngine):
             "--user=1000:1000",
             "-v", f"{worktree_abs}:/repo:ro",
             "--tmpfs", "/tmp:rw,noexec,nosuid,size=100m",
+            "-e", "HOME=/tmp",
             "-w", "/repo",
             f"--memory={memory}",
             f"--cpus={cpus}",
