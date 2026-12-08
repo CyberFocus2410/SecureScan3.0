@@ -136,6 +136,62 @@ def test_authenticated_tenant_upload_and_audit_flow_with_sandbox_verified(tmp_pa
         headers2 = {"Cookie": f"{session_cookie_name(app_settings)}={cred2}"}
         assert client.get(f"/api/v1/repositories/{repo_id}", headers=headers2).status_code == 404
         assert client.get(f"/api/v1/audits/{audit_id}", headers=headers2).status_code == 404
+
+        # Verify SecureScan 3.0 subsystem synthesis populates CanonicalFindings, Atlas, Risk, Remediation, Gateway, and Swarm
+        from app.models.evidence import CanonicalFindingModel
+        from app.models.models import FindingModel
+        from app.models.persistence import (
+            ReleaseGateDecisionModel,
+            RemediationProposalModel,
+            RiskScenarioModel,
+            SwarmTaskModel,
+        )
+        from app.workers.platform_synthesis import materialize_platform_3_0_artifacts
+
+        sample_dir = tmp_path / "sample-src"
+        sample_dir.mkdir()
+        (sample_dir / "app.py").write_text("import os\ndef run(cmd):\n    return os.system(cmd)\n", encoding="utf-8")
+
+        with SessionLocal() as db:
+            repo_row = db.query(RepositoryModel).filter_by(id=repo_id).one()
+            audit_row = db.query(AuditModel).filter_by(id=audit_id).one()
+            db.add(
+                FindingModel(
+                    id="f-synth-1",
+                    audit_id=audit_id,
+                    fingerprint="fp-synth-1",
+                    scanner_name="bandit",
+                    scanner_version="1.8.0",
+                    category="injection",
+                    severity="HIGH",
+                    confidence="HIGH",
+                    title="OS command injection",
+                    description="os.system call",
+                    file_path="app.py",
+                    start_line=3,
+                    end_line=3,
+                    rule_id="B605",
+                )
+            )
+            db.commit()
+            counts = materialize_platform_3_0_artifacts(
+                db,
+                audit=audit_row,
+                repo=repo_row,
+                target_dir=sample_dir,
+                coverage={"components": [{"component": "gitleaks", "status": "NOT_VERIFIED"}]},
+            )
+            assert counts["canonical_findings"] == 1
+            assert counts["atlas_nodes"] >= 1
+            assert counts["risk_scenarios"] == 1
+            assert counts["remediation_proposals"] == 1
+            assert counts["release_gate_decisions"] == 1
+            assert counts["swarm_tasks"] == 5
+            assert db.query(CanonicalFindingModel).filter_by(organization_id=org_id, project_id=proj_id).count() == 1
+            assert db.query(RiskScenarioModel).filter_by(organization_id=org_id, project_id=proj_id).count() == 1
+            assert db.query(RemediationProposalModel).filter_by(organization_id=org_id, project_id=proj_id).count() == 1
+            assert db.query(ReleaseGateDecisionModel).filter_by(organization_id=org_id, project_id=proj_id).count() == 1
+            assert db.query(SwarmTaskModel).filter_by(organization_id=org_id, project_id=proj_id).count() == 5
     finally:
         fastapi_app.dependency_overrides.clear()
         engine.dispose()

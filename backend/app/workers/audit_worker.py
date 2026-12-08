@@ -412,6 +412,18 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             _record_component(db, audit_id, "dpdp_controls", "COMPLETED", control_refs=[row.id for row in dpdp_controls])
 
         coverage = assess_coverage(db, audit)
+        try:
+            from app.workers.platform_synthesis import materialize_platform_3_0_artifacts
+
+            materialize_platform_3_0_artifacts(
+                db,
+                audit=audit,
+                repo=repo,
+                target_dir=target_dir,
+                coverage=coverage,
+            )
+        except Exception:
+            db.rollback()
         audit.status = "COMPLETED" if coverage["complete"] else "PARTIAL"
         audit.current_stage = "COMPLETED"
         audit.completed_at = datetime.utcnow()
