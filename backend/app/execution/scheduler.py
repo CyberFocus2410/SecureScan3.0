@@ -122,7 +122,8 @@ class ExecutionScheduler:
             )
             conn.commit()
             row = conn.execute("SELECT * FROM execution_jobs WHERE job_id = ?", (job_id,)).fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError(f"Failed to load newly queued job '{job_id}'.")
             return self._row_to_job(row)
 
     def get_job(self, job_id: str, *, tenant_id: str | None = None) -> ExecutionJob | None:
@@ -155,7 +156,8 @@ class ExecutionScheduler:
             )
             conn.commit()
             updated = conn.execute("SELECT * FROM execution_jobs WHERE job_id = ?", (job_id,)).fetchone()
-            assert updated is not None
+            if updated is None:
+                raise RuntimeError(f"Execution job '{job_id}' not found after update.")
             return self._row_to_job(updated)
 
     def transition(
@@ -179,7 +181,8 @@ class ExecutionScheduler:
             )
             conn.commit()
             updated = conn.execute("SELECT * FROM execution_jobs WHERE job_id = ?", (job_id,)).fetchone()
-            assert updated is not None
+            if updated is None:
+                raise RuntimeError(f"Execution job '{job_id}' not found after update.")
             return self._row_to_job(updated)
 
     def retry_if_eligible(self, job_id: str, *, error_message: str) -> ExecutionJob:
@@ -207,5 +210,6 @@ class ExecutionScheduler:
             )
             conn.commit()
             updated = conn.execute("SELECT * FROM execution_jobs WHERE job_id = ?", (job_id,)).fetchone()
-            assert updated is not None
+            if updated is None:
+                raise RuntimeError(f"Execution job '{job_id}' not found after update.")
             return self._row_to_job(updated)

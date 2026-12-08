@@ -284,7 +284,7 @@ export const HomePage: React.FC = () => {
           <span>India DPDP Act 2023 & Full-Stack Security Engine</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-2 text-slate-900 dark:text-white">
-          SecureScan 2.0
+          SecureScan 3.0
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl mx-auto leading-relaxed">
           Comprehensive automated security testing across source code, dependencies, APIs, login & access control, database layer, infrastructure, and live websites (with ownership verification).

@@ -277,7 +277,8 @@ class GoogleOidcProvider:
             transport=transport,
             build_only=True,
         )
-        assert isinstance(res, str)
+        if not isinstance(res, str):
+            raise AuthProviderError("Expected authorization URL string from OIDC builder.")
         return res
 
     def exchange_and_verify(
@@ -307,7 +308,8 @@ class GoogleOidcProvider:
             transport=transport,
             build_only=False,
         )
-        assert isinstance(res, VerifiedExternalIdentity)
+        if not isinstance(res, VerifiedExternalIdentity):
+            raise AuthProviderError("Expected VerifiedExternalIdentity from OIDC verifier.")
         return res
 
 
@@ -541,7 +543,8 @@ class EnterpriseOidcProvider:
             transport=transport,
             build_only=True,
         )
-        assert isinstance(res, str)
+        if not isinstance(res, str):
+            raise AuthProviderError("Expected authorization URL string from OIDC builder.")
         return res
 
     def exchange_and_verify(
@@ -571,7 +574,8 @@ class EnterpriseOidcProvider:
             transport=transport,
             build_only=False,
         )
-        assert isinstance(res, VerifiedExternalIdentity)
+        if not isinstance(res, VerifiedExternalIdentity):
+            raise AuthProviderError("Expected VerifiedExternalIdentity from OIDC verifier.")
         return res
 
 
@@ -622,7 +626,8 @@ class KeycloakOidcProvider:
             transport=transport,
             build_only=True,
         )
-        assert isinstance(res, str)
+        if not isinstance(res, str):
+            raise AuthProviderError("Expected authorization URL string from OIDC builder.")
         return res
 
     def exchange_and_verify(
@@ -652,7 +657,8 @@ class KeycloakOidcProvider:
             transport=transport,
             build_only=False,
         )
-        assert isinstance(res, VerifiedExternalIdentity)
+        if not isinstance(res, VerifiedExternalIdentity):
+            raise AuthProviderError("Expected VerifiedExternalIdentity from OIDC verifier.")
         return res
 
 

@@ -126,8 +126,9 @@ def materialize_platform_3_0_artifacts(
             )
             counts["atlas_nodes"] = n_nodes
             counts["atlas_edges"] = n_edges
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Atlas indexing synthesis skipped due to error: %s", exc)
 
     # 3. Financial Risk Scenario (E24 FAIR-inspired bounded estimate)
     crit_count = sum(1 for f in findings if _map_severity(f.severity) == "Critical")

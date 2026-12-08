@@ -9,6 +9,35 @@ import { getAudit, getAuditEvents, getScannerRuns, cancelAudit } from '../../ser
 import { ScannerRunStatus } from '../../components/ScannerRunStatus';
 import { Audit, AuditEvent, ScannerRun } from '../../types/contracts';
 
+const ENGINE_DISPLAY_NAMES: Record<string, string> = {
+  gitleaks: 'Gitleaks Secret Scanner',
+  gitleaks_builtin_fallback: 'Gitleaks (Fallback Pattern Engine)',
+  trufflehog: 'TruffleHog Credential Scanner',
+  builtin_trufflehog_fallback: 'TruffleHog (Fallback Pattern Engine)',
+  semgrep: 'Semgrep SAST Analyzer',
+  semgrep_builtin_fallback: 'Semgrep (Fallback SAST Engine)',
+  'osv-scanner': 'OSV Dependency Scanner',
+  osv_scanner: 'OSV Dependency Scanner',
+  builtin_dependency_advisories: 'Dependency Advisories (Builtin Fallback)',
+  bandit: 'Bandit Python SAST',
+  bandit_builtin_fallback: 'Bandit (Fallback Python Engine)',
+  custom: 'Custom Security Rule Engine',
+  iac_config: 'IaC & Config Analyzer',
+  builtin_iac_config: 'IaC & Config Analyzer',
+  db_static: 'Database Static Analyzer',
+  api_security: 'API Security & BOLA Analyzer',
+  ai_security: 'AI & LLM Security Analyzer',
+  sbom: 'SBOM Supply Chain Generator',
+};
+
+function formatEngineName(run: ScannerRun): string {
+  const raw = (run.evidence_classification?.engine || run.scanner || '').trim();
+  const key = raw.toLowerCase();
+  if (ENGINE_DISPLAY_NAMES[key]) return ENGINE_DISPLAY_NAMES[key];
+  if (raw) return raw.replace(/_/g, ' ');
+  return 'Security Engine';
+}
+
 export const AuditProgressPage: React.FC = () => {
   const { auditId } = useParams<{ auditId: string }>();
   const [audit, setAudit] = useState<Audit | null>(null);
@@ -155,7 +184,7 @@ export const AuditProgressPage: React.FC = () => {
           {scannerRuns.map((run) => (
             <div key={run.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="font-semibold text-xs sm:text-sm capitalize text-slate-900 dark:text-white truncate">{run.evidence_classification?.engine || run.scanner.replace(/_/g, ' ')}</span>
+                <span className="font-semibold text-xs sm:text-sm text-slate-900 dark:text-white truncate">{formatEngineName(run)}</span>
                 <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version || run.version || '1.0.0'}</span>
               </div>
               <ScannerRunStatus run={run} />
