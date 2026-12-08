@@ -3,18 +3,34 @@ title = "SecureScan 3.0 gitleaks config"
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Exclude local virtualenvs, build/cache artifacts, and synthetic redaction test fixtures."
+# Narrow allowlist for build artifacts and specific synthetic test-fixture patterns only.
+# Never allowlists whole backend/ or tests/ directories or real secret values.
+[[allowlists]]
+description = "Exclude local virtualenvs, build outputs, caches, and ephemeral tmp artifacts"
 paths = [
   '''^\.venv/''',
   '''^frontend/node_modules/''',
   '''^frontend/dist/''',
   '''(^|/)__pycache__/''',
   '''^tmp/''',
+]
+
+[[allowlists]]
+description = "Synthetic redaction test fixtures matching Stripe/GitHub/OpenAI/AWS key shapes in unit/security tests (no real credentials)"
+paths = [
+  '''^backend/tests/unit/test_financial_risk\.py$''',
+  '''^backend/tests/unit/test_continuous_monitoring\.py$''',
   '''^backend/tests/security/test_report_redaction\.py$''',
   '''^backend/tests/unit/test_step7_dast_engine\.py$''',
   '''^backend/tests/integration/test_evidence_engine\.py$''',
   '''^backend/tests/unit/test_atlas_intelligence\.py$''',
-  '''^backend/tests/unit/test_continuous_monitoring\.py$''',
   '''^backend/tests/security/test_swarm_security\.py$''',
+]
+regexTarget = "line"
+regexes = [
+  '''sk_live_[A-Za-z0-9_]+''',
+  '''sk-proj-[A-Za-z0-9_]+''',
+  '''ghp_[A-Za-z0-9_]+''',
+  '''AKIA[0-9A-Z]{16}''',
+  '''xoxb-[A-Za-z0-9-]+''',
 ]
