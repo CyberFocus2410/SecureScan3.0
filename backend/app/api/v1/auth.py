@@ -1,14 +1,22 @@
 """OIDC authentication and server-side session lifecycle endpoints (Phases 02.2–02.3)."""
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
+from app.auth.multi_provider_service import (
+    MultiProviderAuthError,
+    complete_provider_callback,
+    initiate_provider_login,
+    unlink_user_identity,
+)
 from app.auth.oidc_config import OidcConfigError, load_trusted_oidc_config
 from app.auth.oidc_service import (
     OidcAuthenticationError,
     complete_oidc_callback,
     initiate_oidc_login,
 )
+from app.auth.providers import list_public_providers
 from app.auth.session_deps import (
     clear_session_cookie,
     get_authenticated_principal,
@@ -27,7 +35,7 @@ from app.auth.session_service import (
 from app.authorization.interfaces import AuthenticatedPrincipal
 from app.core.config import settings
 from app.core.db import get_db
-from app.models.platform import AuthenticatedSessionModel
+from app.models.platform import AuthenticatedSessionModel, ExternalIdentityModel
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -91,6 +99,157 @@ def _to_session_status(session) -> SessionStatusResponse:
         idle_expires_at=session.idle_expires_at.isoformat() + "Z",
         absolute_expires_at=session.absolute_expires_at.isoformat() + "Z",
     )
+
+
+class ProviderMetadataResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider_id: str
+    display_name: str
+    category: str
+    enabled: bool
+    configured: bool
+    visible: bool
+    login_path: str
+    description: str
+
+
+class LinkedIdentityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    identity_id: str
+    provider_name: str
+    issuer: str
+    subject: str
+    email_at_provider: str | None = None
+    email_verified_at_provider: bool = False
+    created_at: str
+
+
+class IdentityUnlinkResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unlinked: bool
+    identity_id: str
+
+
+@router.get("/providers", response_model=list[ProviderMetadataResponse])
+def get_auth_providers(response: Response):
+    """Return safe public metadata for enabled/configured/visible auth providers."""
+    response.headers["Cache-Control"] = "no-store"
+    return [
+        ProviderMetadataResponse(
+            provider_id=p.provider_id,
+            display_name=p.display_name,
+            category=p.category,
+            enabled=p.enabled,
+            configured=p.configured,
+            visible=p.visible,
+            login_path=p.login_path,
+            description=p.description,
+        )
+        for p in list_public_providers(settings)
+    ]
+
+
+@router.get("/identities", response_model=list[LinkedIdentityItem])
+def list_linked_identities(
+    response: Response,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """List external identities linked to the currently authenticated user."""
+    response.headers["Cache-Control"] = "no-store"
+    rows = (
+        db.query(ExternalIdentityModel)
+        .filter(ExternalIdentityModel.user_id == principal.user_id)
+        .order_by(ExternalIdentityModel.created_at.asc())
+        .all()
+    )
+    return [
+        LinkedIdentityItem(
+            identity_id=r.id,
+            provider_name=r.provider_name,
+            issuer=r.issuer,
+            subject=r.subject,
+            email_at_provider=r.email_at_provider,
+            email_verified_at_provider=bool(r.email_verified_at_provider),
+            created_at=r.created_at.isoformat() + "Z",
+        )
+        for r in rows
+    ]
+
+
+def _require_recent_auth(validated: ValidatedSession) -> None:
+    """Require recent authentication (<= 15 min) for sensitive account-linking ops."""
+    now = datetime.utcnow()
+    if (now - validated.session.created_at) > timedelta(minutes=15) and (
+        now - validated.session.last_activity_at
+    ) > timedelta(minutes=15):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recent authentication required for identity linking operations.",
+        )
+
+
+@router.post(
+    "/identities/{provider}/link",
+    response_model=OidcLoginResponse,
+    dependencies=[Depends(require_csrf_and_origin)],
+)
+def start_identity_link(
+    provider: str,
+    response: Response,
+    return_to: str | None = Query(default="/workspace"),
+    validated: ValidatedSession = Depends(get_validated_session),
+    db: Session = Depends(get_db),
+):
+    """Initiate single-use CSRF-protected external identity linking for the active user."""
+    response.headers["Cache-Control"] = "no-store"
+    _require_recent_auth(validated)
+    try:
+        initiation = initiate_provider_login(
+            db,
+            settings=settings,
+            provider_id=provider,
+            return_to=return_to,
+            intent="link",
+            linking_user_id=validated.principal.user_id,
+            allowed_return_hosts=settings.OIDC_ALLOWED_RETURN_HOSTS,
+        )
+    except MultiProviderAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    response.set_cookie(
+        key=_BINDING_COOKIE_NAME,
+        value=initiation.client_binding_token,
+        max_age=int(settings.OIDC_AUTH_TRANSACTION_TTL_SECONDS),
+        httponly=True,
+        secure=settings.ENVIRONMENT.lower() not in ("development", "test"),
+        samesite="lax",
+    )
+    return OidcLoginResponse(
+        authorization_url=initiation.authorization_url,
+        expires_at=initiation.expires_at.isoformat() + "Z",
+    )
+
+
+@router.post(
+    "/identities/{identity_id}/unlink",
+    response_model=IdentityUnlinkResponse,
+    dependencies=[Depends(require_csrf_and_origin)],
+)
+def unlink_identity(
+    identity_id: str,
+    response: Response,
+    validated: ValidatedSession = Depends(get_validated_session),
+    db: Session = Depends(get_db),
+):
+    """Unlink a secondary external identity while preserving at least one usable method."""
+    response.headers["Cache-Control"] = "no-store"
+    _require_recent_auth(validated)
+    try:
+        unlink_user_identity(db, user_id=validated.principal.user_id, identity_id=identity_id)
+    except MultiProviderAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return IdentityUnlinkResponse(unlinked=True, identity_id=identity_id)
 
 
 @router.get("/oidc/login", response_model=OidcLoginResponse)
@@ -306,3 +465,90 @@ def revoke_specific_own_session(
     if session_id == validated.session.id:
         clear_session_cookie(response, cfg=settings)
     return SessionRevokeResponse(revoked=revoked, revoked_count=1 if revoked else 0)
+
+
+@router.get("/{provider}/login", response_model=OidcLoginResponse)
+def provider_login(
+    provider: str,
+    response: Response,
+    return_to: str | None = Query(default="/"),
+    db: Session = Depends(get_db),
+):
+    """Initiate multi-provider Authorization Code + PKCE login for a configured provider."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        initiation = initiate_provider_login(
+            db,
+            settings=settings,
+            provider_id=provider,
+            return_to=return_to,
+            intent="login",
+            allowed_return_hosts=settings.OIDC_ALLOWED_RETURN_HOSTS,
+        )
+    except MultiProviderAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    response.set_cookie(
+        key=_BINDING_COOKIE_NAME,
+        value=initiation.client_binding_token,
+        max_age=int(settings.OIDC_AUTH_TRANSACTION_TTL_SECONDS),
+        httponly=True,
+        secure=settings.ENVIRONMENT.lower() not in ("development", "test"),
+        samesite="lax",
+    )
+    return OidcLoginResponse(
+        authorization_url=initiation.authorization_url,
+        expires_at=initiation.expires_at.isoformat() + "Z",
+    )
+
+
+@router.get("/{provider}/callback", response_model=OidcCallbackResponse)
+def provider_callback(
+    provider: str,
+    request: Request,
+    response: Response,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    error_description: str | None = Query(default=None),
+    binding_token: str | None = Cookie(default=None, alias=_BINDING_COOKIE_NAME),
+    db: Session = Depends(get_db),
+):
+    """Handle multi-provider callback, verify identity, and issue durable opaque session."""
+    response.headers["Cache-Control"] = "no-store"
+    response.delete_cookie(key=_BINDING_COOKIE_NAME)
+    if error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Identity provider returned error '{error}': {error_description or 'access denied'}",
+        )
+    try:
+        result = complete_provider_callback(
+            db,
+            settings=settings,
+            provider_id=provider,
+            code=code or "",
+            state=state or "",
+            client_binding_token=binding_token,
+            user_agent=request.headers.get("user-agent"),
+            source_ip=request.client.host if request.client else None,
+        )
+    except MultiProviderAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    set_session_cookie(response, result.raw_credential, cfg=settings)
+    return OidcCallbackResponse(
+        authenticated=True,
+        principal=AuthenticatedPrincipalSummary(
+            user_id=result.principal.user_id,
+            principal_type=result.principal.principal_type.value,
+            issuer=result.principal.issuer,
+            subject=result.principal.subject,
+            is_active=result.principal.is_active,
+        ),
+        return_to=result.return_to,
+        session_id=result.session_id,
+        csrf_token=result.csrf_token,
+        session_issued=result.session_issued,
+        session_status=result.session_status,
+    )

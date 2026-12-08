@@ -13,6 +13,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useWorkspace } from '../../auth/WorkspaceContext';
+import { LinkedIdentitiesSection } from '../../components/LinkedIdentitiesSection';
 import {
   assignOrgMemberRole,
   assignProjectMemberRole,
@@ -245,6 +246,16 @@ export const WorkspacePage: React.FC = () => {
         <div role="alert" className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg text-sm text-rose-800 flex items-center space-x-2">
           <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
           <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {(!activeOrg || !activeProject) && (
+        <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-900 space-y-1">
+          <p className="font-semibold">First-Time Workspace Setup</p>
+          <p>
+            1. Confirm your account · 2. Create or select a workspace organization · 3. Create a project · 4. Access
+            the SecureScan dashboard. New accounts never inherit existing organization roles or historical data automatically.
+          </p>
         </div>
       )}
 
@@ -588,6 +599,8 @@ export const WorkspacePage: React.FC = () => {
           </form>
         </section>
       </div>
+
+      <LinkedIdentitiesSection />
     </div>
   );
 };

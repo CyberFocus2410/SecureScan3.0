@@ -50,7 +50,7 @@ test.describe.serial('AUDIT 2 — 25-Page Frontend Smoke, API, Honest States, Au
     await page.goto('/compliance');
     await page.waitForURL('**/login');
 
-    await page.getByRole('button', { name: /Continue with Enterprise OIDC/i }).click();
+    await page.getByRole('button', { name: /Continue with Enterprise (OIDC|SSO)/i }).click();
     await page.waitForURL('http://127.0.0.1:4173/');
     await page.waitForLoadState('networkidle');
 

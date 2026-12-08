@@ -4,9 +4,11 @@ import { Navigate, useLocation } from 'react-router-dom';
 import {
   clearSecurityClientState,
   completeOidcCallback,
+  completeProviderCallback,
   fetchCurrentPrincipal,
   fetchCurrentSession,
   initiateOidcLogin,
+  initiateProviderLogin,
   logoutSession,
   registerUnauthorizedHandler,
   renewSession,
@@ -22,7 +24,9 @@ interface AuthContextValue {
   error: string | null;
   refreshAuth: () => Promise<void>;
   startOidcLogin: () => Promise<void>;
+  startProviderLogin: (providerId: string) => Promise<void>;
   handleOidcCallback: (code: string, state: string) => Promise<void>;
+  handleProviderCallback: (providerId: string | undefined, code: string, state: string) => Promise<string>;
   renewCurrentSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -99,6 +103,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.location.assign(authorization_url);
   }, []);
 
+  const startProviderLogin = useCallback(async (providerId: string) => {
+    setError(null);
+    const { authorization_url } = await initiateProviderLogin(providerId);
+    if (!isTrustedAuthorizationRedirect(authorization_url)) {
+      throw new Error('Untrusted identity provider redirect URL rejected.');
+    }
+    window.location.assign(authorization_url);
+  }, []);
+
   const handleOidcCallback = useCallback(async (code: string, state: string) => {
     setStatus('loading');
     setError(null);
@@ -113,7 +126,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(err instanceof Error ? err.message : 'OIDC authentication failed.');
       throw err;
     }
-  }, [clearAuthState]);
+  }, [clearAuthState, refreshAuth]);
+
+  const handleProviderCallback = useCallback(
+    async (providerId: string | undefined, code: string, state: string): Promise<string> => {
+      setStatus('loading');
+      setError(null);
+      try {
+        const res = providerId
+          ? await completeProviderCallback(providerId, code, state)
+          : await completeOidcCallback(code, state);
+        setPrincipal(res.principal);
+        setStatus('authenticated');
+        await refreshAuth();
+        return res.return_to || '/';
+      } catch (err) {
+        clearAuthState();
+        setStatus('error');
+        setError(err instanceof Error ? err.message : 'Authentication failed.');
+        throw err;
+      }
+    },
+    [clearAuthState, refreshAuth],
+  );
 
   const renewCurrentSession = useCallback(async () => {
     const res = await renewSession();
@@ -137,7 +172,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         error,
         refreshAuth,
         startOidcLogin,
+        startProviderLogin,
         handleOidcCallback,
+        handleProviderCallback,
         renewCurrentSession,
         logout,
       }}

@@ -1,10 +1,10 @@
 {
   "gate": "baseline",
-  "ok": true,
-  "exit": 0,
+  "ok": false,
+  "exit": 1,
   "counts": {
-    "passed": 871,
-    "failed": 0,
+    "passed": 872,
+    "failed": 3,
     "skipped": 24,
     "deselected": 0,
     "xfailed": 0,
@@ -12,9 +12,12 @@
     "errors": 0,
     "warnings": 0
   },
-  "problems": [],
-  "output_sha256": "5629100b913edb3f45d7c659bebf5f38de47b1b0693cae452e2b4bc3668d929d",
-  "git": "055bf737eb4b7299b93b67e43334567a011ccb9c",
-  "secs": 488.6,
-  "ts": "2026-12-08T13:43:56+0530"
+  "problems": [
+    "unexpected failures/errors: failed=3 errors=0",
+    "working tree not clean:\nM .env.example\n M backend/app/api/v1/auth.py\n M backend/app/core/config.py\n M backend/app/models/platform.py\n M backend/tests/security/test_route_inventory_default_deny.py\n M backend/tests/unit/test_migrations.py\n M frontend/e2e/phase026.spec.ts\n M frontend/e2e/wo16-platform.spec.ts\n M frontend/e2e/zz-audit-frontend-25pages.spec.ts\n M frontend/src/App.tsx\n M frontend/src/auth/AuthContext.tsx\n M frontend/src/pages/Auth/LoginPage.tsx\n M frontend/src/pages/Auth/OidcCallbackPage.tsx\n M frontend/src/"
+  ],
+  "output_sha256": "707b9f309880c62929dd1107abf1e322ca2bc377632581db4fe800de9cbec385",
+  "git": "688a60b426614cc115c3c3f30280763c7030cc10",
+  "secs": 360.4,
+  "ts": "2026-12-08T14:18:15+0530"
 }

@@ -1218,7 +1218,8 @@ def test_adversarial_migrations_014_upgrade_downgrade_010_reupgrade_sqlite(tmp_p
         for name, table in Base.metadata.tables.items():
             if name in tables_015:
                 continue
-            assert {c["name"] for c in inspector.get_columns(name)} == set(table.columns.keys())
+            cols_018 = {"intent", "code_challenge_method", "linking_user_id"} if name == "oidc_auth_transactions" else set()
+            assert {c["name"] for c in inspector.get_columns(name)} == set(table.columns.keys()) - cols_018
 
         with engine.connect() as conn:
             assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "014_resource_tenant_isolation"
