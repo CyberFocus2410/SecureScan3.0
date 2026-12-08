@@ -172,6 +172,24 @@ def _rule_guidance(rule_id: str, title: str, file_path: str, finding: Dict[str, 
         steps = [
             "Enforce HTTPS-only scheme, exact allowlisted hostnames, and DNS-rebinding/private-IP checks.",
         ]
+    elif rl.startswith("b") and rl[1:].isdigit():
+        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        effort = 15
+        if rl == "b101":
+            replacement = "if <condition_failed>: raise ValueError('Invariant check failed')  # Avoid assert in runtime code"
+            steps = ["Replace `assert` in non-test runtime code with an explicit `if ...: raise ValueError(...)` check so `-O` cannot strip it."]
+        elif rl in ("b110", "b112"):
+            replacement = "except Exception as exc: logger.warning('Handled error: %s', exc)"
+            steps = ["Narrow the `except` clause and log the exception instead of silently ignoring it."]
+        elif rl in ("b105", "b106", "b107"):
+            replacement = "# Confirm literal is a non-secret constant/status; if sensitive, load from os.environ"
+            steps = ["Verify whether the string is a non-secret status/URL constant; if sensitive, move to environment configuration."]
+        elif rl == "b608":
+            replacement = "# Use SQLAlchemy bindparams / parameterized SQL instead of string formatting"
+            steps = ["Ensure SQL queries use bound parameters (`:param`) rather than dynamic string formatting."]
+        else:
+            replacement = finding.get("technical_fix") or finding.get("how_to_fix") or f"# Address Bandit rule {rule_id}: {title}"
+            steps = ["Inspect the flagged Python construct and apply the recommended secure pattern."]
     elif file_path.endswith((".tf", ".tfvars")) or "iac" in rl:
         verif = f"trivy config {file_path}"
         effort = 20

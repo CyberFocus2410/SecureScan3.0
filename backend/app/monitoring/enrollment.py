@@ -289,7 +289,8 @@ class MonitoringEnrollmentStore:
             resource_id=target_id,
             not_found_on_deny=True,
         )
-        assert principal is not None
+        if principal is None:
+            raise PermissionError("Authenticated principal is required for monitoring enrollment.")
 
         if not ownership_verified:
             raise TargetNotEnrolledError(

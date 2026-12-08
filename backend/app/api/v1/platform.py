@@ -364,8 +364,9 @@ def get_platform_engines(
                 eid = str(meta.get("engine_id", ""))
                 if eid:
                     tools_by_engine.setdefault(eid, []).append(f"{tname}@{meta.get('version', 'pinned')}")
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            import logging
+            logging.getLogger(__name__).warning("Failed to read tools.lock metadata: %s", exc)
 
     items = [
         EngineSummaryItem(
@@ -850,6 +851,8 @@ def get_platform_settings(
     organization_id: str = Query(..., min_length=1),
     project_id: str = Query(..., min_length=1),
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> PlatformSettingsResponse:
     _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
@@ -859,7 +862,8 @@ def get_platform_settings(
             PlatformSettingModel.organization_id == organization_id,
             PlatformSettingModel.project_id == project_id,
         )
-        .order_by(PlatformSettingModel.setting_key.asc())
+        .order_by(PlatformSettingModel.setting_key.asc(), PlatformSettingModel.id)
+        .offset(offset).limit(limit)
         .all()
     )
     return PlatformSettingsResponse(

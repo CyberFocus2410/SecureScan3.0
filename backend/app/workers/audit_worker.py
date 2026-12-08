@@ -401,8 +401,9 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             if getattr(settings, "AS_OF_DATE", None):
                 try:
                     as_of_val = datetime.strptime(str(settings.AS_OF_DATE)[:10], "%Y-%m-%d").date()
-                except Exception:
-                    pass
+                except (ValueError, TypeError) as exc:
+                    import logging
+                    logging.getLogger("securescan.worker").warning("Invalid AS_OF_DATE %r: %s", settings.AS_OF_DATE, exc)
             dpdp_controls = evaluate_dpdp_controls(
                 db=db,
                 audit_id=audit_id,

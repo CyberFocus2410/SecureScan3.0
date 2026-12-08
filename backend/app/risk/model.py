@@ -214,13 +214,15 @@ class FrequencySpec(BaseModel):
                 "Provide either annual_frequency OR (threat_event_frequency and vulnerability_probability)."
             )
         if has_direct and self.is_single_incident_probability:
-            assert self.annual_frequency is not None
+            if self.annual_frequency is None:
+                raise ValueError("annual_frequency is required when direct frequency mode is selected.")
             if self.annual_frequency.max > 1.0:
                 raise ValueError(
                     "Single-incident annual probability cannot exceed 1.0."
                 )
         if has_fair:
-            assert self.vulnerability_probability is not None
+            if self.vulnerability_probability is None:
+                raise ValueError("vulnerability_probability is required in FAIR mode.")
             if self.vulnerability_probability.max > 1.0:
                 raise ValueError(
                     "vulnerability_probability must be within [0.0, 1.0]."
@@ -231,8 +233,8 @@ class FrequencySpec(BaseModel):
         """Resolve effective annualized Loss Event Frequency (LEF) PertRange."""
         if self.annual_frequency is not None:
             return self.annual_frequency
-        assert self.threat_event_frequency is not None
-        assert self.vulnerability_probability is not None
+        if self.threat_event_frequency is None or self.vulnerability_probability is None:
+            raise ValueError("Both threat_event_frequency and vulnerability_probability are required.")
         return PertRange(
             min=self.threat_event_frequency.min * self.vulnerability_probability.min,
             most_likely=(
@@ -324,7 +326,8 @@ class LossMagnitudeSpec(BaseModel):
     def effective_loss_range(self) -> PertRange:
         if self.direct_loss is not None:
             return self.direct_loss
-        assert self.breakdown is not None
+        if self.breakdown is None:
+            raise ValueError("Loss breakdown is required when direct_loss is not provided.")
         return self.breakdown.net_loss_range()
 
 

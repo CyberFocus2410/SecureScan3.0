@@ -91,7 +91,9 @@ class JwksCache:
                 continue
             try:
                 jwk_obj = PyJWK.from_dict(jwk_dict)
-            except Exception:
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).debug("Skipping malformed JWK entry at index %d: %s", idx, exc)
                 continue
             key_id = str(jwk_dict.get("kid") or f"__unnamed_{idx}")
             parsed_map[key_id] = jwk_obj

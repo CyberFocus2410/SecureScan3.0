@@ -55,8 +55,9 @@ class Settings(BaseSettings):
             if v_stripped.startswith("[") and v_stripped.endswith("]"):
                 try:
                     return json.loads(v_stripped)
-                except Exception:
-                    pass
+                except json.JSONDecodeError as exc:
+                    import logging
+                    logging.getLogger(__name__).debug("Falling back to CSV CORS_ORIGINS parsing: %s", exc)
             return [i.strip() for i in v.split(",") if i.strip()]
         elif isinstance(v, list):
             return v
