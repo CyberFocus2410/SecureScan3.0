@@ -11,7 +11,7 @@
 ## 2. Verified Test Baseline
 Command: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv\Scripts\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W default backend/tests`
 - **Collected:** 398
-- **Passed:** 376 (2 higher than reported 02.5 baseline of 374 due to `3ef346b` Phase 02.6 tests)
+- **Passed:** 376 (2 higher than reported 02.5 baseline of 374 because commit `3ef346b` added `backend/tests/integration/test_phase026_frontend_api_integration.py` containing 2 tests: `test_phase026_sessions_and_tenant_endpoints_fail_closed` and `test_phase026_health_capabilities_remain_unavailable`)
 - **Controlled Deferrals:** 22 (15 Class B isolation-dependent + 7 Class C future runtime/API)
 - **Unexpected Failures:** 0
 - **Unsuppressed Warnings:** 30 under default pytest filter (1 `anyio.abc.BlockingPortal`, 4 Pydantic v2 `config` deprecation, 25 Starlette `TestClient` per-request `cookies=`); 12 under `-W default` (`pytest-asyncio` loop-scope + `ResourceWarning`s in `test_repo_upload.py` and `test_adapter_contracts.py`, all tracked in `planning/DEBT.md` for WO-02.8).

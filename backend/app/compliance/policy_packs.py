@@ -57,6 +57,8 @@ class AuthoritativeSourceCitation(BaseModel):
     url: str = Field(..., min_length=1)
     verified_at: date
     gazette_id: str | None = None
+    retrieved_at: date | None = None
+    verification_status: Literal["verified", "unverified - legal review required"] = "verified"
 
     @field_validator("document", "version", "clause", "url")
     @classmethod
@@ -223,6 +225,8 @@ class FrameworkSpec(BaseModel):
     jurisdiction: str = Field(..., min_length=1)
     effective_date: date
     authoritative_url: str = Field(..., min_length=1)
+    retrieved_at: date | None = None
+    verification_status: Literal["verified", "unverified - legal review required"] = "unverified - legal review required"
     coverage_limitations: str = Field(..., min_length=1)
     controls: list[FrameworkControlSpec] = Field(..., min_length=1)
 

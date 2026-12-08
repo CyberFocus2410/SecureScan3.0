@@ -6,21 +6,21 @@
       "pack_id": "dpdp_india_v1",
       "version": "1.0.0",
       "filename": "dpdp_india_v1.json",
-      "sha256": "7a5e3a781b8ebca4adc88e4ce80e7d35f7d7a1832dc1b8aba91c1d47128905fb",
-      "canonical_sha256": "ad061b0ef4b54b998cedac697f2d041a5b888df3b131bcd54584c05c4495ee99",
-      "byte_size": 31372,
+      "sha256": "5718b682d336fd08e8784babf057f299fe1723ba534f62c23488e40a8109c966",
+      "canonical_sha256": "0d3c98e39e435f17bc0be52810d5be31255e45eecb711fe7f0abc2689200ea3b",
+      "byte_size": 33578,
       "control_count": 19,
-      "signed_at": "2026-12-06T00:00:00Z"
+      "signed_at": "2026-12-08T00:00:00Z"
     },
     "global_frameworks_v1.json": {
       "pack_id": "global_frameworks_v1",
       "version": "1.0.0",
       "filename": "global_frameworks_v1.json",
-      "sha256": "4de3b1229638b52de7951a297bab9bc85d4f07df0f93cda67e7608222351c08d",
-      "canonical_sha256": "eff243e640108515bb0ba7a22f4031593d37243cc4f55d061017a45896b9e88a",
-      "byte_size": 46185,
+      "sha256": "f64e811b0abbd1902ffc853947614e508850131b65b523c8b2034b21de765e54",
+      "canonical_sha256": "caf80440b7d6c14d81ca936361b00e0d3d3c5d3540c402db748d7a458f20fd66",
+      "byte_size": 54340,
       "control_count": 41,
-      "signed_at": "2026-12-06T00:00:00Z"
+      "signed_at": "2026-12-08T00:00:00Z"
     }
   }
 }

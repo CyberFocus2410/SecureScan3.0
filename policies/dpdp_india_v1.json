@@ -4,7 +4,7 @@
   "schema_version": "1.0.0",
   "jurisdiction": "India",
   "title": "Digital Personal Data Protection Act, 2023 & DPDP Rules, 2025 Policy Pack",
-  "last_verified_at": "2026-12-06",
+  "last_verified_at": "2026-12-08",
   "verification_note": "Commencement dates and provisions verified against Gazette of India / MeitY Notifications G.S.R. 843(E) and G.S.R. 846(E) dated 13 November 2025.",
   "authoritative_sources": [
     {
@@ -45,7 +45,10 @@
       "phase_id": "phase_1",
       "title": "Phase 1 — Immediate Institutional & DPBI Commencement",
       "effective_date": "2025-11-13",
-      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "gazette_notifications": [
+        "G.S.R. 843(E)",
+        "G.S.R. 846(E)"
+      ],
       "act_sections": [
         "Section 1(2)",
         "Section 2",
@@ -71,14 +74,19 @@
         "clause": "Rule 1(2), Rules 2, 17-21; Act Sections 1(2), 2, 18-26, 35, 38-43, 44(1), 44(3)",
         "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
         "url": "https://egazette.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
       "phase_id": "phase_2",
       "title": "Phase 2 — Consent Manager Framework (1 Year Post-Notification)",
       "effective_date": "2026-11-13",
-      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "gazette_notifications": [
+        "G.S.R. 843(E)",
+        "G.S.R. 846(E)"
+      ],
       "act_sections": [
         "Section 6(9)",
         "Section 27(1)(d)"
@@ -93,14 +101,19 @@
         "clause": "Rule 4; Act Sections 6(9), 27(1)(d)",
         "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
       "phase_id": "phase_3",
       "title": "Phase 3 — Substantive Data Fiduciary Duties & Data Principal Rights (18 Months Post-Notification)",
       "effective_date": "2027-05-13",
-      "gazette_notifications": ["G.S.R. 843(E)", "G.S.R. 846(E)"],
+      "gazette_notifications": [
+        "G.S.R. 843(E)",
+        "G.S.R. 846(E)"
+      ],
       "act_sections": [
         "Sections 3-5",
         "Section 6(1)-(8)",
@@ -137,7 +150,9 @@
         "clause": "Rules 3, 5-16, 22, 23; Act Sections 3-5, 6(1)-(8), 6(10), 7-17, 27-34, 36, 37, 44(2)",
         "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     }
   ],
@@ -155,7 +170,11 @@
       "statutory_ceiling_inr_display": "Up to INR 250 crore",
       "statutory_ceiling_inr_numeric": 2500000000,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-006", "DPDP-016", "DPDP-018"],
+      "linked_controls": [
+        "DPDP-006",
+        "DPDP-016",
+        "DPDP-018"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -172,7 +191,9 @@
       "statutory_ceiling_inr_display": "Up to INR 200 crore",
       "statutory_ceiling_inr_numeric": 2000000000,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-007"],
+      "linked_controls": [
+        "DPDP-007"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -189,7 +210,10 @@
       "statutory_ceiling_inr_display": "Up to INR 200 crore",
       "statutory_ceiling_inr_numeric": 2000000000,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-011", "DPDP-012"],
+      "linked_controls": [
+        "DPDP-011",
+        "DPDP-012"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -206,7 +230,9 @@
       "statutory_ceiling_inr_display": "Up to INR 150 crore",
       "statutory_ceiling_inr_numeric": 1500000000,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-013"],
+      "linked_controls": [
+        "DPDP-013"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -223,7 +249,9 @@
       "statutory_ceiling_inr_display": "Up to INR 10,000",
       "statutory_ceiling_inr_numeric": 10000,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-010"],
+      "linked_controls": [
+        "DPDP-010"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -240,7 +268,9 @@
       "statutory_ceiling_inr_display": "Up to the extent of penalty applicable to the underlying breach",
       "statutory_ceiling_inr_numeric": null,
       "mandatory_caveat": "Potential legal category; applicability and liability not determined.",
-      "linked_controls": ["DPDP-001"],
+      "linked_controls": [
+        "DPDP-001"
+      ],
       "source_citation": {
         "document": "Digital Personal Data Protection Act, 2023 - Schedule",
         "version": "Act No. 22 of 2023",
@@ -283,52 +313,81 @@
     {
       "module_id": "DPDP-MOD-A",
       "name": "A. Personal Data Discovery & Scoping",
-      "controls": ["DPDP-001", "DPDP-005"]
+      "controls": [
+        "DPDP-001",
+        "DPDP-005"
+      ]
     },
     {
       "module_id": "DPDP-MOD-B",
       "name": "B. Reasonable Security Safeguards",
-      "controls": ["DPDP-006", "DPDP-016", "DPDP-018"]
+      "controls": [
+        "DPDP-006",
+        "DPDP-016",
+        "DPDP-018"
+      ]
     },
     {
       "module_id": "DPDP-MOD-C",
       "name": "C. Notice & Transparency",
-      "controls": ["DPDP-002", "DPDP-017"]
+      "controls": [
+        "DPDP-002",
+        "DPDP-017"
+      ]
     },
     {
       "module_id": "DPDP-MOD-D",
       "name": "D. Consent Architecture & Consent Managers",
-      "controls": ["DPDP-003", "DPDP-004", "DPDP-019"]
+      "controls": [
+        "DPDP-003",
+        "DPDP-004",
+        "DPDP-019"
+      ]
     },
     {
       "module_id": "DPDP-MOD-E",
       "name": "E. Retention & Erasure",
-      "controls": ["DPDP-008"]
+      "controls": [
+        "DPDP-008"
+      ]
     },
     {
       "module_id": "DPDP-MOD-F",
       "name": "F. Personal Data Breach Readiness",
-      "controls": ["DPDP-007"]
+      "controls": [
+        "DPDP-007"
+      ]
     },
     {
       "module_id": "DPDP-MOD-G",
       "name": "G. Data Principal Rights & Grievance Redressal",
-      "controls": ["DPDP-009", "DPDP-010"]
+      "controls": [
+        "DPDP-009",
+        "DPDP-010"
+      ]
     },
     {
       "module_id": "DPDP-MOD-H",
       "name": "H. Children & Persons with Disability Data",
-      "controls": ["DPDP-011", "DPDP-012"]
+      "controls": [
+        "DPDP-011",
+        "DPDP-012"
+      ]
     },
     {
       "module_id": "DPDP-MOD-I",
       "name": "I. Third-Party Processors & Cross-Border Transfers",
-      "controls": ["DPDP-014", "DPDP-015"]
+      "controls": [
+        "DPDP-014",
+        "DPDP-015"
+      ]
     },
     {
       "module_id": "DPDP-MOD-J",
       "name": "J. Significant Data Fiduciary (SDF) Governance",
-      "controls": ["DPDP-013"]
+      "controls": [
+        "DPDP-013"
+      ]
     }
   ],
   "controls": [
@@ -351,7 +410,9 @@
         "clause": "Sections 3, 4",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -373,7 +434,9 @@
         "clause": "Rule 3 (read with Act Section 5)",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -395,7 +458,9 @@
         "clause": "Section 6(1)-(3) and Section 7",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -417,7 +482,9 @@
         "clause": "Section 6(4)-(6)",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -439,7 +506,9 @@
         "clause": "Sections 4 and 6(1)",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -461,7 +530,9 @@
         "clause": "Rule 6(1)(a)-(g) (read with Act Section 8(5))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -483,7 +554,9 @@
         "clause": "Rule 7 (read with Act Section 8(6))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -505,7 +578,9 @@
         "clause": "Rule 8 & Third Schedule (read with Act Section 8(7)-(8))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -527,7 +602,9 @@
         "clause": "Sections 8(3) and 12",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -549,7 +626,9 @@
         "clause": "Rule 14 (read with Act Sections 11-14)",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -571,7 +650,9 @@
         "clause": "Rules 10 and 11 (read with Act Section 9(1)-(2))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -593,7 +674,9 @@
         "clause": "Rule 12 & Fourth Schedule (read with Act Section 9(3)-(5))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -615,7 +698,9 @@
         "clause": "Rule 13 (read with Act Section 10)",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -637,7 +722,9 @@
         "clause": "Section 8(2) (read with Rule 6(1)(f))",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -659,7 +746,9 @@
         "clause": "Rule 15 (read with Act Section 16)",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -681,7 +770,9 @@
         "clause": "Rule 6(1)(d)-(e) (read with Act Section 8(5))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -703,7 +794,9 @@
         "clause": "Rule 9 (read with Act Section 8(9))",
         "gazette_id": "G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -725,7 +818,9 @@
         "clause": "Section 8(5)",
         "gazette_id": "G.S.R. 843(E)",
         "url": "https://www.indiacode.nic.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     },
     {
@@ -747,7 +842,9 @@
         "clause": "Rule 4 & First Schedule (read with Act Sections 6(9), 27(1)(d))",
         "gazette_id": "G.S.R. 843(E) / G.S.R. 846(E)",
         "url": "https://www.meity.gov.in/",
-        "verified_at": "2026-12-06"
+        "verified_at": "2026-12-06",
+        "retrieved_at": "2026-12-08",
+        "verification_status": "verified"
       }
     }
   ]

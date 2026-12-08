@@ -40,7 +40,8 @@ export const CompliancePage: React.FC = () => {
                     <span className="font-mono">{String(p.status)}</span>
                   </div>
                   <p className="text-slate-500 mt-1">
-                    Effective: {String(p.effective_date)} · {String(p.citation)}
+                    Effective: {String(p.effective_date)} · {String(p.citation)} · Status:{' '}
+                    <span className="font-mono">{String(p.verification_status ?? 'verified')}</span>
                   </p>
                 </li>
               ))}
@@ -53,8 +54,11 @@ export const CompliancePage: React.FC = () => {
               {(data?.frameworks ?? []).map((fw) => (
                 <div key={String(fw.framework_id)} className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                   <span className="font-semibold block">{String(fw.name)}</span>
-                  <span className="text-slate-500 font-mono">
+                  <span className="text-slate-500 font-mono block">
                     {String(fw.version)} · {String(fw.control_count)} controls
+                  </span>
+                  <span className="text-[11px] font-mono text-amber-700 dark:text-amber-300 block mt-0.5">
+                    Citation: {String(fw.verification_status ?? 'unverified - legal review required')}
                   </span>
                 </div>
               ))}

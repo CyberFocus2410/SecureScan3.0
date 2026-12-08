@@ -1,4 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from '@playwright/test';
+
+const winPython = path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
+const unixPython = path.resolve(__dirname, '..', '.venv', 'bin', 'python');
+const pythonCmd = process.env.PYTHON || (fs.existsSync(winPython) ? winPython : fs.existsSync(unixPython) ? unixPython : 'python3');
 
 export default defineConfig({
   testDir: './e2e',
@@ -11,7 +17,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: '..\\.venv\\Scripts\\python.exe e2e/disposable_stack.py',
+    command: `"${pythonCmd}" e2e/disposable_stack.py`,
     url: 'http://127.0.0.1:4173/',
     reuseExistingServer: false,
     timeout: 60_000,

@@ -23,6 +23,16 @@ from app.gateway.exports import ExportFormat, render_release_export
 from app.models.atlas import AtlasEdge, AtlasNode
 from app.models.evidence import CanonicalFindingModel
 from app.models.models import AuditModel, RepositoryModel
+from app.models.persistence import (
+    MonitoringAlertModel,
+    MonitoringEnrollmentModel,
+    PlatformSettingModel,
+    ReleaseGateDecisionModel,
+    RemediationProposalModel,
+    RiskScenarioModel,
+    SwarmApprovalModel,
+    SwarmTaskModel,
+)
 from app.models.platform import OrganizationMembershipModel, OrganizationModel, ProjectModel
 from app.remediation.github_pr import RemediationCapabilities
 from app.swarm.registry import load_agent_registry
@@ -133,6 +143,8 @@ class SwarmSummaryResponse(BaseModel):
     kill_switch_supported: bool
     mock_model_ready: bool
     agents: list[SwarmAgentItem]
+    persisted_tasks_count: int = 0
+    persisted_approvals_count: int = 0
 
 
 class AtlasGraphNodeItem(BaseModel):
@@ -207,6 +219,7 @@ class FinancialRiskSummaryResponse(BaseModel):
     prediction_prohibited: bool
     statutory_ceilings: list[dict[str, Any]]
     disclaimer: str
+    persisted_scenarios: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ReleaseGateEvaluationResponse(BaseModel):
@@ -374,8 +387,25 @@ def get_platform_engines(
 
 @router.get("/swarm", response_model=SwarmSummaryResponse)
 def get_platform_swarm(
+    organization_id: Optional[str] = Query(default=None),
+    project_id: Optional[str] = Query(default=None),
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
 ) -> SwarmSummaryResponse:
+    tasks_count = 0
+    approvals_count = 0
+    if organization_id and project_id:
+        _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+        tasks_count = (
+            db.query(SwarmTaskModel)
+            .filter(SwarmTaskModel.organization_id == organization_id, SwarmTaskModel.project_id == project_id)
+            .count()
+        )
+        approvals_count = (
+            db.query(SwarmApprovalModel)
+            .filter(SwarmApprovalModel.organization_id == organization_id, SwarmApprovalModel.project_id == project_id)
+            .count()
+        )
     agents = load_agent_registry().list_all()
     items = [
         SwarmAgentItem(
@@ -394,6 +424,8 @@ def get_platform_swarm(
         kill_switch_supported=True,
         mock_model_ready=True,
         agents=items,
+        persisted_tasks_count=tasks_count,
+        persisted_approvals_count=approvals_count,
     )
 
 
@@ -490,7 +522,13 @@ def get_platform_compliance(
     as_of: Optional[str] = Query(default=None),
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
 ) -> ComplianceSummaryResponse:
-    target_date = date.fromisoformat(as_of) if as_of else datetime.now(timezone.utc).date()
+    if as_of:
+        try:
+            target_date = date.fromisoformat(as_of)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid 'as_of' date; expected YYYY-MM-DD.") from exc
+    else:
+        target_date = datetime.now(timezone.utc).date()
     dpdp = load_dpdp_policy_pack()
     global_pack = load_global_frameworks_pack()
     schedule = evaluate_commencement_schedule(as_of_date=target_date, pack=dpdp)
@@ -506,6 +544,9 @@ def get_platform_compliance(
                 "effective_date": p.effective_date.isoformat(),
                 "status": p.status.value,
                 "citation": f"{p.source_citation.document} ({p.source_citation.version}, {p.source_citation.clause})",
+                "source_url": p.source_citation.url,
+                "verified_at": p.source_citation.verified_at,
+                "verification_status": getattr(p.source_citation, "verification_status", "verified"),
             }
             for p in schedule.phases
         ],
@@ -515,6 +556,8 @@ def get_platform_compliance(
                 "name": fw.name,
                 "version": fw.version,
                 "control_count": len(fw.controls),
+                "authoritative_url": getattr(fw, "authoritative_url", ""),
+                "verification_status": getattr(fw, "verification_status", "verified" if fw.framework_id == "CERT-IN" else "unverified - legal review required"),
             }
             for fw in global_pack.frameworks
         ],
@@ -525,8 +568,31 @@ def get_platform_compliance(
 
 @router.get("/financial-risk", response_model=FinancialRiskSummaryResponse)
 def get_platform_financial_risk(
+    organization_id: Optional[str] = Query(default=None),
+    project_id: Optional[str] = Query(default=None),
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
 ) -> FinancialRiskSummaryResponse:
+    scenarios: list[dict[str, Any]] = []
+    if organization_id and project_id:
+        _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+        rows = (
+            db.query(RiskScenarioModel)
+            .filter(RiskScenarioModel.organization_id == organization_id, RiskScenarioModel.project_id == project_id)
+            .limit(100)
+            .all()
+        )
+        scenarios = [
+            {
+                "scenario_id": r.id,
+                "name": r.name,
+                "engine_id": r.engine_id,
+                "expected_annual_loss": r.expected_annual_loss,
+                "p95_loss": r.p95_loss,
+                "assumptions": r.assumptions_json,
+            }
+            for r in rows
+        ]
     dpdp = load_dpdp_policy_pack()
     return FinancialRiskSummaryResponse(
         engine_id="E24",
@@ -544,6 +610,7 @@ def get_platform_financial_risk(
             for p in dpdp.statutory_penalties
         ],
         disclaimer=MANDATORY_PENALTY_CAVEAT,
+        persisted_scenarios=scenarios,
     )
 
 
@@ -555,6 +622,15 @@ def get_platform_release_gates(
     db: Session = Depends(get_db),
 ) -> ReleaseGateEvaluationResponse:
     _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    persisted_decision = (
+        db.query(ReleaseGateDecisionModel)
+        .filter(
+            ReleaseGateDecisionModel.organization_id == organization_id,
+            ReleaseGateDecisionModel.project_id == project_id,
+        )
+        .order_by(ReleaseGateDecisionModel.created_at.desc())
+        .first()
+    )
     findings_count = (
         db.query(CanonicalFindingModel)
         .filter(
@@ -563,6 +639,17 @@ def get_platform_release_gates(
         )
         .count()
     )
+    if persisted_decision is not None:
+        return ReleaseGateEvaluationResponse(
+            organization_id=organization_id,
+            project_id=project_id,
+            decision=persisted_decision.decision,
+            averaging_prohibited=True,
+            evaluated_findings=max(persisted_decision.evaluated_findings, findings_count),
+            missing_engines=list(persisted_decision.missing_engines_json or []),
+            coverage_limitations=list(persisted_decision.coverage_limitations_json or []),
+            gate_breakdown=list(persisted_decision.gate_breakdown_json or []),
+        )
     reg = EngineRegistry()
     missing = [e.engine_id for e in reg.list_all() if e.state.value != "active"]
     eval_res = ReleaseGateEvaluator.evaluate(
@@ -604,6 +691,30 @@ def generate_platform_export(
         findings=[],
         observations=[],
     )
+    reg = EngineRegistry()
+    missing = [e.engine_id for e in reg.list_all() if e.state.value != "active"]
+    findings_count = (
+        db.query(CanonicalFindingModel)
+        .filter(
+            CanonicalFindingModel.organization_id == payload.organization_id,
+            CanonicalFindingModel.project_id == payload.project_id,
+        )
+        .count()
+    )
+    db.add(
+        ReleaseGateDecisionModel(
+            organization_id=payload.organization_id,
+            project_id=payload.project_id,
+            scan_id=f"ui-{payload.project_id}",
+            decision=decision.decision.value,
+            evaluated_findings=findings_count,
+            missing_engines_json=missing,
+            gate_breakdown_json=[g.model_dump(mode="json") for g in decision.gate_breakdown],
+            coverage_limitations_json=list(decision.coverage_limitations),
+            decided_by_user_id=principal.user_id,
+        )
+    )
+    db.commit()
     fmt = ExportFormat(payload.format)
     artifact = render_release_export(
         export_format=fmt,
@@ -633,9 +744,29 @@ def get_remediation_approvals(
     db: Session = Depends(get_db),
 ) -> RemediationApprovalsResponse:
     _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    rows = (
+        db.query(RemediationProposalModel)
+        .filter(
+            RemediationProposalModel.organization_id == organization_id,
+            RemediationProposalModel.project_id == project_id,
+        )
+        .order_by(RemediationProposalModel.created_at.desc())
+        .limit(100)
+        .all()
+    )
     return RemediationApprovalsResponse(
         live_github_writes=RemediationCapabilities().live_github_writes,
-        items=[],
+        items=[
+            RemediationApprovalItem(
+                approval_id=r.id,
+                finding_id=r.finding_id,
+                proposer_agent_id=r.proposer_agent_id,
+                status=r.status,
+                summary=r.summary,
+                live_github_writes=r.live_github_writes,
+            )
+            for r in rows
+        ],
     )
 
 
@@ -647,6 +778,24 @@ def get_monitoring_summary(
     db: Session = Depends(get_db),
 ) -> MonitoringSummaryResponse:
     _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    enrollments = (
+        db.query(MonitoringEnrollmentModel)
+        .filter(
+            MonitoringEnrollmentModel.organization_id == organization_id,
+            MonitoringEnrollmentModel.project_id == project_id,
+        )
+        .order_by(MonitoringEnrollmentModel.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    alerts_count = (
+        db.query(MonitoringAlertModel)
+        .filter(
+            MonitoringAlertModel.organization_id == organization_id,
+            MonitoringAlertModel.project_id == project_id,
+        )
+        .count()
+    )
     return MonitoringSummaryResponse(
         organization_id=organization_id,
         project_id=project_id,
@@ -660,7 +809,105 @@ def get_monitoring_summary(
             "compliance_posture_drift",
             "agent_budget_anomaly",
         ],
-        enrolled_targets=[],
-        alerts_count=0,
+        enrolled_targets=[
+            MonitoringTargetItem(
+                target_id=e.id,
+                target_uri=e.target_uri,
+                categories=list(e.categories_json or []),
+                status=e.status,
+            )
+            for e in enrollments
+        ],
+        alerts_count=alerts_count,
         unenrolled_touch_prohibited=True,
+    )
+
+
+class PlatformSettingUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    setting_key: str = Field(..., min_length=1, max_length=128)
+    setting_value: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlatformSettingItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    setting_id: str
+    setting_key: str
+    setting_value: dict[str, Any]
+
+
+class PlatformSettingsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str
+    project_id: str
+    settings: list[PlatformSettingItem]
+
+
+@router.get("/settings", response_model=PlatformSettingsResponse)
+def get_platform_settings(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> PlatformSettingsResponse:
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    rows = (
+        db.query(PlatformSettingModel)
+        .filter(
+            PlatformSettingModel.organization_id == organization_id,
+            PlatformSettingModel.project_id == project_id,
+        )
+        .order_by(PlatformSettingModel.setting_key.asc())
+        .all()
+    )
+    return PlatformSettingsResponse(
+        organization_id=organization_id,
+        project_id=project_id,
+        settings=[
+            PlatformSettingItem(
+                setting_id=r.id,
+                setting_key=r.setting_key,
+                setting_value=dict(r.setting_value_json or {}),
+            )
+            for r in rows
+        ],
+    )
+
+
+@router.put("/settings", response_model=PlatformSettingItem, dependencies=[Depends(require_csrf_and_origin)])
+def upsert_platform_setting(
+    payload: PlatformSettingUpsertRequest,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> PlatformSettingItem:
+    _authorize_project_read(principal, db, payload.organization_id, payload.project_id, Permission.PROJECT_ADMIN)
+    row = (
+        db.query(PlatformSettingModel)
+        .filter(
+            PlatformSettingModel.organization_id == payload.organization_id,
+            PlatformSettingModel.project_id == payload.project_id,
+            PlatformSettingModel.setting_key == payload.setting_key,
+        )
+        .first()
+    )
+    if row is None:
+        row = PlatformSettingModel(
+            organization_id=payload.organization_id,
+            project_id=payload.project_id,
+            setting_key=payload.setting_key,
+            setting_value_json=dict(payload.setting_value),
+            updated_by_user_id=principal.user_id,
+        )
+        db.add(row)
+    else:
+        row.setting_value_json = dict(payload.setting_value)
+        row.updated_by_user_id = principal.user_id
+    db.commit()
+    db.refresh(row)
+    return PlatformSettingItem(
+        setting_id=row.id,
+        setting_key=row.setting_key,
+        setting_value=dict(row.setting_value_json or {}),
     )

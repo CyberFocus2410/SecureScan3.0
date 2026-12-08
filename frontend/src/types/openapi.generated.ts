@@ -194,6 +194,10 @@ export interface OpenApiPaths {
   '/api/v1/platform/remediation/approvals': {
     GET: true;
   };
+  '/api/v1/platform/settings': {
+    GET: true;
+    PUT: true;
+  };
   '/api/v1/platform/swarm': {
     GET: true;
   };
@@ -480,6 +484,7 @@ export interface FinancialRiskSummaryResponse {
   disclaimer: string;
   engine_id: string;
   model_methodology: string;
+  persisted_scenarios?: Array<Record<string, unknown>>;
   prediction_prohibited: boolean;
   statutory_ceilings: Array<Record<string, unknown>>;
   statutory_ceilings_separated: boolean;
@@ -662,6 +667,25 @@ export interface PlatformOverviewResponse {
   project_count: number;
   repository_count: number;
   unavailable_message: string;
+}
+
+export interface PlatformSettingItem {
+  setting_id: string;
+  setting_key: string;
+  setting_value: Record<string, unknown>;
+}
+
+export interface PlatformSettingUpsertRequest {
+  organization_id: string;
+  project_id: string;
+  setting_key: string;
+  setting_value?: Record<string, unknown>;
+}
+
+export interface PlatformSettingsResponse {
+  organization_id: string;
+  project_id: string;
+  settings: Array<PlatformSettingItem>;
 }
 
 export interface ProjectCreateRequest {
@@ -857,6 +881,8 @@ export interface SwarmSummaryResponse {
   agents: Array<SwarmAgentItem>;
   kill_switch_supported: boolean;
   mock_model_ready: boolean;
+  persisted_approvals_count?: number;
+  persisted_tasks_count?: number;
   total_agents: number;
 }
 

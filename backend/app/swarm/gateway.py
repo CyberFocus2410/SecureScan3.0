@@ -554,8 +554,10 @@ class ToolPermissionGateway:
             )
             raise
 
-        if request.tool_name == "request_engine_check":
-            if not request.engine_id or request.engine_id not in profile.engine_dependencies:
+        if request.engine_id is not None or request.tool_name == "request_engine_check":
+            if not request.engine_id or (
+                request.tool_name == "request_engine_check" and request.engine_id not in profile.engine_dependencies
+            ):
                 raise ToolPermissionDeniedError(
                     f"Agent '{request.agent_id}' cannot request engine '{request.engine_id}'."
                 )

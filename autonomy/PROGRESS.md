@@ -26,22 +26,22 @@
 | 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |
 | 04 | Universal Evidence Engine | VERIFIED | wo/04-universal-evidence-engine | 0a040ac | qa-reviewer | planning/evidence/04.json |
 | 05 | Repository Intelligence + Atlas | VERIFIED | wo/05-repo-intelligence-atlas | f63cae3 | qa-reviewer | planning/evidence/05.json |
-| 06 | AI Swarm (24 agents) | VERIFIED | wo/06-ai-swarm | 6ea9698 | qa-reviewer | planning/evidence/06.json |
+| 06 | AI Swarm (24 agents) | REOPENED | wo/06-ai-swarm | 6ea9698 | qa-reviewer | planning/evidence/06.json |
 | 07 | Engineering assurance E01–E05 | VERIFIED | wo/07-engineering-assurance | 57dd102 | qa-reviewer | planning/evidence/07.json |
 | 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
 | 09 | API + database assurance | VERIFIED | wo/09-api-db-assurance | 4bc1694 | qa-reviewer | planning/evidence/09.json |
 | 10 | Performance + resilience | VERIFIED | wo/10-perf-resilience | cfea81a | qa-reviewer | planning/evidence/10.json |
-| 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
-| 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
-| 13 | Verified remediation | VERIFIED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
-| 14 | Continuous monitoring | VERIFIED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
-| 15 | Release gates | VERIFIED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
-| 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
-| 17 | Production hardening | VERIFIED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
+| 11 | DPDP + global compliance | REOPENED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
+| 12 | Financial risk | REOPENED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
+| 13 | Verified remediation | REOPENED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
+| 14 | Continuous monitoring | REOPENED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
+| 15 | Release gates | REOPENED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
+| 16 | Complete frontend | REOPENED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
+| 17 | Production hardening | REOPENED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
 | 18 | Controlled release package | VERIFIED | wo/18-controlled-release | 2048cf3 | qa-reviewer | planning/evidence/18.json |
-| F1 | Final adversarial sweep | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F1.json |
-| F2 | Documentation truth pass | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F2.json |
-| F3 | Final verification + handoff | VERIFIED | feature/phase02-platform-foundation | 672ad8f | qa-reviewer | planning/evidence/F3.json |
+| F1 | Final adversarial sweep | REOPENED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F1.json |
+| F2 | Documentation truth pass | REOPENED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F2.json |
+| F3 | Final verification + handoff | REOPENED | feature/phase02-platform-foundation | 672ad8f | qa-reviewer | planning/evidence/F3.json |
 
 ## Deferral ledger (22 controlled deferrals; 15 isolation-dependent, 7 future runtime/API)
 Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
@@ -59,7 +59,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-All 23 WOs VERIFIED; see HANDOFF.md for human-gated actions H-001..H-010.
+Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), frontend 25-page Playwright+axe, baseline/metrics honesty, security re-attack, legal citations, and clean-room reproduction.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)

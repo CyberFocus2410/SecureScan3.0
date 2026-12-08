@@ -38,6 +38,16 @@ from app.models.atlas import (
     AtlasNode,
     AtlasEdge,
 )
+from app.models.persistence import (
+    SwarmTaskModel,
+    SwarmApprovalModel,
+    RiskScenarioModel,
+    RemediationProposalModel,
+    MonitoringEnrollmentModel,
+    MonitoringAlertModel,
+    ReleaseGateDecisionModel,
+    PlatformSettingModel,
+)
 
 __all__ = [
     "RepositoryModel",
@@ -71,5 +81,13 @@ __all__ = [
     "EvidenceLinkModel",
     "AtlasNode",
     "AtlasEdge",
+    "SwarmTaskModel",
+    "SwarmApprovalModel",
+    "RiskScenarioModel",
+    "RemediationProposalModel",
+    "MonitoringEnrollmentModel",
+    "MonitoringAlertModel",
+    "ReleaseGateDecisionModel",
+    "PlatformSettingModel",
 ]
 
