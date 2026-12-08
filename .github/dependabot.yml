@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Note: fixtures/vulnerable-python-api and backend/requirements-scanners.txt are intentionally excluded
+    # from production runtime dependency updates.
+
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Note: fixtures/vulnerable-node-api is an intentionally vulnerable test fixture, not production code.
