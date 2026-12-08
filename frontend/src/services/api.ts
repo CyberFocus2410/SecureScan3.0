@@ -35,6 +35,7 @@ import {
 } from '../types/contracts';
 import {
   clearSecurityClientState,
+  resolveTrustedApiBaseUrl,
   secureRequest,
   setInMemoryCsrfToken,
 } from './secureClient';
@@ -91,7 +92,7 @@ export async function fetchHealth(signalOrCtx?: AbortSignal | { signal?: AbortSi
     signalOrCtx && 'aborted' in signalOrCtx
       ? signalOrCtx
       : (signalOrCtx as { signal?: AbortSignal } | undefined)?.signal;
-  const res = await fetch('/api/v1/health', { credentials: 'include', signal });
+  const res = await fetch(`${resolveTrustedApiBaseUrl()}/health`, { credentials: 'include', signal });
   if (!res.ok && res.status !== 503) throw new Error('Health check failed');
   return res.json();
 }
