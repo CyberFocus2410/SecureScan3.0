@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const winPython = path.resolve(__dirname, '..', '.venv', 'Scripts', 'python.exe');
 const unixPython = path.resolve(__dirname, '..', '.venv', 'bin', 'python');
 const pythonCmd = process.env.PYTHON || (fs.existsSync(winPython) ? winPython : fs.existsSync(unixPython) ? unixPython : 'python3');

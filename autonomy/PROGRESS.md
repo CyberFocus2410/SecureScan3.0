@@ -26,7 +26,7 @@
 | 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |
 | 04 | Universal Evidence Engine | VERIFIED | wo/04-universal-evidence-engine | 0a040ac | qa-reviewer | planning/evidence/04.json |
 | 05 | Repository Intelligence + Atlas | VERIFIED | wo/05-repo-intelligence-atlas | f63cae3 | qa-reviewer | planning/evidence/05.json |
-| 06 | AI Swarm (24 agents) | REOPENED | wo/06-ai-swarm | 6ea9698 | qa-reviewer | planning/evidence/06.json |
+| 06 | AI Swarm (24 agents) | VERIFIED | wo/06-ai-swarm | 6ea9698 | qa-reviewer | planning/evidence/06.json |
 | 07 | Engineering assurance E01–E05 | VERIFIED | wo/07-engineering-assurance | 57dd102 | qa-reviewer | planning/evidence/07.json |
 | 08 | Cybersecurity engines | VERIFIED | wo/08-cybersecurity-engines | 5829240 | qa-reviewer | planning/evidence/08.json |
 | 09 | API + database assurance | VERIFIED | wo/09-api-db-assurance | 4bc1694 | qa-reviewer | planning/evidence/09.json |

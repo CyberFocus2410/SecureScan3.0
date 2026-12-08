@@ -11,13 +11,13 @@
       "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m swarm -p no:cacheprovider -W error",
       "exit": 0,
       "passed": true,
-      "secs": 8.2,
-      "output_sha256": "6011c2392a1576bc4938356ad2398d1b39f6a90889adfaab626f70e5952559ad",
-      "output_tail": ".....................................                                    [100%]\n37 passed, 672 deselected in 5.57s"
+      "secs": 45.0,
+      "output_sha256": "32b04d10337cb77f9615315378affc4bf6e9f543b4e34b24615eb0254dad07bb",
+      "output_tail": ".....................................                                    [100%]\n37 passed, 858 deselected in 34.09s"
     }
   ],
-  "git": "d6965d9b1e0d7f9fabe41578cafda892c813575b",
-  "ts": "2026-12-07T18:40:53+0530",
-  "prev_digest": "",
-  "digest": "3c2a392ebe50ade61819fe58d24d4d35367521d57503ab799967d112a4ada278"
+  "git": "cfb831241f9677b5a16256acd00e0c42a7a9ae67",
+  "ts": "2026-12-08T10:03:39+0530",
+  "prev_digest": "3c2a392ebe50ade61819fe58d24d4d35367521d57503ab799967d112a4ada278",
+  "digest": "794f1d98de1f248c58e0c4e98ccd3d86bfc35f383dadb580fbfd8e41d391c235"
 }
