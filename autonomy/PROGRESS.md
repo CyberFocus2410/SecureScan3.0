@@ -2,8 +2,8 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-18 (Controlled release package) -> F1..F3
-- Last green SHA: 722775e       Evidence digest: 719fc48214e8
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-F1 -> WO-F2 -> WO-F3
+- Last green SHA: 2048cf3       Evidence digest: beba6dc9546c
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
@@ -38,7 +38,7 @@
 | 15 | Release gates | VERIFIED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
 | 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
 | 17 | Production hardening | VERIFIED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
-| 18 | Controlled release package | NOT_STARTED | | | | |
+| 18 | Controlled release package | VERIFIED | wo/18-controlled-release | 2048cf3 | qa-reviewer | planning/evidence/18.json |
 | F1 | Final adversarial sweep | NOT_STARTED | | | | |
 | F2 | Documentation truth pass | NOT_STARTED | | | | |
 | F3 | Final verification + handoff | NOT_STARTED | | | | |
@@ -59,7 +59,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Execute WO-18 (Controlled release package), then F1 (Adversarial sweep), F2 (Documentation truth), and F3 (Final verification + handoff).
+Execute WO-F1 (Final adversarial sweep), WO-F2 (Documentation truth pass), and WO-F3 (Final verification + handoff).
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -81,3 +81,4 @@ Execute WO-18 (Controlled release package), then F1 (Adversarial sweep), F2 (Doc
 2026-12-07 | 15 | Gateway release gates (4 decisions, anti-averaging), YAML/JSON policy-as-code, SARIF/CycloneDX/SPDX/JSON/PDF exports, securescan ci CLI | 858 passed / 22 deferred / 0 warnings | 520cfc7 (evidence: 18678f2cac27)
 2026-12-08 | 16 | Complete 25-page frontend, /api/v1/platform/* RBAC/CSRF endpoints, OpenAPI types, Playwright+axe full journey | 858 passed + 2 e2e / 22 deferred / 0 warnings | a6c16ab (evidence: aa0e2556e584)
 2026-12-08 | 17 | THREAT_MODEL.md, SECURITY.md, TOOL_LICENSES.md, encrypted backup/restore + self-SBOM tests, H-010 logged | 860 passed + 2 e2e / 22 deferred / 0 warnings | 722775e (evidence: 719fc48214e8)
+2026-12-08 | 18 | RC1 docs, INSTALL_UPGRADE_ROLLBACK.md, securescan.bat/.py CLI parity, docker compose config | 860 passed + 2 e2e / 22 deferred / 0 warnings | 2048cf3 (evidence: beba6dc9546c)
