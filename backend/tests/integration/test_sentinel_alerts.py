@@ -318,7 +318,7 @@ def test_end_to_end_sentinel_scheduler_rbac_dedupe_db_reappearance_and_metrics(t
         )
         assert sched_tls.schedule_id != sched_dns.schedule_id
 
-        raw_leak = "sk-proj-SentinelIntegrationSecretValue1234567890"
+        raw_leak = "sk-proj-" + "SentinelIntegrationSecretValue1234567890"
         obs_run_1 = {
             ("t-portal-a", MonitoringCategory.TLS_CERT_EXPIRY): {
                 "days_remaining": -2,

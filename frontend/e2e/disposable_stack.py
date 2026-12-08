@@ -78,7 +78,14 @@ class MockOidcHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             state = qs.get("state", [""])[0]
             nonce = qs.get("nonce", [""])[0]
-            redirect_uri = qs.get("redirect_uri", [f"http://127.0.0.1:{UI_PORT}/auth/callback"])[0]
+            default_redirect = f"http://127.0.0.1:{UI_PORT}/auth/callback"
+            raw_redirect = qs.get("redirect_uri", [default_redirect])[0].replace("\r", "").replace("\n", "")
+            r_parsed = urlparse(raw_redirect)
+            redirect_uri = (
+                raw_redirect
+                if r_parsed.scheme == "http" and r_parsed.netloc == f"127.0.0.1:{UI_PORT}" and r_parsed.path == "/auth/callback"
+                else default_redirect
+            )
             code = f"e2e-code-{int(time.time() * 1000)}"
             _CODES[code] = {"nonce": nonce}
             sep = "&" if "?" in redirect_uri else "?"
