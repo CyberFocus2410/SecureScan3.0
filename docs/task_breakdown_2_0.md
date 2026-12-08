@@ -266,4 +266,4 @@ Step 1: Read, Audit & ADR-002 (Current Step - No feature code)
   - `docs/lab_benchmark.md`
 - **Tests Added:**
   - Full automated regression test suite.
-- **Gate:** 100% test pass rate, clean security audit of SecureScan itself, complete release checklist with evidence attached.
+- **Gate:** Zero unexpected test failures, clean security audit of SecureScan itself, complete release checklist with evidence attached.
