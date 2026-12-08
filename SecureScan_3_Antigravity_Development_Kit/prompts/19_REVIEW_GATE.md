@@ -1,0 +1,2 @@
+# Independent phase review prompt
+Review the most recent phase report and changed code against its phase prompt and governing specifications. Do not trust claims of completion; inspect diffs and reproduce safe local tests. Verify authorization, tenancy, evidence integrity, failure states and regressions relevant to the phase. Report findings ranked by severity with file locations and actual test evidence. Do not edit code during review. Decide PASS or BLOCKED, list exact corrections required, and update the tracker only when supported. Do not approve deployment.

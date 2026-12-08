@@ -1,0 +1,13 @@
+# Baseline assessment execution boundary
+
+Phase 01.5 keeps repository assessment, dynamic assessment and runtime database execution unavailable. The application has no configuration switch that treats a host, registered queue worker, CLI version probe, or executable installation as approval to assess untrusted content.
+
+- **Audit submission.** The API first checks the session grant and any target requirements, then applies the common capability policy before creating or enqueueing a new audit. The queue is the only dispatch mechanism. An unavailable queue has no in-process fallback.
+- **Repository intake.** Public GitHub registration records repository metadata without fetching code. Upload checks the policy before multipart parsing and before staging a ZIP or folder. Existing authorized metadata remains readable.
+- **Worker.** Current worker code checks the same policy and records a terminal refusal for queued audits before claiming work, importing sources, calling transports or invoking scanners. The queue entry point and direct worker entry point share this check. Conditional updates preserve cancelled and previously claimed states. If a future runner policy becomes available, the worker still checks its current repository grant and refuses dynamic work.
+- **Sandbox selection.** Hosted and development subprocess alternatives are disabled in the assessment factory. The hosted class also refuses direct execution. Render no longer opts into hosted execution. Bubblewrap version output is diagnostic only.
+- **Other paths.** Scheduled change comparison uses existing audit records and does not dispatch assessments. CI reads persisted evidence. Target challenges and authorized diagnostics, findings, reports and artifact downloads remain control-plane operations.
+- **Readiness.** `/live` covers process liveness. `/health` reports control-plane readiness, assessment readiness and capabilities independently. Existing deployment probes continue to use control-plane semantics. The Home page reads the capability field and disables submission. Audit Progress displays persisted component outcomes.
+- **Operational boundary.** Replace or stop old API and worker binaries before exposing this configuration. Already-running processes from a version predating this gate are outside the code's enforcement scope. Phase 03 owns independently verified isolation, acquisition, worker authorization leases, resource limits, egress and cancellation. Runtime and dynamic engines retain their later-phase acceptance gates.
+
+[Regression inventory](PHASE_01_5_TEST_INVENTORY.md) | [Blocker closure](FR_BLOCKER_CLOSURE.md)

@@ -1,0 +1,13 @@
+# Phase 01.16 independent SBOM closure
+
+**Recommendation: BLOCKED.**
+
+The 125-path candidate independently matched SHA-256 `c4d0d5b4abc976c568efc2648facf61f0b66bde255071e3aa31ebb279a0dfa56`. Migration head is `009_sbom_component_scope`. The Phase 01.14 persistence defect closed. The original six probes passed, and the tracked cases reproduced required, development, optional and unknown scope through the actual writer and both regenerated formats.
+
+The independent root-scope comparison found a distinct enabled-path defect. A dependency declared required in `package.json` and optional in the matching lockfile root obtained optional scope and current assurance. The standalone CLI passed. This is conflicting evidence about the same resolved installation and violates INV-02 and FR-03. The inventory digest faithfully preserves the incorrect classification because the disagreement occurs before hashing. [Exact reproduction, source and required correction](../audit/PHASE_01_16_CLOSURE_EVIDENCE.md)
+
+All 141 targeted cases passed. Both fresh full suites collected 332 cases, with 310 passed, 22 blocked and zero failed. The per-case results and exclusion reasons matched Phase 01.15. SQLite and PostgreSQL independently passed migration 009, scope persistence, legacy-row preservation, rollback and downgrade checks. The independent supplemental run reported ten passes and one failure. Field changes and ownership movement were rejected by both exports and CI.
+
+INV-01 execution denial and INV-03 historical evidence exclusion remain supported. INV-02 remains open for contradictory scope declarations. FR-04 atomicity passed on both database dialects. FR-05 readiness separation and real Redis/RQ stale-job refusal carry their prior verified evidence on unchanged relevant paths. Registry authenticity, installation integrity, complete dependency graphs, live OSV, browser end-to-end and production isolation remain outside the evidence. The nine future phase assignments and all 22 deferred positive-path cases remain preserved. [Controlled deferrals](../audit/FINAL_CONTROLLED_DEFERRALS.md)
+
+Phase 02 remains held. The proposed controlled restriction keeps historical reads and disables successful assurance for affected SBOM evidence pending Phase 04 and Phase 08 acceptance after Phase 03 prerequisites. The restriction requires implementation, independent review and explicit human approval. For either closure path, a human must explicitly accept the corrected reviewed digest and any exact amendment. Staging and local commit require separate authorization. [Alternative proposal](../audit/BASELINE_ACCEPTANCE_AMENDMENT_PROPOSAL.md) | [Git preservation procedure](../PHASE_02_HANDOFF.md)
