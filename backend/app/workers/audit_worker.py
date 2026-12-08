@@ -409,6 +409,42 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         findings_count=len(dast_res.findings),
                     ))
                     _record_component(db, audit_id, "dast", "COMPLETED")
+
+                    # Complementary Strix-inspired HTTP probe & Nuclei template scan
+                    from app.scanners.httpx_probe import HttpxProbeAdapter
+                    from app.scanners.nuclei import NucleiAdapter
+                    for dast_cls, dast_name in ((HttpxProbeAdapter, "httpx_probe"), (NucleiAdapter, "nuclei")):
+                        inst = dast_cls()
+                        res = inst.execute(target_dir, {"target_url": target_url})
+                        for rf in res.raw_findings:
+                            db.add(FindingModel(
+                                id=str(uuid.uuid4()),
+                                audit_id=audit_id,
+                                fingerprint=str(getattr(rf, "fingerprint", None) or uuid.uuid4().hex[:16]),
+                                scanner_name=dast_name,
+                                scanner_version=res.version,
+                                rule_id=rf.rule_id,
+                                category=rf.category,
+                                severity=rf.severity.value if hasattr(rf.severity, "value") else str(rf.severity),
+                                confidence=rf.confidence.value if hasattr(rf.confidence, "value") else str(rf.confidence),
+                                title=rf.title[:255],
+                                description=rf.description,
+                                file_path=rf.file_path[:1024],
+                                start_line=rf.start_line,
+                                end_line=rf.end_line,
+                                redacted_snippet=rf.raw_snippet,
+                                technical_fix=rf.technical_fix,
+                            ))
+                        db.add(ScannerRunModel(
+                            id=str(uuid.uuid4()),
+                            audit_id=audit_id,
+                            scanner=dast_name,
+                            version=res.version,
+                            status=res.status,
+                            duration_ms=res.duration_ms,
+                            findings_count=len(res.raw_findings),
+                            error_code=res.error_code,
+                        ))
                 except Exception as exc:
                     db.add(ScannerRunModel(
                         id=str(uuid.uuid4()),
