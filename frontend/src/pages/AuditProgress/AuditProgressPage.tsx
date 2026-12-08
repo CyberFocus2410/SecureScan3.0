@@ -28,6 +28,10 @@ const ENGINE_DISPLAY_NAMES: Record<string, string> = {
   api_security: 'API Security & BOLA Analyzer',
   ai_security: 'AI & LLM Security Analyzer',
   sbom: 'SBOM Supply Chain Generator',
+  dast_zap: 'OWASP ZAP DAST Scanner',
+  httpx_probe: 'HTTPX Security Header Probe',
+  nuclei: 'Nuclei Template Scanner',
+  database_runtime: 'Runtime Database Assurance',
 };
 
 function formatEngineName(run: ScannerRun): string {
