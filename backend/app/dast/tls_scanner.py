@@ -41,8 +41,9 @@ class TlsScanner:
             ))
             return findings
 
-        # Connect with standard SSL context
+        # Connect with standard SSL context (TLS 1.2+)
         context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = True
         context.verify_mode = ssl.CERT_REQUIRED
 

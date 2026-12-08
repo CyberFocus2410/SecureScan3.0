@@ -176,8 +176,10 @@ def _mock_public_oidc_dns(monkeypatch):
     real_getaddrinfo = socket.getaddrinfo
 
     def _fake_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-        if isinstance(host, str) and host.rstrip(".").endswith("example.com"):
-            return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port or 443))]
+        if isinstance(host, str):
+            host_norm = host.rstrip(".").lower()
+            if host_norm == "example.com" or host_norm.endswith(".example.com"):
+                return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port or 443))]
         return real_getaddrinfo(host, port, family, type, proto, flags)
 
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)

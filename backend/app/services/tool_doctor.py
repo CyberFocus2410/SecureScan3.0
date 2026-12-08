@@ -58,7 +58,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (Custom AST Engine)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         semgrep_ok, semgrep_ver = False, None
 
     results.append({
@@ -91,7 +92,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (Custom Source->Sink Analyzer)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         codeql_ok, codeql_ver = False, None
 
     results.append({
@@ -130,7 +132,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (Native Regex & High-Entropy Detector)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         gitleaks_ok, gitleaks_ver = False, None
         trufflehog_ok, trufflehog_ver = False, None
 
@@ -176,7 +179,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (Offline Advisory Lockfile Analyzer)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         osv_ok, osv_ver = False, None
         pip_audit_ok, pip_audit_ver = False, None
         trivy_ok, trivy_ver = False, None
@@ -207,7 +211,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (Native CycloneDX Parser)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         syft_ok, syft_ver = False, None
 
     results.append({
@@ -236,7 +241,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (IacConfigScanner Container Engine)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         hadolint_ok, hadolint_ver = False, None
 
     results.append({
@@ -265,7 +271,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (IacConfigScanner Engine)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         checkov_ok, checkov_ver = False, None
 
     results.append({
@@ -295,7 +302,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (IacConfigScanner GitHub Actions Engine)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         zizmor_ok, zizmor_ver = False, None
         actionlint_ok, actionlint_ver = False, None
 
@@ -329,7 +337,8 @@ def run_tool_diagnostics() -> Dict[str, Any]:
     except Exception as exc:
         status = "FALLBACK_ACTIVE"
         active = "FALLBACK (OSV Lockfile Analyzer)"
-        details = f"Fallback active ({exc})"
+        logger.warning("Tool doctor fallback triggered: %s", exc)
+        details = "Fallback active (primary tool probe unavailable)"
         retire_ok, retire_ver = False, None
 
     results.append({

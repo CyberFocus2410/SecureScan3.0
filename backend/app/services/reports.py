@@ -1,5 +1,6 @@
 """Report generation service (FR-RPT, FR-ACC)."""
 import os
+import re
 import uuid
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -37,12 +38,33 @@ def create_or_run_report(audit_id: str, format_str: str, session_id: str, db: Se
             status_code=400
         )
 
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", audit_id):
+        raise SecureScanException(
+            code=ErrorCode.ERR_VALIDATION_ERROR,
+            message="Invalid audit identifier.",
+            status_code=400,
+        )
+
     report_id = str(uuid.uuid4())
-    audit_reports_dir = os.path.join(REPORTS_STORAGE_DIR, audit_id)
+    base_real = os.path.realpath(REPORTS_STORAGE_DIR)
+    os.makedirs(base_real, exist_ok=True)
+    audit_reports_dir = os.path.realpath(os.path.join(base_real, audit_id))
+    if not audit_reports_dir.startswith(base_real + os.sep):
+        raise SecureScanException(
+            code=ErrorCode.ERR_VALIDATION_ERROR,
+            message="Invalid report directory.",
+            status_code=400,
+        )
     os.makedirs(audit_reports_dir, exist_ok=True)
 
     file_name = f"{report_id}.{format_clean}"
-    storage_path = os.path.join(audit_reports_dir, file_name)
+    storage_path = os.path.realpath(os.path.join(audit_reports_dir, file_name))
+    if not storage_path.startswith(audit_reports_dir + os.sep):
+        raise SecureScanException(
+            code=ErrorCode.ERR_VALIDATION_ERROR,
+            message="Invalid report path.",
+            status_code=400,
+        )
 
     # Generate content
     if format_clean == "json":

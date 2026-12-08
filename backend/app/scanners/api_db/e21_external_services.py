@@ -62,6 +62,7 @@ class ExternalServiceSpec(BaseModel):
 def default_tls_probe(host: str, port: int, timeout: float) -> dict[str, Any]:
     """Bounded, read-only TLS handshake inspection for certificate & protocol hygiene."""
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED
     with socket.create_connection((host, port), timeout=timeout) as sock:
