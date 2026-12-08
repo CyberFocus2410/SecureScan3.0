@@ -2,8 +2,8 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-F1 -> WO-F2 -> WO-F3
-- Last green SHA: 2048cf3       Evidence digest: beba6dc9546c
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-F3 (Final verification + handoff)
+- Last green SHA: fbb0517       Evidence digest: 042799123b45
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
@@ -39,8 +39,8 @@
 | 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
 | 17 | Production hardening | VERIFIED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
 | 18 | Controlled release package | VERIFIED | wo/18-controlled-release | 2048cf3 | qa-reviewer | planning/evidence/18.json |
-| F1 | Final adversarial sweep | VERIFIED | | | | |
-| F2 | Documentation truth pass | NOT_STARTED | | | | |
+| F1 | Final adversarial sweep | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F1.json |
+| F2 | Documentation truth pass | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F2.json |
 | F3 | Final verification + handoff | NOT_STARTED | | | | |
 
 ## Deferral ledger (22 controlled deferrals; 15 isolation-dependent, 7 future runtime/API)
@@ -59,7 +59,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Execute WO-F1 (Final adversarial sweep), WO-F2 (Documentation truth pass), and WO-F3 (Final verification + handoff).
+Complete WO-F3 (Final verification + handoff), verify Gate F3, and print final run summary.
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -82,3 +82,5 @@ Execute WO-F1 (Final adversarial sweep), WO-F2 (Documentation truth pass), and W
 2026-12-08 | 16 | Complete 25-page frontend, /api/v1/platform/* RBAC/CSRF endpoints, OpenAPI types, Playwright+axe full journey | 858 passed + 2 e2e / 22 deferred / 0 warnings | a6c16ab (evidence: aa0e2556e584)
 2026-12-08 | 17 | THREAT_MODEL.md, SECURITY.md, TOOL_LICENSES.md, encrypted backup/restore + self-SBOM tests, H-010 logged | 860 passed + 2 e2e / 22 deferred / 0 warnings | 722775e (evidence: 719fc48214e8)
 2026-12-08 | 18 | RC1 docs, INSTALL_UPGRADE_ROLLBACK.md, securescan.bat/.py CLI parity, docker compose config | 860 passed + 2 e2e / 22 deferred / 0 warnings | 2048cf3 (evidence: beba6dc9546c)
+2026-12-08 | F1 | Cross-subsystem adversarial sweep (35+41 tests), gitleaks clean (0 leaks), bandit 0 High | 860 passed / 22 deferred / 0 warnings | fbb0517 (evidence: 112bf99041f0)
+2026-12-08 | F2 | Documentation & spec truth pass across all 12 core specs & release docs | 860 passed / 22 deferred / 0 warnings | fbb0517 (evidence: 042799123b45)
