@@ -367,7 +367,7 @@ def run_tool_diagnostics() -> Dict[str, Any]:
             "active_engine": "none (fail-closed enforced)" if settings.ENVIRONMENT.lower() == "production" else "unavailable",
             "environment": settings.ENVIRONMENT,
             "fail_closed_enforced": settings.ENVIRONMENT.lower() == "production",
-            "details": str(err)
+            "details": "Sandbox engine unavailable (see server logs)"
         }
 
     # Summary
