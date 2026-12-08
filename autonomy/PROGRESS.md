@@ -41,7 +41,7 @@
 | 18 | Controlled release package | VERIFIED | wo/18-controlled-release | 2048cf3 | qa-reviewer | planning/evidence/18.json |
 | F1 | Final adversarial sweep | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F1.json |
 | F2 | Documentation truth pass | VERIFIED | feature/phase02-platform-foundation | fbb0517 | qa-reviewer | planning/evidence/F2.json |
-| F3 | Final verification + handoff | REOPENED | feature/phase02-platform-foundation | 672ad8f | qa-reviewer | planning/evidence/F3.json |
+| F3 | Final verification + handoff | VERIFIED | feature/phase02-platform-foundation | 672ad8f | qa-reviewer | planning/evidence/F3.json |
 
 ## Deferral ledger (22 controlled deferrals; 15 isolation-dependent, 7 future runtime/API)
 Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
