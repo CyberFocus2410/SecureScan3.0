@@ -1,10 +1,10 @@
 {
   "gate": "baseline",
   "ok": false,
-  "exit": 1,
+  "exit": 0,
   "counts": {
-    "passed": 872,
-    "failed": 3,
+    "passed": 875,
+    "failed": 0,
     "skipped": 24,
     "deselected": 0,
     "xfailed": 0,
@@ -13,11 +13,10 @@
     "warnings": 0
   },
   "problems": [
-    "unexpected failures/errors: failed=3 errors=0",
-    "working tree not clean:\nM .env.example\n M backend/app/api/v1/auth.py\n M backend/app/core/config.py\n M backend/app/models/platform.py\n M backend/tests/security/test_route_inventory_default_deny.py\n M backend/tests/unit/test_migrations.py\n M frontend/e2e/phase026.spec.ts\n M frontend/e2e/wo16-platform.spec.ts\n M frontend/e2e/zz-audit-frontend-25pages.spec.ts\n M frontend/src/App.tsx\n M frontend/src/auth/AuthContext.tsx\n M frontend/src/pages/Auth/LoginPage.tsx\n M frontend/src/pages/Auth/OidcCallbackPage.tsx\n M frontend/src/"
+    "working tree not clean:\nM planning/evidence/baseline.json"
   ],
-  "output_sha256": "707b9f309880c62929dd1107abf1e322ca2bc377632581db4fe800de9cbec385",
-  "git": "688a60b426614cc115c3c3f30280763c7030cc10",
-  "secs": 360.4,
-  "ts": "2026-12-08T14:18:15+0530"
+  "output_sha256": "9379db35c888d306597d082e899fa9f5a7e48cb05fc2e1a724865e24ff1151ee",
+  "git": "8d5cc6313da6f26a153a37e24b18fc398a84a67f",
+  "secs": 228.8,
+  "ts": "2026-12-08T14:38:53+0530"
 }
