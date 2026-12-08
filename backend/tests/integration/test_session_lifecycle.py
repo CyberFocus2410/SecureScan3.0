@@ -333,6 +333,14 @@ def test_migration_011_to_012_sqlite_and_postgres(tmp_path):
                 "evidence_links",
                 "atlas_nodes",
                 "atlas_edges",
+                "swarm_tasks",
+                "swarm_approvals",
+                "risk_scenarios",
+                "remediation_proposals",
+                "monitoring_enrollments",
+                "monitoring_alerts",
+                "release_gate_decisions",
+                "platform_settings",
             }
 
             # Safe downgrade when empty

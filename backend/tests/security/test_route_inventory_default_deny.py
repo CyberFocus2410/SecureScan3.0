@@ -49,6 +49,12 @@ def _all_api_routes() -> list[tuple[str, str]]:
                 if m in {"HEAD", "OPTIONS"}:
                     continue
                 items.append((m, r.path))
+    for path, methods in (fastapi_app.openapi().get("paths") or {}).items():
+        if isinstance(methods, dict):
+            for m in methods:
+                mu = m.upper()
+                if mu in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+                    items.append((mu, path))
     return sorted(set(items))
 
 

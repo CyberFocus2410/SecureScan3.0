@@ -340,6 +340,14 @@ def test_migration_013_to_014_sqlite_and_postgres(tmp_path):
                 "evidence_links",
                 "atlas_nodes",
                 "atlas_edges",
+                "swarm_tasks",
+                "swarm_approvals",
+                "risk_scenarios",
+                "remediation_proposals",
+                "monitoring_enrollments",
+                "monitoring_alerts",
+                "release_gate_decisions",
+                "platform_settings",
             }
             with engine.connect() as conn:
                 row = conn.execute(text("SELECT organization_id, project_id FROM repositories WHERE id = 'r-leg'")).first()
