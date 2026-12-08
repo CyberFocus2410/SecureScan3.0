@@ -8,12 +8,12 @@
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 884 |
-| Passed | 374 | 376 | 860 |
+| Collected | 396 | 398 | 895 |
+| Passed | 374 | 376 | 871 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
-| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 016_repo_intelligence_atlas |
+| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 017_audit1_persistence_tables |
 | Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | 3ef346b (tip) / fbf00d2 (kit) | |
 
 ## Work order ledger
@@ -56,7 +56,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 - `H-010` (H5): Independent third-party security assessment & penetration test + prod isolation/PostgreSQL verification.
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
-Critical: 0  High: 2  Medium: 1  Low: 1
+Critical: 0  High: 0  Medium: 0  Low: 1
 
 ## Next action (always keep this one line current)
 Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), frontend 25-page Playwright+axe, baseline/metrics honesty, security re-attack, legal citations, and clean-room reproduction.
