@@ -122,6 +122,10 @@ def test_tenant_project_isolation_lists_exports_and_dashboard(tmp_path, monkeypa
         db.add_all([aud_a1, aud_a2, aud_b1, aud_leg])
         db.flush()
 
+        for control_id, state in [("SEC-001", "PASS_EVIDENCED"), ("SEC-002", "NOT_VERIFIED")]:
+            db.add(ControlResultModel(audit_id=aud_a1.id, domain="SECURITY", control_id=control_id,
+                                      title=control_id, state=state, rationale="Fixture result"))
+
         f_a1 = FindingModel(id=str(uuid.uuid4()), audit_id=aud_a1.id, fingerprint="fp-a1", scanner_name="bandit", scanner_version="1.0", rule_id="B101", category="SAST", severity="HIGH", confidence="HIGH", title="A1 Finding", description="d", file_path="a.py", start_line=1, end_line=1)
         f_b1 = FindingModel(id=str(uuid.uuid4()), audit_id=aud_b1.id, fingerprint="fp-b1", scanner_name="bandit", scanner_version="1.0", rule_id="B101", category="SAST", severity="HIGH", confidence="HIGH", title="B1 Finding", description="d", file_path="b.py", start_line=1, end_line=1)
         db.add_all([f_a1, f_b1])
@@ -155,6 +159,21 @@ def test_tenant_project_isolation_lists_exports_and_dashboard(tmp_path, monkeypa
         assert client.get(f"/api/v1/reports/{rep_a1_id}/download", headers=h_pa1).status_code == 200
 
         # Tenant-scoped list, search, and dashboard only return Proj A1 (never Proj A2, Org B, or legacy)
+        coverage_url = f"/api/v1/audits/{aud_a1_id}/security/coverage"
+        response = client.get(coverage_url, params={"limit": 1, "offset": 1}, headers=h_pa1)
+        assert response.status_code == 200
+        coverage = response.json()
+        assert [control["control_id"] for control in coverage["controls"]] == ["SEC-002"]
+        assert coverage["summary"]["total_controls"] == 2
+        assert coverage["summary"]["evidenced_pass"] == 1
+        assert coverage["summary"]["coverage_ratio"] == 0.5
+        assert client.get(coverage_url, headers=h_ob).status_code == 404
+        project_list = f"/api/v1/organizations/{org_a_id}/projects"
+        page = client.get(project_list, params={"limit": 1}, headers=h_pa1)
+        assert page.status_code == 200
+        assert [item["id"] for item in page.json()] == [proj_a1_id]
+        assert client.get(project_list, params={"limit": 1, "offset": 1}, headers=h_pa1).json() == []
+        assert client.get(project_list, headers=h_ob).status_code == 404
         audits_pa1 = client.get("/api/v1/audits", headers=h_pa1).json()
         assert [a["id"] for a in audits_pa1] == [aud_a1_id]
         assert client.get("/api/v1/audits?q=a2", headers=h_pa1).json() == []

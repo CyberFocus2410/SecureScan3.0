@@ -241,10 +241,12 @@ def list_consent_records(
     target_id: str,
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
 ):
     """Retrieve recorded consent records for a target."""
     authorize_target_access(db, target_id=target_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_READ)
     return db.query(ConsentRecordModel).filter(
         ConsentRecordModel.target_id == target_id
-    ).order_by(ConsentRecordModel.accepted_at.desc()).all()
+    ).order_by(ConsentRecordModel.accepted_at.desc(), ConsentRecordModel.id).offset(offset).limit(limit).all()

@@ -28,7 +28,7 @@ def test_binary_artifact_sha256_before_publish(tmp_path, monkeypatch, digest_kin
         def geturl(self):
             return "https://github.com/example/release/download/v1/tool"
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *args, **kwargs: Response(payload))
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *args, **kwargs: Response(payload))
     spec = {"sha256": digest, "type": "binary", "release_url": "https://github.com/example/tool"}
     dest = tmp_path / "bin"
     if digest_kind == "valid":
@@ -38,6 +38,23 @@ def test_binary_artifact_sha256_before_publish(tmp_path, monkeypatch, digest_kin
         with pytest.raises(ValueError, match="SHA-256"):
             module["install_binary"]("tool", spec, dest)
         assert not (dest / "tool").exists()
+
+
+@pytest.mark.parametrize("location", [
+    "http://github.com/release", "https://127.0.0.1/tool",
+    "https://github.com@untrusted.invalid/tool", "https://github.com:8443/tool",
+    "https://release-assets.githubusercontent.com.untrusted.invalid/tool",
+])
+def test_binary_redirect_is_rejected_before_request(location):
+    from urllib.request import Request
+
+    module = runpy.run_path(str(Path(__file__).parents[2] / "scripts" / "install_tools.py"))
+    handler = module["ReleaseRedirectHandler"]()
+    request = Request("https://github.com/example/tool")
+    with pytest.raises(ValueError, match="trusted HTTPS"):
+        handler.redirect_request(request, None, 302, "Found", {}, location)
+    allowed = "https://release-assets.githubusercontent.com/example/tool"
+    assert handler.redirect_request(request, None, 302, "Found", {}, allowed).full_url == allowed
 
 
 def test_outbound_redirect_and_oversized_response_are_rejected(monkeypatch):

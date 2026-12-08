@@ -1,4 +1,5 @@
 """Security controls evaluation engine (FR-SEC, D-03, D-16, rules.md)."""
+from collections import Counter
 import uuid
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
@@ -59,7 +60,7 @@ def evaluate_security_controls(
 ) -> list[ControlResultModel]:
     """
     Evaluates all 32 security controls against scanner findings and evidence.
-    Applies frozen 6-state logic and conservative semantics per FRD §3.
+    Applies frozen 6-state logic and conservative semantics per FRD Â§3.
     """
     # Load frozen policy definitions
     bundle = get_policy_bundle()
@@ -411,13 +412,17 @@ def calculate_security_coverage(control_results: list[ControlResultModel]) -> Se
     Evidenced = PASS_EVIDENCED + FAIL_EVIDENCED
     Applicable = Total - NOT_APPLICABLE
     """
-    total = len(control_results)
-    pass_cnt = sum(1 for c in control_results if c.state == ControlState.PASS_EVIDENCED.value)
-    fail_cnt = sum(1 for c in control_results if c.state == ControlState.FAIL_EVIDENCED.value)
-    gap_cnt = sum(1 for c in control_results if c.state == ControlState.POTENTIAL_GAP.value)
-    unver_cnt = sum(1 for c in control_results if c.state == ControlState.NOT_VERIFIED.value)
-    na_cnt = sum(1 for c in control_results if c.state == ControlState.NOT_APPLICABLE.value)
-    err_cnt = sum(1 for c in control_results if c.state == ControlState.ERROR.value)
+    return coverage_from_state_counts(Counter(row.state for row in control_results))
+
+
+def coverage_from_state_counts(counts: dict[str, int]) -> SecurityCoverageSummary:
+    total = sum(counts.values())
+    pass_cnt = counts.get(ControlState.PASS_EVIDENCED.value, 0)
+    fail_cnt = counts.get(ControlState.FAIL_EVIDENCED.value, 0)
+    gap_cnt = counts.get(ControlState.POTENTIAL_GAP.value, 0)
+    unver_cnt = counts.get(ControlState.NOT_VERIFIED.value, 0)
+    na_cnt = counts.get(ControlState.NOT_APPLICABLE.value, 0)
+    err_cnt = counts.get(ControlState.ERROR.value, 0)
 
     applicable = total - na_cnt
     evidenced = pass_cnt + fail_cnt

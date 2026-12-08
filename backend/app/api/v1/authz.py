@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth.session_deps import get_authenticated_principal, require_csrf_and_origin
 from app.auth.session_service import ValidatedSession
 from app.authorization.deps import require_org_permission
-from app.authorization.engine import AuthorizationDeniedError, authorize, require_authorized
+from app.authorization.engine import AuthorizationDeniedError, readable_org_projects, require_authorized
 from app.authorization.interfaces import AuthenticatedPrincipal, AuthorizationDecision, AuthorizationRequest
 from app.authorization.membership_service import (
     MembershipGovernanceError,
@@ -100,7 +100,7 @@ def list_org_members(
 ):
     """List organization memberships (requires ORG_READ in org_id)."""
     response.headers["Cache-Control"] = "no-store"
-    rows = db.query(OrganizationMembershipModel).filter_by(organization_id=org_id).offset(offset).limit(limit).all()
+    rows = db.query(OrganizationMembershipModel).filter_by(organization_id=org_id).order_by(OrganizationMembershipModel.id).offset(offset).limit(limit).all()
     return [
         MembershipResponse(
             id=r.id,
@@ -327,6 +327,8 @@ class OrgSummaryResponse(BaseModel):
 def list_my_organizations(
     response: Response,
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     """List active organizations where the authenticated user holds an active membership."""
@@ -339,7 +341,8 @@ def list_my_organizations(
             OrganizationMembershipModel.status == "ACTIVE",
             OrganizationModel.status == "ACTIVE",
         )
-        .order_by(OrganizationModel.created_at.asc())
+        .order_by(OrganizationModel.created_at.asc(), OrganizationModel.id)
+        .offset(offset).limit(limit)
         .all()
     )
     return [
@@ -368,49 +371,24 @@ def list_org_projects(
     org_id: str,
     response: Response,
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     """List active projects in org_id authorized for the current user."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        require_authorized(
-            db,
-            AuthorizationRequest(
-                principal=principal,
-                permission=Permission.ORG_READ,
-                organization_id=org_id,
-                resource_type="organization",
-                resource_id=org_id,
-            ),
-            not_found_on_deny=True,
+        rows = (
+            readable_org_projects(db, principal, org_id)
+            .order_by(ProjectModel.created_at, ProjectModel.id)
+            .offset(offset).limit(limit).all()
         )
     except AuthorizationDeniedError as exc:
         raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
-
-    all_projects = (
-        db.query(ProjectModel)
-        .filter(ProjectModel.organization_id == org_id, ProjectModel.status == "ACTIVE")
-        .order_by(ProjectModel.created_at.asc())
-        .all()
-    )
-    authorized_projects: list[ProjectResponse] = []
-    for proj in all_projects:
-        decision = authorize(
-            db,
-            AuthorizationRequest(
-                principal=principal,
-                permission=Permission.PROJECT_READ,
-                organization_id=org_id,
-                project_id=proj.id,
-                resource_type="project",
-                resource_id=proj.id,
-            ),
-        )
-        if decision.allowed:
-            authorized_projects.append(
-                ProjectResponse(id=proj.id, organization_id=proj.organization_id, name=proj.name, slug=proj.slug, status=proj.status)
-            )
-    return authorized_projects
+    return [
+        ProjectResponse(id=p.id, organization_id=p.organization_id, name=p.name, slug=p.slug, status=p.status)
+        for p in rows
+    ]
 
 
 @router.get("/{org_id}/projects/{project_id}", response_model=ProjectResponse)
@@ -450,6 +428,8 @@ def list_project_members(
     project_id: str,
     response: Response,
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     """List project memberships (requires PROJECT_READ in org_id/project_id)."""
@@ -469,7 +449,12 @@ def list_project_members(
         )
     except AuthorizationDeniedError as exc:
         raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
-    rows = db.query(ProjectMembershipModel).filter_by(organization_id=org_id, project_id=project_id).all()
+    rows = (
+        db.query(ProjectMembershipModel)
+        .filter_by(organization_id=org_id, project_id=project_id)
+        .order_by(ProjectMembershipModel.id)
+        .offset(offset).limit(limit).all()
+    )
     return [
         {"id": r.id, "organization_id": r.organization_id, "project_id": r.project_id, "user_id": r.user_id, "role_key": r.role_key, "status": r.status}
         for r in rows

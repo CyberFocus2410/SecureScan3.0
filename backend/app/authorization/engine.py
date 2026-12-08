@@ -157,6 +157,33 @@ def _effective_human_permissions(
     return frozenset(), "PROJECT_MEMBERSHIP_REQUIRED"
 
 
+def readable_org_projects(db: Session, principal: AuthenticatedPrincipal, organization_id: str):
+    """Filter authorized projects before pagination, including governance-only access."""
+    require_authorized(db, AuthorizationRequest(
+        principal=principal, permission=Permission.ORG_READ, organization_id=organization_id,
+        resource_type="organization", resource_id=organization_id,
+    ), not_found_on_deny=True)
+    projects = db.query(ProjectModel).filter_by(organization_id=organization_id, status="ACTIVE")
+    if principal.principal_type != PrincipalType.HUMAN_USER:
+        return projects.filter(False)
+    membership = db.query(ProjectMembershipModel).filter(
+        ProjectMembershipModel.organization_id == organization_id,
+        ProjectMembershipModel.project_id == ProjectModel.id,
+        ProjectMembershipModel.user_id == principal.user_id,
+    )
+    read_roles = [role.value for role in HUMAN_ROLE_KEYS if Permission.PROJECT_READ in permissions_for_role(role.value)]
+    explicit_read = membership.filter(
+        ProjectMembershipModel.status == "ACTIVE", ProjectMembershipModel.role_key.in_(read_roles),
+    ).exists()
+    org_governance = db.query(OrganizationMembershipModel).filter(
+        OrganizationMembershipModel.organization_id == organization_id,
+        OrganizationMembershipModel.user_id == principal.user_id,
+        OrganizationMembershipModel.status == "ACTIVE",
+        OrganizationMembershipModel.role_key.in_([RoleKey.ORG_OWNER.value, RoleKey.ORG_ADMIN.value]),
+    ).exists()
+    return projects.filter(explicit_read | (~membership.exists() & org_governance))
+
+
 def authorize(
     db: Session,
     request: AuthorizationRequest,

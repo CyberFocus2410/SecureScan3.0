@@ -17,6 +17,20 @@ from urllib.parse import urlsplit
 import yaml
 
 
+def validate_release_url(url, allowed_hosts):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or parsed.netloc.lower() not in allowed_hosts
+            or "\\" in url or any(ord(char) < 32 for char in url)):
+        raise ValueError("Binary download requires a trusted HTTPS GitHub release host.")
+
+
+class ReleaseRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_release_url(newurl, {"github.com", "release-assets.githubusercontent.com",
+                                     "objects.githubusercontent.com"})
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def install_binary(name, spec, destination):
     """Verify the downloaded artifact before extracting or publishing an executable."""
     digest = spec.get("sha256", "")
@@ -25,8 +39,7 @@ def install_binary(name, spec, destination):
         raise ValueError("Missing or invalid SHA-256 in tools.lock.")
     if spec.get("type") != "binary" or not isinstance(url, str):
         raise ValueError("Missing binary metadata in tools.lock.")
-    if urlsplit(url).scheme != "https" or urlsplit(url).hostname != "github.com":
-        raise ValueError("Binary release must use the pinned HTTPS GitHub source.")
+    validate_release_url(url, {"github.com"})
     if not re.fullmatch(r"[a-z0-9-]+", name):
         raise ValueError("Invalid executable name.")
 
@@ -36,9 +49,8 @@ def install_binary(name, spec, destination):
         binary = Path(scratch) / name
         checksum = hashlib.sha256()
         total = 0
-        with urllib.request.urlopen(url, timeout=45) as response, artifact.open("wb") as output:
-            if urlsplit(response.geturl()).scheme != "https":
-                raise ValueError("Binary download redirected to a non-HTTPS URL.")
+        opener = urllib.request.build_opener(ReleaseRedirectHandler())
+        with opener.open(url, timeout=45) as response, artifact.open("wb") as output:
             while chunk := response.read(1024 * 1024):
                 total += len(chunk)
                 if total > 512 * 1024 * 1024:

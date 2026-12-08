@@ -83,8 +83,9 @@ def reconcile_assessment(db, audit, *, sbom_components=None):
     scanner_by_component = {}
     scanner_runs = {run.id: run for run in db.query(ScannerRunModel).filter_by(audit_id=audit.id)}
     control_ids = defaultdict(set)
-    for row in db.query(ControlResultModel).filter_by(audit_id=audit.id):
-        control_ids[row.domain].add(row.id)
+    control_refs = db.query(ControlResultModel.domain, ControlResultModel.id).filter_by(audit_id=audit.id)
+    for domain, control_id in control_refs.yield_per(500):
+        control_ids[domain].add(control_id)
     inventory = (audit.coverage_json or {}).get("source_language_inventory") or {}
 
     if sbom_components is None:

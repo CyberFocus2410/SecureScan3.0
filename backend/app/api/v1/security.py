@@ -1,6 +1,7 @@
 """Security API routes: controls evaluation, coverage ratio, and remediations."""
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal
@@ -16,7 +17,7 @@ from app.schemas.enums import ControlState
 from app.services.evidence_provenance import classify_evidence
 from app.services.assessment_outcome import assess_coverage
 from app.services.policy_loader import get_policy_bundle
-from app.services.security_controls import calculate_security_coverage
+from app.services.security_controls import coverage_from_state_counts
 
 router = APIRouter(tags=["Security Controls"])
 
@@ -60,16 +61,16 @@ def get_security_coverage(
     audit_id: UUID,
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
 ):
     audit = authorize_audit_access(db, audit_id=str(audit_id), principal=principal, session_id=session_id, permission=Permission.ASSESSMENT_READ)
 
-    control_models = db.query(ControlResultModel).filter(
-        ControlResultModel.audit_id == str(audit_id),
-        ControlResultModel.domain == "SECURITY"
-    ).all()
-
-    summary_data = calculate_security_coverage(control_models)
+    query = db.query(ControlResultModel).filter_by(audit_id=str(audit_id), domain="SECURITY")
+    counts = query.with_entities(ControlResultModel.state, func.count()).group_by(ControlResultModel.state)
+    summary_data = coverage_from_state_counts(dict(counts.all()))
+    control_models = query.order_by(ControlResultModel.control_id, ControlResultModel.id).offset(offset).limit(limit).all()
     bundle = get_policy_bundle()
     ctrl_meta = {c.id: c.title for c in bundle.security_controls.controls}
 

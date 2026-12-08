@@ -1,4 +1,5 @@
 """Risk Intelligence Engine & Multi-Dimensional Scoring (Step 12, ADR-002, prompt2_0.md)."""
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 import logging
 from typing import Any, Dict, List, Optional
@@ -82,7 +83,7 @@ class RiskIntelligenceEngine:
     @classmethod
     def evaluate(
         cls,
-        findings: List[Dict[str, Any]],
+        findings: Iterable[Dict[str, Any]],
         dpdp_readiness_score: Optional[int] = None
     ) -> RiskIntelligenceReport:
         priority_counts = {"P0": 0, "P1": 0, "P2": 0, "P3": 0}
@@ -98,7 +99,14 @@ class RiskIntelligenceEngine:
         has_p0 = False
         confirmed_exploitable = 0
 
+        from app.dpdp.readiness import affects_security_safeguards
+
+        findings_count = 0
+        safeguard_example = None
         for f in findings:
+            findings_count += 1
+            if safeguard_example is None and affects_security_safeguards(f):
+                safeguard_example = f
             prio = f.get("priority", "P2")
             if prio in priority_counts:
                 priority_counts[prio] += 1
@@ -132,7 +140,11 @@ class RiskIntelligenceEngine:
         else:
             try:
                 from app.dpdp.readiness import DpdpReadinessEngine
-                dpdp_eval = DpdpReadinessEngine.evaluate(security_findings=findings)
+                # The numeric readiness score depends on the presence of a safeguard
+                # finding. Detailed evidence mapping is outside this score-only call.
+                dpdp_eval = DpdpReadinessEngine.evaluate(
+                    security_findings=[safeguard_example] if safeguard_example is not None else []
+                )
                 dpdp_score = dpdp_eval.get("readiness_score", priv_score)
             except Exception:
                 dpdp_score = priv_score
@@ -189,6 +201,6 @@ class RiskIntelligenceEngine:
             priority_counts=priority_counts,
             severity_counts=severity_counts,
             scores=scores,
-            findings_count=len(findings),
+            findings_count=findings_count,
             confirmed_exploitable_count=confirmed_exploitable,
         )

@@ -280,6 +280,11 @@ CONTROL_METADATA: List[Dict[str, Any]] = [
 ]
 
 
+def affects_security_safeguards(finding: dict) -> bool:
+    return (str(finding.get("severity", "")).upper() in ("CRITICAL", "HIGH")
+            or finding.get("priority") in ("P0", "P1"))
+
+
 class DpdpReadinessEngine:
     """Evaluates comprehensive DPDP Act 2023 readiness across all 18 controls and 10 categories."""
 
@@ -337,8 +342,7 @@ class DpdpReadinessEngine:
         # Check technical security posture for Section 8(5)
         critical_security_findings = [
             f for f in findings
-            if str(f.get("severity", "")).upper() in ("CRITICAL", "HIGH")
-            or f.get("priority") in ("P0", "P1")
+            if affects_security_safeguards(f)
         ]
 
         total_applicable_score = 0
