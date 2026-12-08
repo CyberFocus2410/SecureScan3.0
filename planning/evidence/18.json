@@ -1,0 +1,32 @@
+{
+  "gate": "18",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "release package & docker compose config",
+      "cmd": "docker compose config -q",
+      "exit": 0,
+      "passed": true,
+      "secs": 1.1,
+      "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_tail": ""
+    },
+    {
+      "name": "securescan CLI help parity",
+      "cmd": ".venv\\Scripts\\python.exe securescan.py --help",
+      "exit": 0,
+      "passed": true,
+      "secs": 0.3,
+      "output_sha256": "df0b97f76204e0fc45893c82e2ff731ca1f48c4ba1a289677e7c9765105d9313",
+      "output_tail": "Usage: securescan <command>\nAvailable commands:\n  doctor    Run tool self-tests and sandbox diagnostics\n  ci        Evaluate CI gate thresholds against an audit"
+    }
+  ],
+  "git": "2048cf3d5266ac796453008adc7f06e0f4583054",
+  "ts": "2026-12-08T07:38:30+0530",
+  "prev_digest": "",
+  "digest": "beba6dc9546cfc352aa20cfd1ed7ff0a858c4e23067a32b95fb3312bf79d2478"
+}
