@@ -1,6 +1,6 @@
 """Scoped organization & membership governance endpoints (Phase 02.4)."""
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -93,12 +93,14 @@ def create_org_endpoint(
 def list_org_members(
     org_id: str,
     response: Response,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     _decision: AuthorizationDecision = Depends(require_org_permission(Permission.ORG_READ)),
     db: Session = Depends(get_db),
 ):
     """List organization memberships (requires ORG_READ in org_id)."""
     response.headers["Cache-Control"] = "no-store"
-    rows = db.query(OrganizationMembershipModel).filter_by(organization_id=org_id).all()
+    rows = db.query(OrganizationMembershipModel).filter_by(organization_id=org_id).offset(offset).limit(limit).all()
     return [
         MembershipResponse(
             id=r.id,

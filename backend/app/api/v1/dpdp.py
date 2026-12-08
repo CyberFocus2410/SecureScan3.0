@@ -1,7 +1,7 @@
 """DPDP API endpoints: controls, questionnaire profile, data flows, and penalty references."""
 from uuid import UUID
 from typing import Any, Dict
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -26,6 +26,8 @@ router = APIRouter(tags=["DPDP Compliance & Readiness"])
 @router.get("/audits/{audit_id}/dpdp/controls", response_model=list[ControlResult])
 def get_dpdp_controls(
     audit_id: UUID,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -35,7 +37,7 @@ def get_dpdp_controls(
     controls = db.query(ControlResultModel).filter(
         ControlResultModel.audit_id == str(audit_id),
         ControlResultModel.domain == "DPDP"
-    ).all()
+    ).offset(offset).limit(limit).all()
 
     if not controls:
         raise HTTPException(status_code=503, detail="Persisted DPDP controls are not verified or unavailable.")

@@ -77,30 +77,44 @@ def test_ai_security_analyst_prompt_injection_safety():
     assert "DPDP Act 2023" in analysis.business_impact
 
 
-def test_fix_pack_generator():
+def test_fix_pack_generator(tmp_path):
     """Validates generation of human checklists, unified diffs, agent prompts, and markdown export."""
+    sample_file = tmp_path / "backend" / "app" / "auth.py"
+    sample_file.parent.mkdir(parents=True)
+    sample_file.write_text("def query_user(db, uid):\n    return db.execute(f'SELECT * FROM users WHERE id={uid}')\n", encoding="utf-8")
+
     findings = [
-        {"id": "f-1", "rule_id": "sast-sql-injection", "title": "SQL Injection", "file_path": "backend/app/auth.py", "start_line": 42},
+        {"id": "f-1", "rule_id": "sast-sql-injection", "title": "SQL Injection", "file_path": "backend/app/auth.py", "start_line": 2},
         {"id": "f-2", "rule_id": "gitleaks-api-key", "title": "Hardcoded Key", "file_path": "config.py", "start_line": 10},
         {"id": "f-3", "rule_id": "iac-s3-public", "title": "Public S3 Bucket", "file_path": "infra/s3.tf", "start_line": 25},
+        {"id": "f-4", "rule_id": "pass-api-inventory-accurate", "title": "PASS: API Documentation Aligns", "file_path": ".", "start_line": 1},
     ]
 
-    fix_pack = FixPackGenerator.generate_scan_fix_pack("scan-1234", "test-org/repo", findings)
+    fix_pack = FixPackGenerator.generate_scan_fix_pack(
+        "scan-1234",
+        "test-org/repo",
+        findings,
+        repo_root=tmp_path,
+    )
     assert fix_pack.total_fixes == 3
 
-    # Verify individual artifact
+    # Verify individual artifact uses real context lines and accurate commands
     f1_art = fix_pack.artifacts[0]
     assert len(f1_art.human_checklist) >= 4
     assert "--- a/backend/app/auth.py" in f1_art.suggested_diff
+    assert "SELECT * FROM users" in f1_art.suggested_diff
+    assert "# Vulnerable implementation" not in f1_art.suggested_diff
     assert "You are a senior security engineer" in f1_art.agent_prompt
     assert "pytest" in f1_art.verification_command
+    assert "trivy config infra/s3.tf" == fix_pack.artifacts[2].verification_command
 
     # Verify markdown export
     md = fix_pack.to_markdown()
-    assert "# SecureScan 2.0 — Remediation Fix Pack" in md
+    assert "# SecureScan 3.0 — Remediation Fix Pack" in md
     assert "Fix #1: SQL Injection" in md
     assert "Fix #2: Hardcoded Key" in md
     assert "Fix #3: Public S3 Bucket" in md
+    assert "pass-api-inventory-accurate" not in md
 
 
 def test_github_draft_pr_service():

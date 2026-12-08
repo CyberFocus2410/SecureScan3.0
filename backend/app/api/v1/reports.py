@@ -205,10 +205,23 @@ def get_fix_pack_export(
             "title": f.title,
             "file_path": f.file_path,
             "start_line": f.start_line,
+            "how_to_fix": getattr(f, "how_to_fix", None),
+            "technical_fix": getattr(f, "technical_fix", None),
         }
         for f in audit.findings
     ]
-    pack = FixPackGenerator.generate_scan_fix_pack(scan_id=audit_id, target=target_name, findings=findings)
+    repo_root = None
+    if repo and getattr(repo, "local_path", None):
+        from pathlib import Path
+        candidate_root = Path(repo.local_path)
+        if candidate_root.is_dir():
+            repo_root = candidate_root
+    pack = FixPackGenerator.generate_scan_fix_pack(
+        scan_id=audit_id,
+        target=target_name,
+        findings=findings,
+        repo_root=repo_root,
+    )
 
     if format.lower() == "markdown" or format.lower() == "md":
         return Response(content=pack.to_markdown(), media_type="text/markdown")

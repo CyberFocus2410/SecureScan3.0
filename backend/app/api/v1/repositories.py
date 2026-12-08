@@ -1,7 +1,7 @@
 """Repository submission, local upload, and discovery endpoints."""
 import shutil
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -30,6 +30,8 @@ router = APIRouter(prefix="/repositories", tags=["Repositories"])
 def list_repositories(
     organization_id: str | None = None,
     project_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
@@ -55,7 +57,7 @@ def list_repositories(
         q = db.query(RepositoryModel).filter(RepositoryModel.organization_id == organization_id)
         if project_id:
             q = q.filter(RepositoryModel.project_id == project_id)
-        return q.order_by(RepositoryModel.created_at.desc()).all()
+        return q.order_by(RepositoryModel.created_at.desc()).offset(offset).limit(limit).all()
 
     return (
         db.query(RepositoryModel)
@@ -65,6 +67,8 @@ def list_repositories(
             RepositoryAccessModel.session_id == session_id,
         )
         .order_by(RepositoryModel.created_at.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 

@@ -103,6 +103,8 @@ def _model_to_finding(f: FindingModel, ev_schema: Optional[Evidence], rem_schema
 @router.get("/audits/{audit_id}/scanner-runs", response_model=list[ScannerRun])
 def get_audit_scanner_runs(
     audit_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -112,7 +114,7 @@ def get_audit_scanner_runs(
 
     runs = db.query(ScannerRunModel).filter(
         ScannerRunModel.audit_id == audit_id
-    ).order_by(ScannerRunModel.created_at.asc()).all()
+    ).order_by(ScannerRunModel.created_at.asc()).offset(offset).limit(limit).all()
 
     accepted = reconcile_assessment(db, audit).accepted_scanners
     return [serialize_scanner_run(run, audit.evidence_status, accepted) for run in runs]

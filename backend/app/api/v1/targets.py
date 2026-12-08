@@ -1,6 +1,6 @@
 """Target management, ownership verification, scope, and consent API routes (Architecture §5, ADR-002, Step 3)."""
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Request, status, HTTPException
+from fastapi import APIRouter, Depends, Query, Request, status, HTTPException
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -105,6 +105,8 @@ def create_target(
 
 @router.get("", response_model=List[TargetResponse])
 def list_targets(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -113,11 +115,11 @@ def list_targets(
     if principal is not None:
         return apply_tenant_scope_filter(
             db.query(TargetModel), TargetModel, db, principal, Permission.PROJECT_READ
-        ).order_by(TargetModel.created_at.desc()).all()
+        ).order_by(TargetModel.created_at.desc()).offset(offset).limit(limit).all()
     return db.query(TargetModel).filter(
         TargetModel.organization_id.is_(None),
         TargetModel.session_id == session_id,
-    ).order_by(TargetModel.created_at.desc()).all()
+    ).order_by(TargetModel.created_at.desc()).offset(offset).limit(limit).all()
 
 
 @router.get("/{target_id}", response_model=TargetResponse)

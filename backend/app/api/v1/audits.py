@@ -47,6 +47,8 @@ def list_session_audits(
     q: Optional[str] = Query(default=None, max_length=120),
     organization_id: Optional[str] = Query(default=None),
     project_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -63,7 +65,7 @@ def list_session_audits(
             query = query.join(RepositoryModel, RepositoryModel.id == AuditModel.repository_id).filter(
                 RepositoryModel.canonical_url.ilike(like)
             )
-        audits = query.order_by(AuditModel.created_at.desc()).all()
+        audits = query.order_by(AuditModel.created_at.desc()).offset(offset).limit(limit).all()
     else:
         audits = (
             db.query(AuditModel)
@@ -78,6 +80,8 @@ def list_session_audits(
                 (AuditModel.target_id.is_(None)) | (TargetModel.organization_id.is_(None)),
             )
             .order_by(AuditModel.created_at.desc())
+            .offset(offset)
+            .limit(limit)
             .all()
         )
 
@@ -243,6 +247,8 @@ def get_audit(
 @router.get("/{audit_id}/events", response_model=list[AuditEvent])
 def get_audit_events(
     audit_id: str,
+    limit: int = Query(default=500, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
@@ -252,7 +258,7 @@ def get_audit_events(
 
     events = db.query(AuditEventModel).filter(
         AuditEventModel.audit_id == audit_id
-    ).order_by(AuditEventModel.timestamp.asc()).all()
+    ).order_by(AuditEventModel.timestamp.asc()).offset(offset).limit(limit).all()
 
     return events
 
