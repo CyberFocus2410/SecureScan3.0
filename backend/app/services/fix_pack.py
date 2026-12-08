@@ -235,14 +235,24 @@ class FixPackGenerator:
             diff = "\n".join(diff_lines) + "\n"
         else:
             snippet = str(finding.get("snippet") or "").strip()
-            old_line = snippet.splitlines()[0] if snippet else f"# Flagged at {file_path}:{line} ({rule_id})"
-            diff = (
-                f"--- a/{file_path}\n"
-                f"+++ b/{file_path}\n"
-                f"@@ -{hunk_start},1 +{hunk_start},1 @@\n"
-                f"-{old_line}\n"
-                f"+{replacement}\n"
-            )
+            snippet_lines = [ln for ln in snippet.splitlines() if ln.strip()] if snippet else []
+            if snippet_lines:
+                old_block = "\n".join(f"-{ln}" for ln in snippet_lines[:4])
+                diff = (
+                    f"--- a/{file_path}\n"
+                    f"+++ b/{file_path}\n"
+                    f"@@ -{hunk_start},{len(snippet_lines[:4])} +{hunk_start},1 @@\n"
+                    f"{old_block}\n"
+                    f"+{replacement}\n"
+                )
+            else:
+                diff = (
+                    f"--- a/{file_path}\n"
+                    f"+++ b/{file_path}\n"
+                    f"@@ -{hunk_start},1 +{hunk_start},1 @@\n"
+                    f"-# Flagged at {file_path}:{line} ({rule_id})\n"
+                    f"+{replacement}\n"
+                )
 
         agent_prompt = (
             f"You are a senior security engineer. In repository file '{file_path}' around line {line}, "
