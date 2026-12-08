@@ -1,13 +1,24 @@
-"""Assessment execution policy for the baseline control plane."""
+"""Assessment execution policy for the control plane (AGENTS.md §4 fail-closed gate)."""
 
 from fastapi import HTTPException
+
+from app.core.config import settings
+from app.sandbox.docker import DockerSandbox
 
 UNAVAILABLE_MESSAGE = "Assessment execution is unavailable because the verified execution environment is not ready."
 
 
 def execution_capabilities() -> dict[str, str]:
-    # Phase 03 must supply an independently verified execution boundary.
-    return {"static": "UNAVAILABLE", "dynamic": "UNAVAILABLE", "runtime_database": "UNAVAILABLE"}
+    """Enable static execution only when explicitly opted in AND DockerSandbox is verified reachable."""
+    if not settings.EXECUTION_ENABLED:
+        return {"static": "UNAVAILABLE", "dynamic": "UNAVAILABLE", "runtime_database": "UNAVAILABLE"}
+    if not DockerSandbox().is_available():
+        return {"static": "UNAVAILABLE", "dynamic": "UNAVAILABLE", "runtime_database": "UNAVAILABLE"}
+    return {
+        "static": "AVAILABLE",
+        "dynamic": "AVAILABLE" if settings.DAST_ENABLED else "UNAVAILABLE",
+        "runtime_database": "UNAVAILABLE",
+    }
 
 
 def require_static_execution() -> None:

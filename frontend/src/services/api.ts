@@ -318,16 +318,30 @@ export async function submitRepository(
   });
 }
 
-export async function uploadRepositoryArchive(file: File, projectName?: string): Promise<Repository> {
+export async function uploadRepositoryArchive(
+  file: File,
+  projectName?: string,
+  organizationId?: string,
+  projectId?: string
+): Promise<Repository> {
   const formData = new FormData();
   formData.append('file', file);
   if (projectName) formData.append('project_name', projectName);
+  if (organizationId) formData.append('organization_id', organizationId);
+  if (projectId) formData.append('project_id', projectId);
   return secureRequest<Repository>('/repositories/upload', { method: 'POST', body: formData });
 }
 
-export async function uploadRepositoryFolder(files: File[], projectName?: string): Promise<Repository> {
+export async function uploadRepositoryFolder(
+  files: File[],
+  projectName?: string,
+  organizationId?: string,
+  projectId?: string
+): Promise<Repository> {
   const formData = new FormData();
   if (projectName) formData.append('project_name', projectName);
+  if (organizationId) formData.append('organization_id', organizationId);
+  if (projectId) formData.append('project_id', projectId);
   for (const file of files) {
     const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     formData.append('files', file);

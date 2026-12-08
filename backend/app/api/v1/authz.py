@@ -230,6 +230,29 @@ def create_project_endpoint(
             name=payload.name,
             slug=payload.slug,
         )
+        if validated.principal.user_id:
+            from app.authorization.permissions import RoleKey
+            from app.services.platform_foundation import add_project_membership
+
+            org_mem = (
+                db.query(OrganizationMembershipModel)
+                .filter_by(organization_id=org_id, user_id=validated.principal.user_id, status="ACTIVE")
+                .first()
+            )
+            creator_role = (
+                RoleKey.ORG_OWNER.value
+                if (org_mem is not None and org_mem.role_key == RoleKey.ORG_OWNER.value)
+                else RoleKey.SECURITY_ENGINEER.value
+            )
+            add_project_membership(
+                db,
+                organization_id=org_id,
+                project_id=proj.id,
+                user_id=validated.principal.user_id,
+                role_key=creator_role,
+                status="ACTIVE",
+            )
+            db.commit()
     except AuthorizationDeniedError as exc:
         raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
     except ResourceIsolationError as exc:

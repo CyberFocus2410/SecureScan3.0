@@ -164,8 +164,18 @@ export const HomePage: React.FC = () => {
       let repoId: string;
       if (repoSource === 'UPLOAD') {
         const repo = uploadedZip
-          ? await uploadRepositoryArchive(uploadedZip)
-          : await uploadRepositoryFolder(uploadedFolderFiles, uploadedFolderName || undefined);
+          ? await uploadRepositoryArchive(
+              uploadedZip,
+              undefined,
+              workspace?.activeOrgId || undefined,
+              workspace?.activeProjectId || undefined
+            )
+          : await uploadRepositoryFolder(
+              uploadedFolderFiles,
+              uploadedFolderName || undefined,
+              workspace?.activeOrgId || undefined,
+              workspace?.activeProjectId || undefined
+            );
         repoId = repo.id;
       } else {
         const repo = await submitRepository(

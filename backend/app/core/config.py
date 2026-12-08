@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     )
 
     # Sandbox Isolation (Architecture §5, ADR-002)
+    EXECUTION_ENABLED: bool = False
     DAST_ENABLED: bool = False
     SANDBOX_BACKEND: str = "auto"
     SANDBOX_ALLOW_HOSTED_SUBPROCESS: bool = False
