@@ -79,6 +79,10 @@ def validate_trusted_origin(request: Request, *, cfg: Settings = settings) -> No
             for o in (cfg.CORS_ORIGINS or [])
             if not (is_prod_like and (o.startswith("http://localhost") or o.startswith("http://127.0.0.1")))
         ]
+    import os
+    bound_frontend = os.environ.get("FRONTEND_URL", "").strip()
+    if bound_frontend:
+        raw_origins = [*raw_origins, bound_frontend]
     trusted = {o.strip().rstrip("/").lower() for o in raw_origins if o and o.strip()}
     req_origin = _extract_origin_from_headers(request)
     if not req_origin or req_origin not in trusted:
