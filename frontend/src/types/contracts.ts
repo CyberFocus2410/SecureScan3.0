@@ -477,3 +477,24 @@ export interface LegacyClaimResponse {
   organization_id: string;
   project_id: string;
 }
+
+export interface AuthProviderMetadata {
+  provider_id: 'google' | 'github' | 'enterprise_oidc' | 'keycloak' | string;
+  display_name: string;
+  category: 'individual' | 'enterprise' | string;
+  enabled: boolean;
+  configured: boolean;
+  visible: boolean;
+  login_path: string;
+  description: string;
+}
+
+export interface LinkedIdentityItem {
+  identity_id: string;
+  provider_name: string;
+  issuer: string;
+  subject: string;
+  email_at_provider?: string | null;
+  email_verified_at_provider: boolean;
+  created_at: string;
+}

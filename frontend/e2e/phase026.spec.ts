@@ -7,7 +7,7 @@ test.describe('Phase 02.6 API + Frontend Security Integration', () => {
     await page.goto('/');
     await page.waitForURL('**/login');
     await expect(page.getByRole('heading', { name: /Sign in to SecureScan 3.0/i })).toBeVisible();
-    const oidcBtn = page.getByRole('button', { name: /Continue with Enterprise OIDC/i });
+    const oidcBtn = page.getByRole('button', { name: /Continue with Enterprise (OIDC|SSO)/i });
     await expect(oidcBtn).toBeVisible();
 
     const loginAxe = await new AxeBuilder({ page }).disableRules(['color-contrast']).analyze();

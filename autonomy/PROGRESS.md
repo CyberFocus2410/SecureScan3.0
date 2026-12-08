@@ -85,3 +85,4 @@ Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), fr
 2026-12-08 | F1 | Cross-subsystem adversarial sweep (35+41 tests), gitleaks clean (0 leaks), bandit 0 High | 860 passed / 22 deferred / 0 warnings | fbb0517 (evidence: 112bf99041f0)
 2026-12-08 | F2 | Documentation & spec truth pass across all 12 core specs & release docs | 860 passed / 22 deferred / 0 warnings | fbb0517 (evidence: 042799123b45)
 2026-12-08 | F3 | Final verification + handoff (23/23 WOs VERIFIED, alembic single head 016, frontend build, HANDOFF.md H-001..H-010) | 860 passed + 2 e2e / 22 deferred / 0 warnings | 672ad8f (evidence: 2ceb9223aa03)
+2026-12-08 | 02.6-MPA | Multi-Provider Auth (Google, GitHub, Enterprise SSO, Keycloak), migration 018, account linking/unlinking, redesigned LoginPage, 29 Playwright E2E | 29 e2e + 0 warnings + gitleaks/pip-audit/npm-audit clean | feat/multi-provider-auth

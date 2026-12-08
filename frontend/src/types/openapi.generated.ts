@@ -78,6 +78,15 @@ export interface OpenApiPaths {
   '/api/v1/audits/{audit_id}/security/findings': {
     GET: true;
   };
+  '/api/v1/auth/identities': {
+    GET: true;
+  };
+  '/api/v1/auth/identities/{identity_id}/unlink': {
+    POST: true;
+  };
+  '/api/v1/auth/identities/{provider}/link': {
+    POST: true;
+  };
   '/api/v1/auth/logout': {
     POST: true;
   };
@@ -88,6 +97,9 @@ export interface OpenApiPaths {
     GET: true;
   };
   '/api/v1/auth/oidc/login': {
+    GET: true;
+  };
+  '/api/v1/auth/providers': {
     GET: true;
   };
   '/api/v1/auth/session': {
@@ -104,6 +116,12 @@ export interface OpenApiPaths {
   };
   '/api/v1/auth/sessions/{session_id}/revoke': {
     POST: true;
+  };
+  '/api/v1/auth/{provider}/callback': {
+    GET: true;
+  };
+  '/api/v1/auth/{provider}/login': {
+    GET: true;
   };
   '/api/v1/findings/{finding_id}': {
     GET: true;
@@ -567,6 +585,11 @@ export interface HTTPValidationError {
   detail?: Array<ValidationError>;
 }
 
+export interface IdentityUnlinkResponse {
+  identity_id: string;
+  unlinked: boolean;
+}
+
 export interface LegacyClaimRequest {
   legacy_session_id: string;
   resource_id: string;
@@ -576,6 +599,16 @@ export interface LegacyClaimRequest {
 export interface LegalExposureResponse {
   items: Array<PenaltyReferenceItem>;
   mandatory_disclaimer?: string;
+}
+
+export interface LinkedIdentityItem {
+  created_at: string;
+  email_at_provider?: string | null;
+  email_verified_at_provider?: boolean;
+  identity_id: string;
+  issuer: string;
+  provider_name: string;
+  subject: string;
 }
 
 export interface MandatoryCoverage {
@@ -699,6 +732,17 @@ export interface ProjectResponse {
   organization_id: string;
   slug: string;
   status: string;
+}
+
+export interface ProviderMetadataResponse {
+  category: string;
+  configured: boolean;
+  description: string;
+  display_name: string;
+  enabled: boolean;
+  login_path: string;
+  provider_id: string;
+  visible: boolean;
 }
 
 export interface ReleaseGateEvaluationResponse {

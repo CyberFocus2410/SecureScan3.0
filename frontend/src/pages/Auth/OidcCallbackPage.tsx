@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 export const OidcCallbackPage: React.FC = () => {
+  const { provider } = useParams<{ provider?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { handleOidcCallback } = useAuth();
+  const { handleProviderCallback } = useAuth();
   const startedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -24,19 +25,19 @@ export const OidcCallbackPage: React.FC = () => {
     const code = searchParams.get('code');
     const state = searchParams.get('state');
     if (!code || !state) {
-      setError('Missing required OIDC authorization code or state parameter.');
+      setError('Missing required authorization code or state parameter.');
       return;
     }
 
-    handleOidcCallback(code, state)
-      .then(() => {
+    handleProviderCallback(provider, code, state)
+      .then((returnTo) => {
         setDone(true);
-        navigate('/', { replace: true });
+        navigate(returnTo && returnTo.startsWith('/') ? returnTo : '/', { replace: true });
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'OIDC callback verification failed.');
+        setError(err instanceof Error ? err.message : 'Authentication callback verification failed.');
       });
-  }, [searchParams, handleOidcCallback, navigate]);
+  }, [provider, searchParams, handleProviderCallback, navigate]);
 
   return (
     <div className="max-w-lg mx-auto my-12 bg-white border border-slate-200 rounded-xl shadow-sm p-8 text-center">
@@ -60,10 +61,12 @@ export const OidcCallbackPage: React.FC = () => {
           <p className="text-sm font-medium text-slate-800">Authenticated. Redirecting to workspace...</p>
         </div>
       ) : (
-        <div className="space-y-3" role="status">
+        <div className="space-y-3">
           <Loader2 className="w-8 h-8 text-indigo-600 animate-spin mx-auto" />
-          <h1 className="text-base font-semibold text-slate-900">Completing OIDC Sign-In</h1>
-          <p className="text-sm text-slate-500">Verifying state and establishing server-backed session...</p>
+          <h1 className="text-lg font-semibold text-slate-900">Completing Sign-In</h1>
+          <p className="text-sm text-slate-500">
+            Verifying {provider || 'identity provider'} response and establishing secure server-side session...
+          </p>
         </div>
       )}
     </div>

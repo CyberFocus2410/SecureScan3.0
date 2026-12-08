@@ -34,6 +34,9 @@ PUBLIC_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/v1/health"),
     ("GET", "/api/v1/auth/oidc/login"),
     ("GET", "/api/v1/auth/oidc/callback"),
+    ("GET", "/api/v1/auth/providers"),
+    ("GET", "/api/v1/auth/{provider}/login"),
+    ("GET", "/api/v1/auth/{provider}/callback"),
 })
 
 

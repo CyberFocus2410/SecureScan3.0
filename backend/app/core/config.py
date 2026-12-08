@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     WEBHOOK_ALLOWED_HOSTS: list[str] = []
     ADMIN_TOOLS_TOKEN: str | None = None
 
-    # OpenID Connect (OIDC) Authentication (Phase 02.2)
+    # OpenID Connect (OIDC) & Multi-Provider Authentication (Phases 02.2, 02.6+)
     OIDC_ENABLED: bool = False
     OIDC_PROVIDER_NAME: str = "oidc"
     OIDC_ISSUER: str | None = None
@@ -91,6 +91,34 @@ class Settings(BaseSettings):
     OIDC_AUTH_TRANSACTION_TTL_SECONDS: int = 300
     OIDC_AUTO_PROVISION_USERS: bool = False
     OIDC_ALLOWED_RETURN_HOSTS: list[str] = []
+
+    # Multi-Provider Authentication (Google, GitHub, Enterprise OIDC, Keycloak)
+    PUBLIC_APP_URL: str = "http://127.0.0.1:4173"
+    TRUSTED_FRONTEND_ORIGINS: list[str] = []
+    AUTH_CALLBACK_BASE_URL: str = "http://127.0.0.1:4173"
+
+    GOOGLE_AUTH_ENABLED: bool = False
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    GOOGLE_AUTO_PROVISION_USERS: bool = True
+
+    GITHUB_AUTH_ENABLED: bool = False
+    GITHUB_CLIENT_ID: str | None = None
+    GITHUB_CLIENT_SECRET: str | None = None
+    GITHUB_AUTO_PROVISION_USERS: bool = True
+
+    ENTERPRISE_OIDC_ENABLED: bool = False
+    ENTERPRISE_OIDC_ISSUER: str | None = None
+    ENTERPRISE_OIDC_CLIENT_ID: str | None = None
+    ENTERPRISE_OIDC_CLIENT_SECRET: str | None = None
+    ENTERPRISE_OIDC_AUTO_PROVISION_USERS: bool = False
+
+    KEYCLOAK_AUTH_ENABLED: bool = False
+    KEYCLOAK_ISSUER: str | None = None
+    KEYCLOAK_CLIENT_ID: str | None = None
+    KEYCLOAK_CLIENT_SECRET: str | None = None
+    KEYCLOAK_AUTO_PROVISION_USERS: bool = True
+    KEYCLOAK_VISIBLE: bool = True
 
     # Authenticated Session Lifecycle & CSRF (Phase 02.3)
     SESSION_IDLE_TTL_SECONDS: int = 1800

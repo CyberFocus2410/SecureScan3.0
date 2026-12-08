@@ -31,7 +31,7 @@ test.describe('WO-16 Complete 25-Page Platform & Accessibility Journey', () => {
   }) => {
     await page.goto('/');
     await page.waitForURL('**/login');
-    await page.getByRole('button', { name: /Continue with Enterprise OIDC/i }).click();
+    await page.getByRole('button', { name: /Continue with Enterprise (OIDC|SSO)/i }).click();
     await page.waitForURL('http://127.0.0.1:4173/');
 
     // Navigate to Workspace and ensure an active organization + project are selected

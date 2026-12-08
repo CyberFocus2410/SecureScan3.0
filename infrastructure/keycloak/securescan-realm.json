@@ -1,0 +1,57 @@
+{
+  "realm": "securescan",
+  "enabled": true,
+  "displayName": "SecureScan 3.0 Local Auth",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "sslRequired": "external",
+  "clients": [
+    {
+      "clientId": "securescan-web",
+      "name": "SecureScan 3.0 Web Control Plane",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${KEYCLOAK_CLIENT_SECRET:-dev-keycloak-client-secret-change-me}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "redirectUris": [
+        "http://127.0.0.1:4173/auth/callback/keycloak",
+        "http://localhost:3000/auth/callback/keycloak",
+        "http://localhost:5173/auth/callback/keycloak"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:4173",
+        "http://localhost:3000",
+        "http://localhost:5173"
+      ],
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "dev-analyst",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Dev",
+      "lastName": "Analyst",
+      "email": "dev-analyst@securescan.local",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "SecurescanDev!2026",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

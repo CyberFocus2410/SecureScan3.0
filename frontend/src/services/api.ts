@@ -8,12 +8,14 @@ import {
   AuditEvent,
   AuditListItem,
   AuthenticatedPrincipalSummary,
+  AuthProviderMetadata,
   CompareResult,
   ControlResult,
   DashboardStats,
   DPDPReadinessReport,
   Finding,
   LegacyClaimResponse,
+  LinkedIdentityItem,
   OidcCallbackResponse,
   OidcLoginResponse,
   OrganizationDetail,
@@ -84,6 +86,44 @@ export async function fetchHealth(signalOrCtx?: AbortSignal | { signal?: AbortSi
 }
 
 // --- Authentication & Session Lifecycle ---
+
+export async function fetchAuthProviders(): Promise<AuthProviderMetadata[]> {
+  return secureRequest<AuthProviderMetadata[]>('/auth/providers');
+}
+
+export async function initiateProviderLogin(providerId: string): Promise<OidcLoginResponse> {
+  return secureRequest<OidcLoginResponse>(`/auth/${encodeURIComponent(providerId)}/login`);
+}
+
+export async function completeProviderCallback(
+  providerId: string,
+  code: string,
+  state: string,
+): Promise<OidcCallbackResponse> {
+  const params = new URLSearchParams({ code, state });
+  const res = await secureRequest<OidcCallbackResponse>(
+    `/auth/${encodeURIComponent(providerId)}/callback?${params.toString()}`,
+  );
+  setInMemoryCsrfToken(res.csrf_token);
+  return res;
+}
+
+export async function fetchLinkedIdentities(): Promise<LinkedIdentityItem[]> {
+  return secureRequest<LinkedIdentityItem[]>('/auth/identities');
+}
+
+export async function startLinkIdentity(providerId: string): Promise<OidcLoginResponse> {
+  return secureRequest<OidcLoginResponse>(`/auth/identities/${encodeURIComponent(providerId)}/link`, {
+    method: 'POST',
+  });
+}
+
+export async function unlinkIdentity(identityId: string): Promise<{ unlinked: boolean; identity_id: string }> {
+  return secureRequest<{ unlinked: boolean; identity_id: string }>(
+    `/auth/identities/${encodeURIComponent(identityId)}/unlink`,
+    { method: 'POST' },
+  );
+}
 
 export async function initiateOidcLogin(): Promise<OidcLoginResponse> {
   return secureRequest<OidcLoginResponse>('/auth/oidc/login');

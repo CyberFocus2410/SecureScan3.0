@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Link, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider, ProtectedRoute } from './auth/AuthContext';
+import { AuthProvider, ProtectedRoute, useAuth } from './auth/AuthContext';
 import { WorkspaceProvider } from './auth/WorkspaceContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorkspaceBar } from './components/WorkspaceBar';
@@ -62,6 +62,60 @@ const queryClient = new QueryClient({
   },
 });
 
+const HeaderNavLinks: React.FC = () => {
+  const { status } = useAuth();
+  if (status !== 'authenticated') {
+    return null;
+  }
+  return (
+    <div className="flex items-center gap-3 sm:gap-5 text-xs font-mono text-slate-500">
+      <Link to="/" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
+        New Audit
+      </Link>
+      <Link to="/workspace" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
+        Workspace
+      </Link>
+      <Link to="/compare" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
+        Compare
+      </Link>
+      <Link to="/admin/tools" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
+        Tool Health
+      </Link>
+      <Link to="/sessions" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
+        Sessions
+      </Link>
+    </div>
+  );
+};
+
+const ProtectedShellNavigation: React.FC = () => {
+  const { status } = useAuth();
+  if (status !== 'authenticated') {
+    return null;
+  }
+  return (
+    <>
+      <WorkspaceBar />
+      <nav
+        aria-label="Platform Subsystems"
+        className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60"
+      >
+        <div className="max-w-6xl mx-auto px-4 py-1.5 flex items-center gap-3 overflow-x-auto text-[11px] font-medium whitespace-nowrap">
+          {SUBSYSTEM_NAV_LINKS.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors py-0.5"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+      </nav>
+    </>
+  );
+};
+
 export const App: React.FC = () => {
   return (
     <ErrorBoundary>
@@ -82,47 +136,16 @@ export const App: React.FC = () => {
                         SecureScan 3.0
                       </span>
                     </Link>
-                    <div className="flex items-center gap-3 sm:gap-5 text-xs font-mono text-slate-500">
-                      <Link to="/" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
-                        New Audit
-                      </Link>
-                      <Link to="/workspace" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
-                        Workspace
-                      </Link>
-                      <Link to="/compare" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
-                        Compare
-                      </Link>
-                      <Link to="/admin/tools" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
-                        Tool Health
-                      </Link>
-                      <Link to="/sessions" className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors font-sans text-xs font-medium">
-                        Sessions
-                      </Link>
-                    </div>
+                    <HeaderNavLinks />
                   </div>
-                  <WorkspaceBar />
-                  <nav
-                    aria-label="Platform Subsystems"
-                    className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60"
-                  >
-                    <div className="max-w-6xl mx-auto px-4 py-1.5 flex items-center gap-3 overflow-x-auto text-[11px] font-medium whitespace-nowrap">
-                      {SUBSYSTEM_NAV_LINKS.map((item) => (
-                        <Link
-                          key={item.to}
-                          to={item.to}
-                          className="text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors py-0.5"
-                        >
-                          {item.label}
-                        </Link>
-                      ))}
-                    </div>
-                  </nav>
+                  <ProtectedShellNavigation />
                 </header>
 
                 <main className="flex-1 w-full max-w-full overflow-x-hidden">
                   <Routes>
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/auth/callback" element={<OidcCallbackPage />} />
+                    <Route path="/auth/callback/:provider" element={<OidcCallbackPage />} />
                     <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
                     <Route path="/workspace" element={<ProtectedRoute><WorkspacePage /></ProtectedRoute>} />
                     <Route path="/sessions" element={<ProtectedRoute><SessionsPage /></ProtectedRoute>} />
