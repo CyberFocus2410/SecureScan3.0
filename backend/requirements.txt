@@ -24,7 +24,6 @@ httpx2==2.18.1
 
 # Pinned Primary Security Scanner Tools (tools.lock, Section 5)
 bandit==1.8.0
-semgrep==1.102.0; platform_system != "Windows"
 pip-audit==2.10.1
-# Optional isolated scanner CLI (`checkov==3.4.14`) moved to backend/requirements-scanners.txt to keep control-plane runtime free of transitive asteval/ecdsa CVEs.
+# Optional isolated scanner CLIs (`checkov==3.4.14`, `semgrep==1.102.0`) moved to backend/requirements-scanners.txt to keep control-plane runtime free of transitive dependency conflicts and CVEs.
 semantic-version==2.10.0
