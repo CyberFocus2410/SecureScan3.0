@@ -15,4 +15,5 @@ markers = [
     "remediation: Verified AI remediation Resolve tests (WO-13)",
     "monitoring: Continuous monitoring Sentinel tests (WO-14)",
     "release_gates: Release gates Gateway & CI/export tests (WO-15)",
+    "hardening: Production hardening backup/restore/SBOM/security tests (WO-17)",
 ]

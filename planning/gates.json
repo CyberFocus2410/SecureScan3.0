@@ -101,6 +101,24 @@
       {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0},
       {"name": "frontend unit", "cmd": "cd frontend && npm test", "expect_exit": 0},
       {"name": "e2e (playwright)", "cmd": "cd frontend && npx playwright test", "expect_exit": 0}
+    ]},
+    "17": {"commands": [
+      {"name": "hardening & backup-restore suite", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m hardening -p no:cacheprovider -W error", "expect_exit": 0}
+    ]},
+    "18": {"commands": [
+      {"name": "release package & docker compose config", "cmd": "docker compose config -q", "expect_exit": 0},
+      {"name": "securescan CLI help parity", "cmd": ".venv\\Scripts\\python.exe securescan.py --help", "expect_exit": 0}
+    ]},
+    "F1": {"commands": [
+      {"name": "adversarial cross-subsystem sweep", "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m \"adversarial or sandbox_escape or execution_denial\" -p no:cacheprovider -W error", "expect_exit": 0},
+      {"name": "gitleaks working tree scan", "cmd": "gitleaks detect --no-git --no-banner --redact", "expect_exit": 0}
+    ]},
+    "F2": {"commands": [
+      {"name": "documentation & spec verification", "cmd": ".venv\\Scripts\\python.exe -c \"from pathlib import Path; required=['AGENTS.md','HANDOFF.md','EVIDENCE_SPECIFICATION.md','ATLAS_SPECIFICATION.md','AGENT_PERMISSION_MATRIX.md','THREAT_MODEL.md','tools.lock','README.md']; missing=[f for f in required if not Path(f).exists()]; assert not missing, missing\"", "expect_exit": 0}
+    ]},
+    "F3": {"commands": [
+      {"name": "alembic single head", "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output([sys.executable, '-m', 'alembic', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"", "expect_exit": 0},
+      {"name": "frontend build", "cmd": "cd frontend && npm run build", "expect_exit": 0}
     ]}
   }
 }
