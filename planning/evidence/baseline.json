@@ -1,10 +1,10 @@
 {
   "gate": "baseline",
-  "ok": false,
-  "exit": 1,
+  "ok": true,
+  "exit": 0,
   "counts": {
-    "passed": 863,
-    "failed": 8,
+    "passed": 871,
+    "failed": 0,
     "skipped": 24,
     "deselected": 0,
     "xfailed": 0,
@@ -12,11 +12,9 @@
     "errors": 0,
     "warnings": 0
   },
-  "problems": [
-    "unexpected failures/errors: failed=8 errors=0"
-  ],
-  "output_sha256": "e6e808e3e993e16c60150e8f790ecb2c41041a38f6220a051762805380f6ac11",
-  "git": "daebf875fdf305689603e2d410f50af37ac0c8f8",
-  "secs": 307.4,
-  "ts": "2026-12-08T09:44:06+0530"
+  "problems": [],
+  "output_sha256": "9a329cc9b47e6f6633efcd0a89be1844df145e3e35159f5d776d119bd97eb039",
+  "git": "c4eaca77b83ce357c9a90d4ef467f0aec807cf17",
+  "secs": 353.8,
+  "ts": "2026-12-08T09:52:12+0530"
 }
