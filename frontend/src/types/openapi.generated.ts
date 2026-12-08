@@ -164,6 +164,39 @@ export interface OpenApiPaths {
   '/api/v1/organizations/{org_id}/users/{user_id}/sessions/revoke': {
     POST: true;
   };
+  '/api/v1/platform/atlas': {
+    GET: true;
+  };
+  '/api/v1/platform/compliance': {
+    GET: true;
+  };
+  '/api/v1/platform/engines': {
+    GET: true;
+  };
+  '/api/v1/platform/evidence': {
+    GET: true;
+  };
+  '/api/v1/platform/exports': {
+    POST: true;
+  };
+  '/api/v1/platform/financial-risk': {
+    GET: true;
+  };
+  '/api/v1/platform/monitoring': {
+    GET: true;
+  };
+  '/api/v1/platform/overview': {
+    GET: true;
+  };
+  '/api/v1/platform/release-gates': {
+    GET: true;
+  };
+  '/api/v1/platform/remediation/approvals': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm': {
+    GET: true;
+  };
   '/api/v1/reports/{report_id}': {
     GET: true;
   };
@@ -228,6 +261,32 @@ export interface AdminSessionRevokeResponse {
   revoked_count: number;
 }
 
+export interface AtlasGraphEdgeItem {
+  edge_id: string;
+  extractor: string;
+  label: string;
+  line_range: string;
+  relationship: string;
+  source_file: string;
+  source_node_id: string;
+  target_node_id: string;
+}
+
+export interface AtlasGraphNodeItem {
+  name: string;
+  node_id: string;
+  node_type: string;
+  source_file?: string | null;
+}
+
+export interface AtlasGraphResponse {
+  edges: Array<AtlasGraphEdgeItem>;
+  nodes: Array<AtlasGraphNodeItem>;
+  non_promotion_notice: string;
+  organization_id: string;
+  project_id: string;
+}
+
 export interface Audit {
   commit_sha?: string | null;
   completed_at?: string | null;
@@ -276,6 +335,37 @@ export interface AuthenticatedPrincipalSummary {
   principal_type: string;
   subject: string | null;
   user_id: string;
+}
+
+export interface CanonicalEvidenceItem {
+  category: string;
+  digest: string;
+  engine_id: string;
+  engine_version: string;
+  evidence_state: string;
+  file_path?: string | null;
+  finding_id: string;
+  severity: string;
+  title: string;
+  validation_state: string;
+}
+
+export interface CanonicalEvidenceResponse {
+  items: Array<CanonicalEvidenceItem>;
+  organization_id: string;
+  project_id: string;
+  total: number;
+}
+
+export interface ComplianceSummaryResponse {
+  as_of_date: string;
+  commencement_phases: Array<Record<string, unknown>>;
+  dpdp_controls_count: number;
+  dpdp_modules_count: number;
+  dpdp_pack_version: string;
+  frameworks: Array<Record<string, unknown>>;
+  legal_disclaimer: string;
+  penalty_caveat: string;
 }
 
 export interface Confidence {
@@ -340,6 +430,21 @@ export interface DpdpQuestionnaire {
 export interface EffectiveDateStatus {
 }
 
+export interface EngineSummaryItem {
+  category: string;
+  engine_id: string;
+  name: string;
+  pinned_tools?: Array<string>;
+  state: string;
+}
+
+export interface EnginesResponse {
+  active_count: number;
+  engines: Array<EngineSummaryItem>;
+  tools_lock_present: boolean;
+  total_count: number;
+}
+
 export interface Evidence {
   audit_id: string;
   control_result_id?: string | null;
@@ -355,6 +460,30 @@ export interface Evidence {
 }
 
 export interface EvidenceTier {
+}
+
+export interface ExportGenerateRequest {
+  format: string;
+  organization_id: string;
+  project_id: string;
+}
+
+export interface ExportGenerateResponse {
+  content_preview: string;
+  content_type: string;
+  filename: string;
+  format: string;
+  sha256: string;
+}
+
+export interface FinancialRiskSummaryResponse {
+  disclaimer: string;
+  engine_id: string;
+  model_methodology: string;
+  prediction_prohibited: boolean;
+  statutory_ceilings: Array<Record<string, unknown>>;
+  statutory_ceilings_separated: boolean;
+  summation_prohibited: boolean;
 }
 
 export interface Finding {
@@ -457,6 +586,22 @@ export interface MembershipResponse {
   user_id: string;
 }
 
+export interface MonitoringSummaryResponse {
+  alerts_count: number;
+  categories_supported: Array<string>;
+  enrolled_targets: Array<MonitoringTargetItem>;
+  organization_id: string;
+  project_id: string;
+  unenrolled_touch_prohibited: boolean;
+}
+
+export interface MonitoringTargetItem {
+  categories: Array<string>;
+  status: string;
+  target_id: string;
+  target_uri: string;
+}
+
 export interface OidcCallbackResponse {
   authenticated: boolean;
   csrf_token: string;
@@ -504,6 +649,21 @@ export interface PenaltyReferenceItem {
   statutory_ceiling: string;
 }
 
+export interface PlatformOverviewResponse {
+  agent_count: number;
+  audit_count: number;
+  canonical_finding_count: number;
+  capabilities: Record<string, unknown>;
+  coverage_limitations: Array<string>;
+  engine_counts: Record<string, unknown>;
+  execution_ready: boolean;
+  live_github_writes: boolean;
+  organization_count: number;
+  project_count: number;
+  repository_count: number;
+  unavailable_message: string;
+}
+
 export interface ProjectCreateRequest {
   name: string;
   slug: string;
@@ -517,6 +677,17 @@ export interface ProjectResponse {
   status: string;
 }
 
+export interface ReleaseGateEvaluationResponse {
+  averaging_prohibited: boolean;
+  coverage_limitations: Array<string>;
+  decision: string;
+  evaluated_findings: number;
+  gate_breakdown: Array<Record<string, unknown>>;
+  missing_engines: Array<string>;
+  organization_id: string;
+  project_id: string;
+}
+
 export interface RemediationAction {
   action_type: string;
   audit_id: string;
@@ -526,6 +697,20 @@ export interface RemediationAction {
   target_id: string;
   title: string;
   validation_method: string;
+}
+
+export interface RemediationApprovalItem {
+  approval_id: string;
+  finding_id: string;
+  live_github_writes: boolean;
+  proposer_agent_id: string;
+  status: string;
+  summary: string;
+}
+
+export interface RemediationApprovalsResponse {
+  items: Array<RemediationApprovalItem>;
+  live_github_writes: boolean;
 }
 
 export interface ReportCreateRequest {
@@ -656,6 +841,23 @@ export interface StatutoryRef {
   source_doc: string;
   source_url?: string | null;
   statutory_ceiling?: string | null;
+}
+
+export interface SwarmAgentItem {
+  agent_id: string;
+  allowed_tools: Array<string>;
+  max_delegation_ttl_seconds: number;
+  name: string;
+  requires_human_approval: boolean;
+  role: string;
+  subsystem: string;
+}
+
+export interface SwarmSummaryResponse {
+  agents: Array<SwarmAgentItem>;
+  kill_switch_supported: boolean;
+  mock_model_ready: boolean;
+  total_agents: number;
 }
 
 export interface TargetCreate {

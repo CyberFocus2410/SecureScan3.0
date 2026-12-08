@@ -18,6 +18,40 @@ import { OidcCallbackPage } from './pages/Auth/OidcCallbackPage';
 import { SessionsPage } from './pages/Auth/SessionsPage';
 import { WorkspacePage } from './pages/Workspace/WorkspacePage';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
+import { DomainSubsystemPage } from './pages/Platform/DomainSubsystemPage';
+import { AtlasPage } from './pages/Platform/AtlasPage';
+import { SwarmPage } from './pages/Platform/SwarmPage';
+import { CompliancePage } from './pages/Platform/CompliancePage';
+import { FinancialRiskPage } from './pages/Platform/FinancialRiskPage';
+import { RemediationPage } from './pages/Platform/RemediationPage';
+import { MonitoringPage } from './pages/Platform/MonitoringPage';
+import { ReleaseGatesPage } from './pages/Platform/ReleaseGatesPage';
+import { ReportsCenterPage } from './pages/Platform/ReportsCenterPage';
+
+const SUBSYSTEM_NAV_LINKS: Array<{ to: string; label: string }> = [
+  { to: '/applications', label: 'Applications' },
+  { to: '/assessments', label: 'Assessments' },
+  { to: '/swarm', label: 'AI Swarm' },
+  { to: '/atlas', label: 'Atlas' },
+  { to: '/code-intelligence', label: 'Code Intel' },
+  { to: '/security', label: 'Security Hub' },
+  { to: '/dependencies', label: 'Dependencies' },
+  { to: '/credentials', label: 'Credentials' },
+  { to: '/functional-testing', label: 'Functional' },
+  { to: '/api-intelligence', label: 'API Intel' },
+  { to: '/database', label: 'Database' },
+  { to: '/performance', label: 'Performance' },
+  { to: '/infrastructure', label: 'Infrastructure' },
+  { to: '/ai-security', label: 'AI Security' },
+  { to: '/compliance', label: 'Compliance' },
+  { to: '/financial-risk', label: 'Financial Risk' },
+  { to: '/remediation', label: 'Remediation' },
+  { to: '/monitoring', label: 'Monitoring' },
+  { to: '/release-gates', label: 'Release Gates' },
+  { to: '/reports', label: 'Reports' },
+  { to: '/integrations', label: 'Integrations' },
+  { to: '/settings', label: 'Settings' },
+];
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -67,6 +101,22 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                   <WorkspaceBar />
+                  <nav
+                    aria-label="Platform Subsystems"
+                    className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60"
+                  >
+                    <div className="max-w-6xl mx-auto px-4 py-1.5 flex items-center gap-3 overflow-x-auto text-[11px] font-medium whitespace-nowrap">
+                      {SUBSYSTEM_NAV_LINKS.map((item) => (
+                        <Link
+                          key={item.to}
+                          to={item.to}
+                          className="text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors py-0.5"
+                        >
+                          {item.label}
+                        </Link>
+                      ))}
+                    </div>
+                  </nav>
                 </header>
 
                 <main className="flex-1 w-full max-w-full overflow-x-hidden">
@@ -84,6 +134,28 @@ export const App: React.FC = () => {
                     <Route path="/compare" element={<ProtectedRoute><ComparePage /></ProtectedRoute>} />
                     <Route path="/findings/:findingId" element={<ProtectedRoute><FindingDetailPage /></ProtectedRoute>} />
                     <Route path="/admin/tools" element={<ProtectedRoute><ToolHealthPage /></ProtectedRoute>} />
+                    <Route path="/applications" element={<ProtectedRoute><DomainSubsystemPage specKey="applications" /></ProtectedRoute>} />
+                    <Route path="/assessments" element={<ProtectedRoute><DomainSubsystemPage specKey="assessments" /></ProtectedRoute>} />
+                    <Route path="/swarm" element={<ProtectedRoute><SwarmPage /></ProtectedRoute>} />
+                    <Route path="/atlas" element={<ProtectedRoute><AtlasPage /></ProtectedRoute>} />
+                    <Route path="/code-intelligence" element={<ProtectedRoute><DomainSubsystemPage specKey="code-intelligence" /></ProtectedRoute>} />
+                    <Route path="/security" element={<ProtectedRoute><DomainSubsystemPage specKey="security-hub" /></ProtectedRoute>} />
+                    <Route path="/dependencies" element={<ProtectedRoute><DomainSubsystemPage specKey="dependencies" /></ProtectedRoute>} />
+                    <Route path="/credentials" element={<ProtectedRoute><DomainSubsystemPage specKey="credentials" /></ProtectedRoute>} />
+                    <Route path="/functional-testing" element={<ProtectedRoute><DomainSubsystemPage specKey="functional-testing" /></ProtectedRoute>} />
+                    <Route path="/api-intelligence" element={<ProtectedRoute><DomainSubsystemPage specKey="api-intelligence" /></ProtectedRoute>} />
+                    <Route path="/database" element={<ProtectedRoute><DomainSubsystemPage specKey="database" /></ProtectedRoute>} />
+                    <Route path="/performance" element={<ProtectedRoute><DomainSubsystemPage specKey="performance" /></ProtectedRoute>} />
+                    <Route path="/infrastructure" element={<ProtectedRoute><DomainSubsystemPage specKey="infrastructure" /></ProtectedRoute>} />
+                    <Route path="/ai-security" element={<ProtectedRoute><DomainSubsystemPage specKey="ai-security" /></ProtectedRoute>} />
+                    <Route path="/compliance" element={<ProtectedRoute><CompliancePage /></ProtectedRoute>} />
+                    <Route path="/financial-risk" element={<ProtectedRoute><FinancialRiskPage /></ProtectedRoute>} />
+                    <Route path="/remediation" element={<ProtectedRoute><RemediationPage /></ProtectedRoute>} />
+                    <Route path="/monitoring" element={<ProtectedRoute><MonitoringPage /></ProtectedRoute>} />
+                    <Route path="/release-gates" element={<ProtectedRoute><ReleaseGatesPage /></ProtectedRoute>} />
+                    <Route path="/reports" element={<ProtectedRoute><ReportsCenterPage /></ProtectedRoute>} />
+                    <Route path="/integrations" element={<ProtectedRoute><DomainSubsystemPage specKey="integrations" /></ProtectedRoute>} />
+                    <Route path="/settings" element={<ProtectedRoute><WorkspacePage /></ProtectedRoute>} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </main>
