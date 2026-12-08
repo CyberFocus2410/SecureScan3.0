@@ -24,6 +24,7 @@ from app.auth.session_deps import (
     require_csrf_and_origin,
     session_cookie_name,
     set_session_cookie,
+    validate_trusted_origin,
 )
 from app.auth.session_service import (
     SessionSecurityError,
@@ -31,6 +32,7 @@ from app.auth.session_service import (
     renew_and_rotate_session,
     revoke_all_user_sessions,
     revoke_session,
+    rotate_csrf_token,
     validate_authenticated_session,
 )
 from app.authorization.interfaces import AuthenticatedPrincipal
@@ -400,6 +402,27 @@ def list_own_sessions(
         .all()
     )
     return [_to_session_status(r) for r in rows]
+
+
+class CsrfRefreshResponse(BaseModel):
+    csrf_token: str
+
+
+@router.post("/csrf/refresh", response_model=CsrfRefreshResponse)
+def refresh_csrf_token(
+    request: Request,
+    response: Response,
+    validated: ValidatedSession = Depends(get_validated_session),
+    db: Session = Depends(get_db),
+):
+    """Restore a fresh in-memory CSRF token on page reload for an Origin-verified active session."""
+    response.headers["Cache-Control"] = "no-store"
+    validate_trusted_origin(request, cfg=settings)
+    try:
+        token = rotate_csrf_token(db, session=validated.session)
+    except SessionSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return CsrfRefreshResponse(csrf_token=token)
 
 
 @router.post("/session/renew", response_model=SessionRenewResponse)

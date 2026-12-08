@@ -160,6 +160,14 @@ export async function renewSession(): Promise<{ session: SessionStatus; csrf_tok
   return res;
 }
 
+export async function refreshCsrfToken(): Promise<string> {
+  const res = await secureRequest<{ csrf_token: string }>('/auth/csrf/refresh', {
+    method: 'POST',
+  });
+  setInMemoryCsrfToken(res.csrf_token);
+  return res.csrf_token;
+}
+
 export async function logoutSession(): Promise<{ revoked_count: number }> {
   try {
     return await secureRequest<{ revoked_count: number }>('/auth/logout', { method: 'POST' });

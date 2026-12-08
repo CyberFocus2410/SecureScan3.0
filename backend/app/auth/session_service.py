@@ -298,6 +298,24 @@ def renew_and_rotate_session(
     )
 
 
+def rotate_csrf_token(db: Session, *, session: AuthenticatedSessionModel) -> str:
+    """Issue a fresh in-memory CSRF token for an already-validated active session."""
+    new_csrf = secrets.token_urlsafe(32)
+    updated = (
+        db.query(AuthenticatedSessionModel)
+        .filter(
+            AuthenticatedSessionModel.id == session.id,
+            AuthenticatedSessionModel.status == "ACTIVE",
+        )
+        .update({"csrf_token_hash": sha256_hex(new_csrf)}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise SessionSecurityError("Session is no longer active.", status_code=401)
+    db.commit()
+    return new_csrf
+
+
 def revoke_session(
     db: Session,
     *,

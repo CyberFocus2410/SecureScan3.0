@@ -37,8 +37,10 @@ test.describe('Multi-Provider Authentication UI & Navigation Guard', () => {
     // Protected navigation is now visible
     await expect(page.getByRole('link', { name: 'Workspace' }).first()).toBeVisible();
 
-    // Workspace and Settings both surface Linked Sign-In Identities
+    // Workspace and Settings both surface Linked Sign-In Identities; page reload restores in-memory CSRF token
     await page.getByRole('link', { name: 'Workspace' }).first().click();
+    await page.waitForURL('**/workspace');
+    await page.reload();
     await page.waitForURL('**/workspace');
     await expect(page.getByRole('heading', { name: /Linked Sign-In Identities/i })).toBeVisible();
 
