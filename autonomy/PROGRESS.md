@@ -34,7 +34,7 @@
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
 | 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
 | 13 | Verified remediation | VERIFIED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
-| 14 | Continuous monitoring | REOPENED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
+| 14 | Continuous monitoring | VERIFIED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
 | 15 | Release gates | REOPENED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
 | 16 | Complete frontend | REOPENED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
 | 17 | Production hardening | REOPENED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |

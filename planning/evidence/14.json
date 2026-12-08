@@ -11,13 +11,13 @@
       "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m monitoring -p no:cacheprovider -W error",
       "exit": 0,
       "passed": true,
-      "secs": 42.1,
-      "output_sha256": "a2ac6a7bb279a4f354701840ddab0b855270586407a768d9ffab2cdc3cbc98e7",
-      "output_tail": ".....                                                                    [100%]\n5 passed, 769 deselected in 34.43s"
+      "secs": 62.2,
+      "output_sha256": "faa570278cd3cdb254fe3800b092166c19a2b1a14404d75dc9e5804318dcfbde",
+      "output_tail": ".....                                                                    [100%]\n5 passed, 890 deselected in 46.23s"
     }
   ],
-  "git": "1dc6bdb048573f0239daa8acc173d09fc218adb5",
-  "ts": "2026-12-07T19:28:48+0530",
-  "prev_digest": "",
-  "digest": "3cdbf74bb24a12fe884c2a6129de417578e530918f662d24fdaac4bc94307532"
+  "git": "96047e7e5626dd6265e30cf04fc55f3fc79f9b97",
+  "ts": "2026-12-08T11:27:16+0530",
+  "prev_digest": "3cdbf74bb24a12fe884c2a6129de417578e530918f662d24fdaac4bc94307532",
+  "digest": "1ebff06929d7848471ea8367b0f6dab3d3d56409f7bb251a24c15839768fb24f"
 }
