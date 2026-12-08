@@ -21,12 +21,10 @@ Update this table whenever a release is tagged.
 
 **Please do not open a public issue, pull request or discussion for a security problem.**
 
-Use one of these private channels:
+Use our private disclosure channel:
 
 1. **GitHub private vulnerability reporting (preferred):** go to the repository's **Security** tab, then
    **Report a vulnerability**.
-2. **Email:** `security@YOUR-DOMAIN` (replace with your real address before publishing).
-   If you want to encrypt your report, ask for a public key in a first message that contains no details.
 
 ### What to include
 - A clear description and the **impact** (what an attacker could do).

@@ -36,4 +36,4 @@ Import (pinned SHA) → sandboxed scanners (no network, no repo code execution) 
 
 ## Status
 
-Docs complete; **no code yet**. Next: approve decisions in `decision.md`, freeze contracts, start M0. Legal review required before release.
+Pre-release (`3.0.0-rc1`); `0 / 24` engines active by default. See [`README.md`](README.md), [`RELEASE_CANDIDATE.md`](RELEASE_CANDIDATE.md), and [`HANDOFF.md`](HANDOFF.md). Legal review & independent security assessment required before release.
