@@ -1,0 +1,59 @@
+{
+  "gate": "c9b642e7",
+  "ok": false,
+  "commands_ok": false,
+  "baseline_ok": true,
+  "review_ok": false,
+  "review_note": "missing review file planning\\reviews\\c9b642e7.md",
+  "results": [
+    {
+      "name": "Offline backend regression suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/c9b642e7-suite.json -q --tb=short -p no:cacheprovider -W default backend/tests",
+      "exit": 1,
+      "passed": false,
+      "secs": 1092.8,
+      "output_sha256": "a730cd7c4dd6fbf9e5c08da5348bc41140695f4844561276665ccfbe17c6b181",
+      "output_tail": "E     - Still vulnerable\nE     + Inconclusive\n_____________ test_security_engine_benchmark_precision_and_recall _____________\nbackend\\tests\\integration\\test_security_engine_benchmarks.py:377: in test_security_engine_benchmark_precision_and_recall\n    assert res.evidence_state != EvidenceState.ERROR, f\"{case.case_id} errored: {res.errors}\"\nE   AssertionError: bandit_owasp_py_vuln errored: ['Execution timed out after 120 seconds']\nE   assert <EvidenceState.ERROR: 'Error'> != <EvidenceState.ERROR: 'Error'>\nE    +  where <EvidenceState.ERROR: 'Error'> = NormalizedAdapterResult(adapter='bandit', engine_id='bandit', engine_version='1.8.0', evidence_state=<EvidenceState.ER...ied', 'target_unverified': 'Not Verified', 'consent_missing': 'Not Verified', 'prerequisite_missing': 'Not Verified'}}).evidence_state\nE    +  and   <EvidenceState.ERROR: 'Error'> = EvidenceState.ERROR\n=========================== short test summary info ===========================\nFAILED backend/tests/integration/test_remediation_pipeline.py::test_end_to_end_verified_remediation_git_worktree_approval_and_fake_pr\nFAILED backend/tests/integration/test_remediation_pipeline.py::test_anti_self_approval_rbac_and_policy_boundaries\nFAILED backend/tests/integration/test_remediation_pipeline.py::test_failed_and_unverifiable_patches_never_mark_verified_fixed\nFAILED backend/tests/integration/test_security_engine_benchmarks.py::test_security_engine_benchmark_precision_and_recall\n4 failed, 891 passed, 24 skipped in 1079.49s (0:17:59)"
+    },
+    {
+      "name": "Frontend build",
+      "cmd": "npm run build",
+      "exit": 1,
+      "passed": false,
+      "secs": 9.9,
+      "output_sha256": "54adfdd355da9c20ed62c7f5ef7a944407b314b06e391fe313fa03324d5261fe",
+      "output_tail": "failed to load config from C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\vite.config.ts\nerror during build:\nError: Build failed with 2 errors:\nerror: Cannot read directory \"../../../../..\": Access is denied.\nerror: Could not resolve \"C:\\\\Users\\\\Vivan\\\\OneDrive\\\\Documents\\\\PROJECTS\\\\SecureScan\\\\frontend\\\\vite.config.ts\"\n    at failureErrorWithLog (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:1467:15)\n    at C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:926:25\n    at runOnEndCallbacks (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:1307:45)\n    at buildResponseToResult (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:924:7)\n    at C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:951:16\n    at responseCallbacks.<computed> (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:603:9)\n    at handleIncomingPacket (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:658:12)\n    at Socket.readFromStdout (C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\frontend\\node_modules\\esbuild\\lib\\main.js:581:7)\n    at Socket.emit (node:events:509:28)\n    at addChunk (node:internal/streams/readable:563:12)"
+    },
+    {
+      "name": "Frontend security client tests",
+      "cmd": "npm test",
+      "exit": 1,
+      "passed": false,
+      "secs": 1.6,
+      "output_sha256": "a3a14797ef97c920131f2eb35cbbc955b012f58cd39d01f0dea3036276710055",
+      "output_tail": "    at ModuleJob.run (node:internal/modules/esm/module_job:439:25)\n    at async node:internal/modules/esm/loader:643:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {\n  code: 'ERR_SYSTEM_ERROR',\n  info: {\n    errno: -4057,\n    code: 'ENOMEM',\n    message: 'not enough memory',\n    syscall: 'uv_os_get_passwd'\n  },\n  errno: [Getter/Setter],\n  syscall: [Getter/Setter]\n}\n\nNode.js v24.18.0"
+    },
+    {
+      "name": "Tracked patch formatting",
+      "cmd": "git diff --check",
+      "exit": 2,
+      "passed": false,
+      "secs": 0.4,
+      "output_sha256": "a3b6b66aa83c341a11b77d05697e21d7b93e3e299af96d4909b27dc587669e7b",
+      "output_tail": "warning: in the working copy of 'backend/app/api/v1/authz.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/api/v1/security.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/api/v1/targets.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/authorization/engine.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/dpdp/readiness.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/services/risk_intelligence.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/app/services/security_controls.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/tests/integration/test_tenant_isolation.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/tests/unit/test_baseline_integrity.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'backend/tests/unit/test_step14_frontend_api.py', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'compose.yaml', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'frontend/src/pages/Compare/ComparePage.tsx', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'frontend/src/services/api.ts', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'infrastructure/compose.yaml', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'planning/gates.json', LF will be replaced by CRLF the next time Git touches it"
+    },
+    {
+      "name": "Redacted Git history scan through HEAD",
+      "cmd": "gitleaks git --redact=100 --no-banner --log-opts=HEAD .",
+      "exit": 1,
+      "passed": false,
+      "secs": 0.1,
+      "output_sha256": "44d85547bfb34da5ac6f5adf17b350c55a4fbffbc54f08c2b23ce8f44e3dfe96",
+      "output_tail": "Access is denied."
+    }
+  ],
+  "git": "c4ab93154c87a82cdb8288bcb44ad3ebe2641591",
+  "ts": "2026-12-08T20:47:28+0530",
+  "prev_digest": "",
+  "digest": "d7066a3625a3b1659a9e43170e8c9350d25c54f514f8e7f1114df777eb2c5008"
+}

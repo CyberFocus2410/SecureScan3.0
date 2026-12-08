@@ -41,6 +41,17 @@ import {
 
 export { ApiError, clearSecurityClientState, getInMemoryCsrfToken, registerUnauthorizedHandler, setInMemoryCsrfToken } from './secureClient';
 
+async function readListPages<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+  const limit = 100;
+  const items: T[] = [];
+  for (let offset = 0; ; offset += limit) {
+    const pagePath = offset === 0 ? path : `${path}?limit=${limit}&offset=${offset}`;
+    const page = await secureRequest<T[]>(pagePath, { signal });
+    items.push(...page);
+    if (page.length < limit) return items;
+  }
+}
+
 export interface ToolHealthItem {
   category: string;
   status: string;
@@ -113,7 +124,7 @@ export async function completeProviderCallback(
 }
 
 export async function fetchLinkedIdentities(): Promise<LinkedIdentityItem[]> {
-  return secureRequest<LinkedIdentityItem[]>('/auth/identities');
+  return readListPages<LinkedIdentityItem>('/auth/identities');
 }
 
 export async function startLinkIdentity(providerId: string): Promise<OidcLoginResponse> {
@@ -149,7 +160,7 @@ export async function fetchCurrentSession(signal?: AbortSignal): Promise<Session
 }
 
 export async function listOwnSessions(signal?: AbortSignal): Promise<SessionStatus[]> {
-  return secureRequest<SessionStatus[]>('/auth/sessions', { signal });
+  return readListPages<SessionStatus>('/auth/sessions', signal);
 }
 
 export async function renewSession(): Promise<{ session: SessionStatus; csrf_token: string }> {
@@ -193,7 +204,7 @@ export async function revokeAllOwnSessions(): Promise<{ revoked_count: number }>
 // --- Organizations, Projects & RBAC ---
 
 export async function listOrganizations(signal?: AbortSignal): Promise<OrganizationSummary[]> {
-  return secureRequest<OrganizationSummary[]>('/organizations', { signal });
+  return readListPages<OrganizationSummary>('/organizations', signal);
 }
 
 export async function createOrganization(name: string, slug: string): Promise<OrganizationDetail> {
@@ -230,7 +241,7 @@ export async function revokeOrgMember(orgId: string, userId: string): Promise<{ 
 }
 
 export async function listOrgProjects(orgId: string, signal?: AbortSignal): Promise<ProjectSummary[]> {
-  return secureRequest<ProjectSummary[]>(`/organizations/${encodeURIComponent(orgId)}/projects`, { signal });
+  return readListPages<ProjectSummary>(`/organizations/${encodeURIComponent(orgId)}/projects`, signal);
 }
 
 export async function createProject(orgId: string, name: string, slug: string): Promise<ProjectSummary> {
@@ -252,9 +263,9 @@ export async function listProjectMembers(
   projectId: string,
   signal?: AbortSignal
 ): Promise<ProjectMember[]> {
-  return secureRequest<ProjectMember[]>(
+  return readListPages<ProjectMember>(
     `/organizations/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/members`,
-    { signal }
+    signal
   );
 }
 
@@ -397,10 +408,16 @@ export async function getSecurityCoverage(
   auditId: string,
   signal?: AbortSignal
 ): Promise<SecurityCoverageResponse> {
-  return secureRequest<SecurityCoverageResponse>(
-    `/audits/${encodeURIComponent(auditId)}/security/coverage`,
-    { signal }
-  );
+  const path = `/audits/${encodeURIComponent(auditId)}/security/coverage`;
+  const result = await secureRequest<SecurityCoverageResponse>(path, { signal });
+  while (result.controls.length < result.summary.total_controls) {
+    const page = await secureRequest<SecurityCoverageResponse>(
+      `${path}?offset=${result.controls.length}&limit=500`, { signal }
+    );
+    if (!page.controls.length) break;
+    result.controls.push(...page.controls);
+  }
+  return result;
 }
 
 export async function getDPDPControls(auditId: string, signal?: AbortSignal): Promise<ControlResult[]> {
@@ -527,9 +544,10 @@ export async function getAttackSurface(auditId: string, signal?: AbortSignal): P
 export async function compareAudits(
   auditId: string,
   baseAuditId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  offset = 0
 ): Promise<CompareResult> {
-  const params = new URLSearchParams({ base_audit_id: baseAuditId });
+  const params = new URLSearchParams({ base_audit_id: baseAuditId, limit: "100", offset: String(offset) });
   return secureRequest<CompareResult>(
     `/audits/${encodeURIComponent(auditId)}/compare?${params.toString()}`,
     { signal }

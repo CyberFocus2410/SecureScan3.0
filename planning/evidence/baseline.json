@@ -1,9 +1,9 @@
 {
   "gate": "baseline",
-  "ok": true,
+  "ok": false,
   "exit": 0,
   "counts": {
-    "passed": 881,
+    "passed": 898,
     "failed": 0,
     "skipped": 22,
     "deselected": 0,
@@ -12,9 +12,11 @@
     "errors": 0,
     "warnings": 0
   },
-  "problems": [],
-  "output_sha256": "e2a7b4d977c7bc54f88958d9f55d96a4a32f03a2986bf0300f45d3140008fdf3",
-  "git": "91b1c9be9e18cd3a64f5c83abcfd9d033728971f",
-  "secs": 597.9,
-  "ts": "2026-12-08T17:15:29+0530"
+  "problems": [
+    "working tree not clean:\nM .env.example\n M backend/app/api/v1/audits.py\n M backend/app/api/v1/auth.py\n M backend/app/api/v1/authz.py\n M backend/app/api/v1/security.py\n M backend/app/api/v1/targets.py\n M backend/app/authorization/engine.py\n M backend/app/dpdp/readiness.py\n M backend/app/services/assessment_outcome.py\n M backend/app/services/risk_intelligence.py\n M backend/app/services/security_controls.py\n M backend/app/swarm/contracts.py\n M backend/scripts/install_tools.py\n M backend/tests/integration/test_tenant_isolat"
+  ],
+  "output_sha256": "d1c0519b70c45f52ce0f61c4c6b2e589678b48726bcdbefbb79b4901f2831987",
+  "git": "c4ab93154c87a82cdb8288bcb44ad3ebe2641591",
+  "secs": 340.1,
+  "ts": "2026-12-08T20:53:30+0530"
 }

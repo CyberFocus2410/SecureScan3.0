@@ -393,10 +393,10 @@ class CredentialExposureRecord(BaseModel):
     secret_type: str = Field(..., min_length=1)
     redacted_preview: str = Field(..., min_length=1)
 
-    @field_validator("redacted_preview", mode="before")
+    @field_validator("file_path", "secret_type", "redacted_preview", mode="before")
     @classmethod
-    def _scrub_preview(cls, v: Any) -> str:
-        return _redact_strict_str(v, field_name="redacted_preview")
+    def _scrub_exposure_fields(cls, v: Any) -> str:
+        return _redact_strict_str(v)
 
 
 class A14CredentialIntelligenceInput(SwarmBaseInput):

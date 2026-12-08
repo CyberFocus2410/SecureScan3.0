@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_optional_authenticated_principal, get_optional_mutation_principal
@@ -387,6 +388,8 @@ def compare_audits(
     base_audit_id: str = Query(..., description="ID of baseline audit to compare against"),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
     session_id: str = Depends(get_session_id),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
 ):
     """Compare two audit runs: identify new, fixed, unchanged, and regressed vulnerabilities."""
@@ -395,86 +398,40 @@ def compare_audits(
     if principal is not None and (curr_audit.organization_id != base_audit.organization_id or curr_audit.project_id != base_audit.project_id):
         raise HTTPException(status_code=404, detail="Resource not found.")
 
-    base_findings = db.query(FindingModel).filter(FindingModel.audit_id == base_audit_id).all()
-    curr_findings = db.query(FindingModel).filter(FindingModel.audit_id == audit_id).all()
+    # Pick one deterministic representative per fingerprint on each side, then
+    # classify against the complete audits before taking a page.
+    f = FindingModel
+    pairs = db.query(
+        f.fingerprint,
+        func.max(case((f.audit_id == base_audit_id, f.id))).label("base_id"),
+        func.max(case((f.audit_id == audit_id, f.id))).label("current_id"),
+    ).filter(f.audit_id.in_([base_audit_id, audit_id])).group_by(f.fingerprint).subquery()
+    kind = case(
+        (pairs.c.current_id.is_(None), "fixed"),
+        (pairs.c.base_id.is_(None), "new"),
+        (f.status == "regressed", "regressed"),
+        else_="unchanged",
+    ).label("kind")
+    comparison = db.query(kind, pairs.c.fingerprint, f.id, f.rule_id, f.title, f.severity, f.priority, f.file_path).select_from(
+        pairs
+    ).join(f, f.id == func.coalesce(pairs.c.current_id, pairs.c.base_id)).subquery()
+    totals = dict(db.query(comparison.c.kind, func.count()).group_by(comparison.c.kind).all())
+    groups = {key: [] for key in ("fixed", "new", "regressed", "unchanged")}
+    page = db.query(comparison).order_by(comparison.c.fingerprint).offset(offset).limit(limit)
+    for row in page:
+        groups[row.kind].append({
+            "id": row.id, "rule_id": row.rule_id, "title": row.title, "severity": row.severity,
+            "priority": row.priority or "P2", "file_path": row.file_path,
+        })
 
-    base_fps = {f.fingerprint: f for f in base_findings}
-    curr_fps = {f.fingerprint: f for f in curr_findings}
+    def score_all_findings(scan_id: str):
+        rows = db.query(f.rule_id, f.title, f.severity, f.priority, f.category, f.scanner_name, f.file_path).filter(
+            f.audit_id == scan_id
+        ).yield_per(500)
+        return RiskIntelligenceEngine.evaluate(row._mapping for row in rows)
 
-    fixed_findings = []
-    new_findings = []
-    unchanged_findings = []
-    regressed_findings = []
-
-    for fp, bf in base_fps.items():
-        if fp not in curr_fps:
-            fixed_findings.append({
-                "id": bf.id,
-                "rule_id": bf.rule_id,
-                "title": bf.title,
-                "severity": bf.severity,
-                "priority": getattr(bf, "priority", None) or "P2",
-                "file_path": bf.file_path,
-            })
-        else:
-            cf = curr_fps[fp]
-            if getattr(cf, "status", "open") == "regressed":
-                regressed_findings.append({
-                    "id": cf.id,
-                    "rule_id": cf.rule_id,
-                    "title": cf.title,
-                    "severity": cf.severity,
-                    "priority": getattr(cf, "priority", None) or "P2",
-                    "file_path": cf.file_path,
-                })
-            else:
-                unchanged_findings.append({
-                    "id": cf.id,
-                    "rule_id": cf.rule_id,
-                    "title": cf.title,
-                    "severity": cf.severity,
-                    "priority": getattr(cf, "priority", None) or "P2",
-                    "file_path": cf.file_path,
-                })
-
-    for fp, cf in curr_fps.items():
-        if fp not in base_fps:
-            new_findings.append({
-                "id": cf.id,
-                "rule_id": cf.rule_id,
-                "title": cf.title,
-                "severity": cf.severity,
-                "priority": getattr(cf, "priority", None) or "P2",
-                "file_path": cf.file_path,
-            })
-
-    # Scores comparison
-    base_raw = [
-        {
-            "rule_id": f.rule_id,
-            "title": f.title,
-            "severity": f.severity,
-            "priority": getattr(f, "priority", "P2"),
-            "category": f.category,
-            "scanner_name": f.scanner_name,
-            "file_path": f.file_path,
-        }
-        for f in base_findings
-    ]
-    curr_raw = [
-        {
-            "rule_id": f.rule_id,
-            "title": f.title,
-            "severity": f.severity,
-            "priority": getattr(f, "priority", "P2"),
-            "category": f.category,
-            "scanner_name": f.scanner_name,
-            "file_path": f.file_path,
-        }
-        for f in curr_findings
-    ]
-    base_report = RiskIntelligenceEngine.evaluate(base_raw)
-    curr_report = RiskIntelligenceEngine.evaluate(curr_raw)
+    base_report = score_all_findings(base_audit_id)
+    curr_report = score_all_findings(audit_id)
 
     return {
         "current_audit_id": audit_id,
@@ -484,10 +441,10 @@ def compare_audits(
             "base": classify_evidence(base_audit.evidence_status, status=base_audit.status),
         },
         "summary": {
-            "fixed_count": len(fixed_findings),
-            "new_count": len(new_findings),
-            "unchanged_count": len(unchanged_findings),
-            "regressed_count": len(regressed_findings),
+            "fixed_count": totals.get("fixed", 0),
+            "new_count": totals.get("new", 0),
+            "unchanged_count": totals.get("unchanged", 0),
+            "regressed_count": totals.get("regressed", 0),
             "score_deltas": {
                 "security_score_delta": curr_report.scores.security_score - base_report.scores.security_score,
                 "privacy_score_delta": curr_report.scores.privacy_score - base_report.scores.privacy_score,
@@ -495,10 +452,10 @@ def compare_audits(
                 "supply_chain_score_delta": curr_report.scores.supply_chain_score - base_report.scores.supply_chain_score,
             }
         },
-        "fixed_findings": fixed_findings,
-        "new_findings": new_findings,
-        "unchanged_findings": unchanged_findings,
-        "regressed_findings": regressed_findings,
+        "fixed_findings": groups["fixed"],
+        "new_findings": groups["new"],
+        "unchanged_findings": groups["unchanged"],
+        "regressed_findings": groups["regressed"],
         "base_scores": {
             "security_score": base_report.scores.security_score,
             "overall_rating": base_report.scores.overall_rating

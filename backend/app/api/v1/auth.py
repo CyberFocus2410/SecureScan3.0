@@ -184,6 +184,8 @@ def get_auth_providers(response: Response):
 def list_linked_identities(
     response: Response,
     principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     """List external identities linked to the currently authenticated user."""
@@ -191,7 +193,8 @@ def list_linked_identities(
     rows = (
         db.query(ExternalIdentityModel)
         .filter(ExternalIdentityModel.user_id == principal.user_id)
-        .order_by(ExternalIdentityModel.created_at.asc())
+        .order_by(ExternalIdentityModel.created_at.asc(), ExternalIdentityModel.id)
+        .offset(offset).limit(limit)
         .all()
     )
     return [
@@ -391,6 +394,8 @@ def get_current_session_status(
 def list_own_sessions(
     response: Response,
     validated: ValidatedSession = Depends(get_validated_session),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     """List non-sensitive lifecycle metadata for the authenticated user's own sessions."""
@@ -398,7 +403,8 @@ def list_own_sessions(
     rows = (
         db.query(AuthenticatedSessionModel)
         .filter(AuthenticatedSessionModel.user_id == validated.principal.user_id)
-        .order_by(AuthenticatedSessionModel.created_at.desc())
+        .order_by(AuthenticatedSessionModel.created_at.desc(), AuthenticatedSessionModel.id)
+        .offset(offset).limit(limit)
         .all()
     )
     return [_to_session_status(r) for r in rows]

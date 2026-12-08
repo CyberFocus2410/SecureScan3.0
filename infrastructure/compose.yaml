@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-securescan}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-securescan_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}
       POSTGRES_DB: ${POSTGRES_DB:-securescan}
     ports:
       - "127.0.0.1:5432:5432"
@@ -40,7 +40,7 @@ services:
     container_name: securescan-api
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production
       AS_OF_DATE: "2026-11-14"
@@ -64,7 +64,7 @@ services:
     container_name: securescan-worker
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:-securescan_secret}@postgres:5432/${POSTGRES_DB:-securescan}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}@postgres:5432/${POSTGRES_DB:-securescan}
       REDIS_URL: redis://redis:6379/0
       AS_OF_DATE: "2026-11-14"
     depends_on:

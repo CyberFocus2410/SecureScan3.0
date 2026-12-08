@@ -247,3 +247,22 @@ def test_compare_audits_endpoint(db_session):
     assert data["summary"]["unchanged_count"] == 1
     assert data["fixed_findings"][0]["rule_id"] == "RULE-OLD"
     assert data["new_findings"][0]["rule_id"] == "RULE-NEW"
+
+    detail_keys = ("fixed_findings", "new_findings", "unchanged_findings", "regressed_findings")
+    seen = []
+    for offset in range(4):
+        response = client.get(
+            f"/api/v1/audits/{curr_audit.id}/compare",
+            params={"base_audit_id": base_audit.id, "limit": 1, "offset": offset},
+            headers={"X-Session-ID": session_id},
+        )
+        assert response.status_code == 200
+        page = response.json()
+        assert page["summary"] == data["summary"]
+        assert page["base_scores"] == data["base_scores"]
+        assert page["current_scores"] == data["current_scores"]
+        items = [row["id"] for key in detail_keys for row in page[key]]
+        assert len(items) == (1 if offset < 3 else 0)
+        seen.extend(items)
+    assert sorted(seen) == sorted([f_old.id, f_new.id, f_shared_curr.id])
+

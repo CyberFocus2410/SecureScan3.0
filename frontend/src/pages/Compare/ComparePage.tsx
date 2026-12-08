@@ -15,6 +15,7 @@ export const ComparePage: React.FC = () => {
   const [baseId, setBaseId] = useState<string>(searchParams.get('base') || '');
   const [currId, setCurrId] = useState<string>(searchParams.get('curr') || '');
   const [compareData, setCompareData] = useState<CompareResult | null>(null);
+  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,32 +33,26 @@ export const ComparePage: React.FC = () => {
       .catch((err) => console.error('Failed to load audits for comparison:', err));
   }, []);
 
-  const handleRunComparison = async () => {
-    if (!baseId || !currId) {
-      setError('Please select both a Baseline Scan and a Current Scan to compare.');
-      return;
-    }
-    if (baseId === currId) {
-      setError('Baseline Scan and Current Scan must be different audits.');
-      return;
-    }
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await compareAudits(currId, baseId);
-      setCompareData(res);
-    } catch (err: any) {
-      setError(err.message || 'Failed to compare scans.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (baseId && currId && baseId !== currId) {
-      handleRunComparison();
+    setCompareData(null);
+    setError(null);
+    setLoading(false);
+    if (!baseId || !currId) return;
+    if (baseId === currId) {
+      setError('Select two different audits to compare.');
+      return;
     }
-  }, [baseId, currId]);
+    const controller = new AbortController();
+    setLoading(true);
+    compareAudits(currId, baseId, controller.signal, offset)
+      .then((result) => { if (!controller.signal.aborted) setCompareData(result); })
+      .catch((err) => { if (!controller.signal.aborted) setError(err.message || 'Failed to compare scans.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [baseId, currId, offset]);
+
+  const summary = compareData?.summary;
+  const total = summary ? summary.new_count + summary.fixed_count + summary.unchanged_count + summary.regressed_count : 0;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
@@ -91,7 +86,7 @@ export const ComparePage: React.FC = () => {
             </label>
             <select
               value={baseId}
-              onChange={(e) => setBaseId(e.target.value)}
+              onChange={(e) => { setBaseId(e.target.value); setOffset(0); }}
               className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono outline-none"
             >
               <option value="">Select baseline audit...</option>
@@ -109,7 +104,7 @@ export const ComparePage: React.FC = () => {
             </label>
             <select
               value={currId}
-              onChange={(e) => setCurrId(e.target.value)}
+              onChange={(e) => { setCurrId(e.target.value); setOffset(0); }}
               className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono outline-none"
             >
               <option value="">Select current audit...</option>
@@ -173,6 +168,14 @@ export const ComparePage: React.FC = () => {
               <p className="text-[11px] text-orange-500">Re-introduced vulnerabilities</p>
             </div>
           </div>
+
+          {total > 100 && (
+            <nav aria-label="Comparison pages" className="flex items-center gap-4">
+              <button disabled={offset === 0} onClick={() => setOffset(offset - 100)}>Previous</button>
+              <span>Findings {offset + 1} to {Math.min(offset + 100, total)} of {total}</span>
+              <button disabled={offset + 100 >= total} onClick={() => setOffset(offset + 100)}>Next</button>
+            </nav>
+          )}
 
           {/* New Findings List */}
           {compareData.new_findings.length > 0 && (
