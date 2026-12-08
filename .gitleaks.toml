@@ -13,4 +13,8 @@ paths = [
   '''^tmp/''',
   '''^backend/tests/security/test_report_redaction\.py$''',
   '''^backend/tests/unit/test_step7_dast_engine\.py$''',
+  '''^backend/tests/integration/test_evidence_engine\.py$''',
+  '''^backend/tests/unit/test_atlas_intelligence\.py$''',
+  '''^backend/tests/unit/test_continuous_monitoring\.py$''',
+  '''^backend/tests/security/test_swarm_security\.py$''',
 ]
