@@ -56,7 +56,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 - `H-010` (H5): Independent third-party security assessment & penetration test + prod isolation/PostgreSQL verification.
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
-Critical: 0  High: 0  Medium: 0  Low: 1
+Critical: 0  High: 0  Medium: 0  Low: 0
 
 ## Next action (always keep this one line current)
 Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), frontend 25-page Playwright+axe, baseline/metrics honesty, security re-attack, legal citations, and clean-room reproduction.

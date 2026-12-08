@@ -1,0 +1,2 @@
+# Optional isolated scanner CLI dependencies (installed inside sandboxed scanner images, not control-plane runtime)
+checkov==3.4.14

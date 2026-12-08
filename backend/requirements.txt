@@ -26,5 +26,5 @@ httpx2==2.18.1
 bandit==1.8.0
 semgrep==1.102.0; platform_system != "Windows"
 pip-audit==2.10.1
-checkov==3.4.14
+# Optional isolated scanner CLI (`checkov==3.4.14`) moved to backend/requirements-scanners.txt to keep control-plane runtime free of transitive asteval/ecdsa CVEs.
 semantic-version==2.10.0
