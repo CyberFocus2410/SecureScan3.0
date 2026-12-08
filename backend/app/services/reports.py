@@ -46,25 +46,25 @@ def create_or_run_report(audit_id: str, format_str: str, session_id: str, db: Se
         )
 
     report_id = str(uuid.uuid4())
-    base_dir = Path(REPORTS_STORAGE_DIR).resolve()
-    audit_reports_dir = (base_dir / audit_id).resolve()
-    if not audit_reports_dir.is_relative_to(base_dir):
+    base_real = os.path.realpath(REPORTS_STORAGE_DIR)
+    os.makedirs(base_real, exist_ok=True)
+    audit_reports_dir = os.path.realpath(os.path.join(base_real, audit_id))
+    if not audit_reports_dir.startswith(base_real + os.sep):
         raise SecureScanException(
             code=ErrorCode.ERR_VALIDATION_ERROR,
             message="Invalid report directory.",
             status_code=400,
         )
-    audit_reports_dir.mkdir(parents=True, exist_ok=True)
+    os.makedirs(audit_reports_dir, exist_ok=True)
 
     file_name = f"{report_id}.{format_clean}"
-    storage_path_obj = (audit_reports_dir / file_name).resolve()
-    if not storage_path_obj.is_relative_to(audit_reports_dir):
+    storage_path = os.path.realpath(os.path.join(audit_reports_dir, file_name))
+    if not storage_path.startswith(audit_reports_dir + os.sep):
         raise SecureScanException(
             code=ErrorCode.ERR_VALIDATION_ERROR,
             message="Invalid report path.",
             status_code=400,
         )
-    storage_path = str(storage_path_obj)
 
     # Generate content
     if format_clean == "json":
