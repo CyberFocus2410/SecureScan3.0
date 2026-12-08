@@ -145,6 +145,11 @@ def test_google_keycloak_and_enterprise_oidc_flows_and_security_guards(tmp_path,
     monkeypatch.setattr(app_settings, "ENVIRONMENT", "test")
     monkeypatch.setattr(app_settings, "OIDC_ALLOW_INSECURE_HTTP_LOCALHOST", True)
     monkeypatch.setattr(app_settings, "AUTH_CALLBACK_BASE_URL", "http://127.0.0.1:4173")
+    import socket as _socket_mod
+    monkeypatch.setattr(
+        "app.core.safe_fetch.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM, _socket_mod.IPPROTO_TCP, "", ("127.0.0.1", int(port or 8080)))],
+    )
 
     # Patch network transport inside providers.py & oidc_verifier.py for deterministic test
     import app.auth.providers as prov_mod
@@ -171,7 +176,7 @@ def test_google_keycloak_and_enterprise_oidc_flows_and_security_guards(tmp_path,
 
         # Initiate Keycloak login
         init_res = client.get("/api/v1/auth/keycloak/login?return_to=/workspace")
-        assert init_res.status_code == 200
+        assert init_res.status_code == 200, init_res.text
         auth_url = init_res.json()["authorization_url"]
         qs = parse_qs(urlparse(auth_url).query)
         assert qs["code_challenge_method"] == ["S256"]
@@ -308,6 +313,11 @@ def test_account_linking_security_and_final_unlink_guard(tmp_path, monkeypatch) 
     monkeypatch.setattr(app_settings, "ENVIRONMENT", "test")
     monkeypatch.setattr(app_settings, "OIDC_ALLOW_INSECURE_HTTP_LOCALHOST", True)
     monkeypatch.setattr(app_settings, "AUTH_CALLBACK_BASE_URL", "http://127.0.0.1:4173")
+    import socket as _socket_mod
+    monkeypatch.setattr(
+        "app.core.safe_fetch.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM, _socket_mod.IPPROTO_TCP, "", ("127.0.0.1", int(port or 8080)))],
+    )
 
     import app.auth.providers as prov_mod
     orig_oidc = prov_mod._oidc_authorize_and_verify
@@ -356,7 +366,7 @@ def test_account_linking_security_and_final_unlink_guard(tmp_path, monkeypatch) 
 
         # Valid linking flow
         link_init = client.post("/api/v1/auth/identities/keycloak/link", headers=_cookie_headers(cred1, csrf1))
-        assert link_init.status_code == 200
+        assert link_init.status_code == 200, link_init.text
         qs = parse_qs(urlparse(link_init.json()["authorization_url"]).query)
         box["nonce"] = qs["nonce"][0]
         cb = client.get(f"/api/v1/auth/keycloak/callback?code=lk1&state={qs['state'][0]}")
