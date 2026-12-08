@@ -21,6 +21,7 @@
 |---|---|---|---|---|---|---|
 | 00 | Ground truth, claims audit, issue sweep | VERIFIED | feature/phase02-platform-foundation | d3d96b4 | qa-reviewer | planning/evidence/00.json |
 | 02.6 | API + frontend integration | VERIFIED | wo/02.6-api-frontend-integration | ac738a6 | qa-reviewer | planning/evidence/02.6.json |
+| 02.6b | Multi-provider auth | IN_PROGRESS | feat/multi-provider-auth | - | qa-reviewer | planning/evidence/02.6b.json |
 | 02.7 | Adversarial foundation verification | VERIFIED | wo/02.7-adversarial-foundation | 641b176 | qa-reviewer | planning/evidence/02.7.json |
 | 02.8 | Foundation acceptance | VERIFIED | wo/02.8-foundation-acceptance | 360d178 | qa-reviewer | planning/evidence/02.8.json |
 | 03 | Secure execution infrastructure | VERIFIED | wo/03-secure-execution | ddcb858 | qa-reviewer | planning/evidence/03.json |

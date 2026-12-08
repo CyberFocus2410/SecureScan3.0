@@ -50,7 +50,7 @@ def validate_oidc_endpoint_url(
         raise OidcConfigError(f"{label} URL must contain a valid hostname.")
 
     scheme = parsed.scheme.lower()
-    host = parsed.hostname.lower()
+    host = parsed.hostname.lower().rstrip(".")
     is_dev_or_test = environment.lower() in ("development", "test")
 
     if scheme == "https":
@@ -78,8 +78,11 @@ def validate_oidc_endpoint_url(
         if not (allow_insecure_http_localhost and is_dev_or_test and ip_obj.is_loopback):
             if is_private_ip(str(ip_obj)):
                 raise OidcConfigError(f"{label} URL host IP '{host}' is not permitted.")
+    elif not (allow_insecure_http_localhost and is_dev_or_test):
+        if host == "localhost" or host.endswith(".localhost"):
+            raise OidcConfigError(f"{label} URL host '{host}' is not permitted in {environment}.")
 
-    return cleaned.rstrip("/") if label == "issuer" else cleaned
+    return cleaned.rstrip("/") if (label == "issuer" or label.endswith(" issuer")) else cleaned
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,7 @@ class OidcDiscoveryMetadata:
     authorization_endpoint: str
     token_endpoint: str
     jwks_uri: str
+    authorization_response_iss_parameter_supported: bool = False
 
 
 def load_trusted_oidc_config(cfg: Settings = default_settings) -> OidcProviderConfig:
@@ -189,6 +193,13 @@ def fetch_bounded_json(
     is_dev_or_test = config.environment.lower() in ("development", "test")
     allow_localhost = bool(config.allow_insecure_http_localhost and is_dev_or_test)
     allowed_schemes = ("https", "http") if allow_localhost else ("https",)
+    allowed_loopback_hosts: tuple[str, ...] | None = None
+    if allow_localhost:
+        iss_parsed = urlparse(config.issuer)
+        iss_host = (iss_parsed.hostname or "").lower().rstrip(".")
+        if iss_host in _LOCALHOST_HOSTS:
+            iss_port = iss_parsed.port or (443 if iss_parsed.scheme.lower() == "https" else 80)
+            allowed_loopback_hosts = (f"{iss_host}:{iss_port}",)
 
     try:
         status_code, raw_body, _ = safe_fetch_bytes(
@@ -196,6 +207,7 @@ def fetch_bounded_json(
             method=method,
             allowed_schemes=allowed_schemes,
             allow_localhost_loopback=allow_localhost,
+            allowed_loopback_hosts=allowed_loopback_hosts,
             timeout=config.http_timeout_seconds,
             max_response_bytes=config.max_response_bytes,
             data=data,
@@ -253,4 +265,7 @@ def fetch_discovery_metadata(
         authorization_endpoint=auth_ep,
         token_endpoint=token_ep,
         jwks_uri=jwks_uri,
+        authorization_response_iss_parameter_supported=bool(
+            raw.get("authorization_response_iss_parameter_supported") is True
+        ),
     )

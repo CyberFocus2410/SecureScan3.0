@@ -69,11 +69,17 @@ def _extract_origin_from_headers(request: Request) -> str | None:
 
 def validate_trusted_origin(request: Request, *, cfg: Settings = settings) -> None:
     """Validate Origin/Referer against configured trusted origins (never trust forwarded headers)."""
-    trusted = {
-        o.strip().rstrip("/").lower()
-        for o in (cfg.SESSION_TRUSTED_ORIGINS or cfg.CORS_ORIGINS)
-        if o and o.strip()
-    }
+    explicit = list(cfg.SESSION_TRUSTED_ORIGINS or []) + list(getattr(cfg, "TRUSTED_FRONTEND_ORIGINS", []) or [])
+    is_prod_like = cfg.ENVIRONMENT.lower() not in ("development", "test")
+    if explicit:
+        raw_origins = explicit
+    else:
+        raw_origins = [
+            o
+            for o in (cfg.CORS_ORIGINS or [])
+            if not (is_prod_like and (o.startswith("http://localhost") or o.startswith("http://127.0.0.1")))
+        ]
+    trusted = {o.strip().rstrip("/").lower() for o in raw_origins if o and o.strip()}
     req_origin = _extract_origin_from_headers(request)
     if not req_origin or req_origin not in trusted:
         raise HTTPException(

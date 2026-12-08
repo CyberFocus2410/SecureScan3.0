@@ -99,8 +99,12 @@ export async function completeProviderCallback(
   providerId: string,
   code: string,
   state: string,
+  iss?: string | null,
 ): Promise<OidcCallbackResponse> {
   const params = new URLSearchParams({ code, state });
+  if (iss) {
+    params.set('iss', iss);
+  }
   const res = await secureRequest<OidcCallbackResponse>(
     `/auth/${encodeURIComponent(providerId)}/callback?${params.toString()}`,
   );

@@ -167,6 +167,7 @@ def resolve_and_pin_destination(
     allowed_schemes: Sequence[str] = ("https", "http"),
     allowed_hosts: Sequence[str] | None = None,
     allow_localhost_loopback: bool = False,
+    allowed_loopback_hosts: Sequence[str] | None = None,
 ) -> tuple[httpx.URL, httpx.URL, str]:
     """Validate URL, resolve DNS, block non-public IPs, and return pinned destination URL."""
     try:
@@ -185,6 +186,10 @@ def resolve_and_pin_destination(
         if origin.scheme.lower() not in [s.lower() for s in allowed_schemes]:
             raise SSRFBlockedError(f"Scheme '{origin.scheme}' not allowed.")
         port = origin.port or (443 if origin.scheme == "https" else 80)
+        if allowed_loopback_hosts is not None:
+            allowed_lp = {h.strip().lower() for h in allowed_loopback_hosts if h and h.strip()}
+            if f"{host}:{port}" not in allowed_lp:
+                raise SSRFBlockedError(f"Loopback target '{host}:{port}' is not in the exact dev allowlist.")
         try:
             answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
         except OSError as exc:
@@ -224,6 +229,7 @@ def safe_fetch_bytes(
     allowed_schemes: Sequence[str] = ("https", "http"),
     allowed_hosts: Sequence[str] | None = None,
     allow_localhost_loopback: bool = False,
+    allowed_loopback_hosts: Sequence[str] | None = None,
     timeout: float = 10.0,
     headers: Optional[Dict[str, str]] = None,
     max_response_bytes: int = 1_000_000,
@@ -238,6 +244,7 @@ def safe_fetch_bytes(
         allowed_schemes=allowed_schemes,
         allowed_hosts=allowed_hosts,
         allow_localhost_loopback=allow_localhost_loopback,
+        allowed_loopback_hosts=allowed_loopback_hosts,
     )
     req_headers = httpx.Headers(headers)
     req_headers["Host"] = origin.netloc.decode("ascii")

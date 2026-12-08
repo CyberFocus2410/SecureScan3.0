@@ -201,15 +201,28 @@ def complete_oidc_callback(
     binding_hash = _sha256_hex(client_binding_token.strip())
     now = datetime.utcnow()
 
-    # Atomic single-use state consumption safe across concurrent workers
+    tx_pre = (
+        db.query(OidcAuthTransactionModel)
+        .filter(OidcAuthTransactionModel.state_hash == state_hash)
+        .first()
+    )
+    if tx_pre is None or tx_pre.status != "PENDING" or tx_pre.expires_at <= now:
+        raise OidcAuthenticationError(
+            "OIDC authorization transaction is invalid, expired, or already consumed."
+        )
+    if tx_pre.intent != "login":
+        raise OidcAuthenticationError("Legacy OIDC callback cannot complete an account-linking transaction.")
+    pkce_verifier = tx_pre.pkce_verifier
+
+    # Atomic single-use state consumption safe across concurrent workers (scrub verifier)
     updated = (
         db.query(OidcAuthTransactionModel)
         .filter(
-            OidcAuthTransactionModel.state_hash == state_hash,
+            OidcAuthTransactionModel.id == tx_pre.id,
             OidcAuthTransactionModel.status == "PENDING",
             OidcAuthTransactionModel.expires_at > now,
         )
-        .update({"status": "CONSUMED", "consumed_at": now}, synchronize_session=False)
+        .update({"status": "CONSUMED", "consumed_at": now, "pkce_verifier": "[CONSUMED]"}, synchronize_session=False)
     )
     db.commit()
     if updated != 1:
@@ -217,12 +230,8 @@ def complete_oidc_callback(
             "OIDC authorization transaction is invalid, expired, or already consumed."
         )
 
-    tx = (
-        db.query(OidcAuthTransactionModel)
-        .filter(OidcAuthTransactionModel.state_hash == state_hash)
-        .first()
-    )
-    if tx is None or not hmac.compare_digest(tx.client_binding_hash, binding_hash):
+    tx = tx_pre
+    if not hmac.compare_digest(tx.client_binding_hash, binding_hash):
         raise OidcAuthenticationError("OIDC client context binding verification failed.")
     if tx.issuer != config.issuer or tx.redirect_uri != config.redirect_uri:
         raise OidcAuthenticationError("OIDC transaction configuration mismatch.")
@@ -234,7 +243,7 @@ def complete_oidc_callback(
             "code": code.strip(),
             "redirect_uri": config.redirect_uri,
             "client_id": config.client_id,
-            "code_verifier": tx.pkce_verifier,
+            "code_verifier": pkce_verifier,
         }
         if config.client_secret:
             token_form["client_secret"] = config.client_secret

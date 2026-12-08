@@ -145,6 +145,7 @@ def test_google_keycloak_and_enterprise_oidc_flows_and_security_guards(tmp_path,
     monkeypatch.setattr(app_settings, "ENVIRONMENT", "test")
     monkeypatch.setattr(app_settings, "OIDC_ALLOW_INSECURE_HTTP_LOCALHOST", True)
     monkeypatch.setattr(app_settings, "AUTH_CALLBACK_BASE_URL", "http://127.0.0.1:4173")
+    monkeypatch.setattr(app_settings, "TRUSTED_FRONTEND_ORIGINS", ["http://localhost:3000", "http://127.0.0.1:4173"])
     import socket as _socket_mod
     monkeypatch.setattr(
         "app.core.safe_fetch.socket.getaddrinfo",
@@ -234,16 +235,22 @@ def test_github_oauth_identity_no_token_leak_and_no_auto_merge_by_email(tmp_path
     engine, SessionLocal = _sqlite_session_factory(tmp_path)
 
     def gh_handler(request: httpx.Request) -> httpx.Response:
-        u = str(request.url)
-        if u == "https://github.com/login/oauth/access_token":
+        path = request.url.path
+        host_hdr = request.headers.get("host", "")
+        if host_hdr == "github.com" and path == "/login/oauth/access_token":
             return httpx.Response(200, json={"access_token": "gho_super_secret_ephemeral_token", "token_type": "bearer"})
-        if u == "https://api.github.com/user":
+        if host_hdr == "api.github.com" and path == "/user":
             return httpx.Response(200, json={"id": 998877, "login": "alice-gh", "name": "Alice GH"})
-        if u == "https://api.github.com/user/emails":
+        if host_hdr == "api.github.com" and path == "/user/emails":
             # Matches Google email alice@example.com — MUST NOT auto-merge!
             return httpx.Response(200, json=[{"email": "alice@example.com", "primary": True, "verified": True}])
         return httpx.Response(404)
 
+    import socket as _socket_mod
+    monkeypatch.setattr(
+        "app.core.safe_fetch.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM, _socket_mod.IPPROTO_TCP, "", ("93.184.216.34", int(port or 443)))],
+    )
     monkeypatch.setattr(app_settings, "GITHUB_AUTH_ENABLED", True)
     monkeypatch.setattr(app_settings, "GITHUB_CLIENT_ID", "gh-client-1")
     monkeypatch.setattr(app_settings, "GITHUB_CLIENT_SECRET", "gh-secret-1")
@@ -313,6 +320,7 @@ def test_account_linking_security_and_final_unlink_guard(tmp_path, monkeypatch) 
     monkeypatch.setattr(app_settings, "ENVIRONMENT", "test")
     monkeypatch.setattr(app_settings, "OIDC_ALLOW_INSECURE_HTTP_LOCALHOST", True)
     monkeypatch.setattr(app_settings, "AUTH_CALLBACK_BASE_URL", "http://127.0.0.1:4173")
+    monkeypatch.setattr(app_settings, "TRUSTED_FRONTEND_ORIGINS", ["http://localhost:3000", "http://127.0.0.1:4173"])
     import socket as _socket_mod
     monkeypatch.setattr(
         "app.core.safe_fetch.socket.getaddrinfo",
@@ -364,11 +372,12 @@ def test_account_linking_security_and_final_unlink_guard(tmp_path, monkeypatch) 
         # Cannot unlink final identity
         assert client.post(f"/api/v1/auth/identities/{id1_id}/unlink", headers=_cookie_headers(cred1, csrf1)).status_code == 400
 
-        # Valid linking flow
+        # Valid linking flow (requires active session cookie for linking user)
         link_init = client.post("/api/v1/auth/identities/keycloak/link", headers=_cookie_headers(cred1, csrf1))
         assert link_init.status_code == 200, link_init.text
         qs = parse_qs(urlparse(link_init.json()["authorization_url"]).query)
         box["nonce"] = qs["nonce"][0]
+        client.cookies.set(session_cookie_name(app_settings), cred1)
         cb = client.get(f"/api/v1/auth/keycloak/callback?code=lk1&state={qs['state'][0]}")
         assert cb.status_code == 200
         assert cb.json()["principal"]["user_id"] == u1_id
@@ -380,6 +389,185 @@ def test_account_linking_security_and_final_unlink_guard(tmp_path, monkeypatch) 
         with SessionLocal() as db:
             events = db.query(AuthorizationAuditEventModel).filter(AuthorizationAuditEventModel.actor_user_id == u1_id).all()
             assert {e.permission for e in events} >= {"identity:linked", "identity:unlinked"}
+    finally:
+        fastapi_app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_production_ssrf_blocks_loopback_rfc1918_linklocal_metadata_and_dev_port_allowlist(monkeypatch) -> None:
+    import socket as _socket_mod
+    from app.auth.oidc_config import OidcConfigError, validate_oidc_endpoint_url
+    from app.core.errors import SSRFBlockedError
+    from app.core.safe_fetch import resolve_and_pin_destination
+
+    # Production MUST block loopback, RFC1918, link-local, and metadata even if allow_insecure_http_localhost=True
+    for blocked in (
+        "http://127.0.0.1:8080/realms/securescan",
+        "https://127.0.0.1:8080/realms/securescan",
+        "https://localhost:8080/realms/securescan",
+        "https://10.0.0.1/realms/securescan",
+        "https://172.16.0.5/realms/securescan",
+        "https://192.168.1.10/realms/securescan",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://metadata.google.internal./computeMetadata/v1/",
+    ):
+        with pytest.raises(OidcConfigError):
+            validate_oidc_endpoint_url(
+                blocked,
+                environment="production",
+                allow_insecure_http_localhost=True,
+                label="keycloak issuer",
+            )
+
+    # Production resolve_and_pin_destination blocks loopback & metadata ranges
+    monkeypatch.setattr(
+        "app.core.safe_fetch.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM, _socket_mod.IPPROTO_TCP, "", ("127.0.0.1", int(port or 443)))],
+    )
+    with pytest.raises(SSRFBlockedError):
+        resolve_and_pin_destination(
+            "https://127.0.0.1:8080/realms/securescan",
+            allowed_schemes=("https",),
+            allow_localhost_loopback=False,
+        )
+
+    # Development exact host:port allowlist permits 127.0.0.1:8080 and refuses other loopback ports
+    origin, _, _ = resolve_and_pin_destination(
+        "http://127.0.0.1:8080/realms/securescan/.well-known/openid-configuration",
+        allowed_schemes=("https", "http"),
+        allow_localhost_loopback=True,
+        allowed_loopback_hosts=("127.0.0.1:8080",),
+    )
+    assert origin.port == 8080
+    with pytest.raises(SSRFBlockedError, match="exact dev allowlist"):
+        resolve_and_pin_destination(
+            "http://127.0.0.1:9999/realms/securescan",
+            allowed_schemes=("https", "http"),
+            allow_localhost_loopback=True,
+            allowed_loopback_hosts=("127.0.0.1:8080",),
+        )
+
+
+def test_auth_security_hardening_regressions(tmp_path, monkeypatch) -> None:
+    import concurrent.futures
+    import socket as _socket_mod
+    import threading
+    from datetime import datetime, timedelta
+    from app.auth.multi_provider_service import unlink_user_identity
+    from app.core.security import is_safe_redirect_url
+    from app.models.platform import AuthenticatedSessionModel, ExternalIdentityModel, OidcAuthTransactionModel
+
+    # B-4: Open-redirect hardening
+    assert is_safe_redirect_url("/workspace") is True
+    assert is_safe_redirect_url("/\tevil.com") is False
+    assert is_safe_redirect_url("/\x0b/evil.com") is False
+    assert is_safe_redirect_url("https://evil.com\\@allowed.example/x", allowed_hosts=["allowed.example"]) is False
+    assert is_safe_redirect_url("https://user:pass@allowed.example/x", allowed_hosts=["allowed.example"]) is False
+    assert is_safe_redirect_url("http://allowed.example/x", allowed_hosts=["allowed.example"]) is False
+    assert is_safe_redirect_url("https://allowed.example/cb", allowed_hosts=["allowed.example"]) is True
+
+    engine, SessionLocal = _sqlite_session_factory(tmp_path)
+    kc_issuer = "http://127.0.0.1:8080/realms/securescan"
+    transport, box = _make_rsa_idp(kc_issuer, "securescan-web", sub="kc-hard-sub", email="hard@example.com")
+    monkeypatch.setattr(app_settings, "KEYCLOAK_AUTH_ENABLED", True)
+    monkeypatch.setattr(app_settings, "KEYCLOAK_ISSUER", kc_issuer)
+    monkeypatch.setattr(app_settings, "KEYCLOAK_CLIENT_ID", "securescan-web")
+    monkeypatch.setattr(app_settings, "KEYCLOAK_CLIENT_SECRET", "kc-secret")
+    monkeypatch.setattr(app_settings, "KEYCLOAK_AUTO_PROVISION_USERS", True)
+    monkeypatch.setattr(app_settings, "ENVIRONMENT", "test")
+    monkeypatch.setattr(app_settings, "OIDC_ALLOW_INSECURE_HTTP_LOCALHOST", True)
+    monkeypatch.setattr(app_settings, "AUTH_CALLBACK_BASE_URL", "http://127.0.0.1:4173")
+    monkeypatch.setattr(app_settings, "TRUSTED_FRONTEND_ORIGINS", ["http://localhost:3000", "http://127.0.0.1:4173"])
+    monkeypatch.setattr(
+        "app.core.safe_fetch.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(_socket_mod.AF_INET, _socket_mod.SOCK_STREAM, _socket_mod.IPPROTO_TCP, "", ("127.0.0.1", int(port or 8080)))],
+    )
+
+    import app.auth.providers as prov_mod
+    orig_oidc = prov_mod._oidc_authorize_and_verify
+    cache = JwksCache()
+    monkeypatch.setattr(
+        prov_mod,
+        "_oidc_authorize_and_verify",
+        lambda config, **kw: orig_oidc(config, **{**kw, "transport": transport, "jwks_cache": cache}),
+    )
+
+    with SessionLocal() as db:
+        u1 = create_user(db, display_name="User 1", email="u1@example.com", email_verified=True)
+        id1 = link_external_identity(db, user_id=u1.id, provider_name="google", issuer="https://accounts.google.com", subject="g-h1")
+        id2 = link_external_identity(db, user_id=u1.id, provider_name="github", issuer="https://github.com", subject="gh-h2")
+        s1 = issue_authenticated_session(db, user=u1, issuer="https://accounts.google.com", subject="g-h1", provider_name="google")
+        db.commit()
+        u1_id, id1_id, id2_id = u1.id, id1.id, id2.id
+        cred1, csrf1, sess1_id = s1.raw_credential, s1.csrf_token, s1.session.id
+
+    def override_db():
+        with SessionLocal() as db:
+            yield db
+
+    fastapi_app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(fastapi_app)
+
+        # B-1 & M-1: Link callback without active session is rejected; RFC 9207 iss mismatch rejected
+        client.cookies.set(session_cookie_name(app_settings), cred1)
+        link_init = client.post("/api/v1/auth/identities/keycloak/link", headers={"X-CSRF-Token": csrf1, "Origin": "http://127.0.0.1:4173"})
+        assert link_init.status_code == 200
+        qs = parse_qs(urlparse(link_init.json()["authorization_url"]).query)
+        box["nonce"] = qs["nonce"][0]
+
+        # Remove session cookie -> unauthenticated link callback rejected (401)
+        client.cookies.delete(session_cookie_name(app_settings))
+        unauth_cb = client.get(f"/api/v1/auth/keycloak/callback?code=lk_no_sess&state={qs['state'][0]}")
+        assert unauth_cb.status_code == 401
+
+        # RFC 9207 iss mismatch rejected
+        init2 = client.get("/api/v1/auth/keycloak/login")
+        qs2 = parse_qs(urlparse(init2.json()["authorization_url"]).query)
+        box["nonce"] = qs2["nonce"][0]
+        bad_iss = client.get(f"/api/v1/auth/keycloak/callback?code=c_iss&state={qs2['state'][0]}&iss=https://evil-idp.example")
+        assert bad_iss.status_code == 401
+        assert "iss" in bad_iss.json()["detail"].lower()
+
+        # m-2: pkce_verifier scrubbed after consumption
+        with SessionLocal() as db:
+            tx_row = db.query(OidcAuthTransactionModel).order_by(OidcAuthTransactionModel.created_at.desc()).first()
+            assert tx_row is not None and tx_row.pkce_verifier == "[CONSUMED]"
+
+        # B-2: Stale session (> 15 min created_at) cannot link or unlink even if last_activity_at is fresh
+        with SessionLocal() as db:
+            sess_row = db.query(AuthenticatedSessionModel).filter(AuthenticatedSessionModel.id == sess1_id).first()
+            assert sess_row is not None
+            sess_row.created_at = datetime.utcnow() - timedelta(minutes=20)
+            sess_row.last_activity_at = datetime.utcnow()
+            db.commit()
+        stale_link = client.post("/api/v1/auth/identities/keycloak/link", headers=_cookie_headers(cred1, csrf1))
+        assert stale_link.status_code == 403
+        stale_unlink = client.post(f"/api/v1/auth/identities/{id1_id}/unlink", headers=_cookie_headers(cred1, csrf1))
+        assert stale_unlink.status_code == 403
+
+        # B-3: Concurrent unlink leaves >= 1 identity intact
+        bar = threading.Barrier(2)
+        def _try_unlink(iid: str) -> str:
+            bar.wait()
+            with SessionLocal() as tdb:
+                try:
+                    unlink_user_identity(tdb, user_id=u1_id, identity_id=iid)
+                    return "OK"
+                except Exception as exc:
+                    return type(exc).__name__
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_try_unlink, id1_id)
+            f2 = pool.submit(_try_unlink, id2_id)
+            outcomes = sorted([f1.result(), f2.result()])
+        assert outcomes == ["MultiProviderAuthError", "OK"]
+        with SessionLocal() as db:
+            assert db.query(ExternalIdentityModel).filter(ExternalIdentityModel.user_id == u1_id).count() == 1
+
+        # Cross-tenant isolation after login + logout revokes session
+        assert client.get("/api/v1/organizations", headers=_cookie_headers(cred1)).json() == []
+        assert client.post("/api/v1/auth/logout", headers=_cookie_headers(cred1, csrf1)).status_code == 200
+        assert client.get("/api/v1/auth/me", headers=_cookie_headers(cred1)).status_code == 401
     finally:
         fastapi_app.dependency_overrides.clear()
         engine.dispose()

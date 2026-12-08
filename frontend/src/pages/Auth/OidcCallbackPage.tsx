@@ -24,15 +24,17 @@ export const OidcCallbackPage: React.FC = () => {
 
     const code = searchParams.get('code');
     const state = searchParams.get('state');
+    const iss = searchParams.get('iss');
     if (!code || !state) {
       setError('Missing required authorization code or state parameter.');
       return;
     }
 
-    handleProviderCallback(provider, code, state)
+    handleProviderCallback(provider, code, state, iss)
       .then((returnTo) => {
         setDone(true);
-        navigate(returnTo && returnTo.startsWith('/') ? returnTo : '/', { replace: true });
+        const safePath = returnTo && /^\/(?![/\\])/.test(returnTo) ? returnTo : '/';
+        navigate(safePath, { replace: true });
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Authentication callback verification failed.');

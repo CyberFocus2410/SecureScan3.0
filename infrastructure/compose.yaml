@@ -85,7 +85,7 @@ services:
       - api
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0.7
+    image: quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81
     container_name: securescan-keycloak
     profiles:
       - auth

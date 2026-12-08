@@ -384,13 +384,33 @@ class GitHubOAuthProvider:
         max_bytes = int(settings.OIDC_MAX_RESPONSE_BYTES)
 
         def _http_call(method: str, url: str, *, data: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> Any:
-            with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
-                resp = client.request(method, url, data=data, headers=headers)
-            if resp.status_code != 200:
-                raise AuthProviderError(f"GitHub endpoint '{url}' returned HTTP {resp.status_code}.")
-            if len(resp.content) > max_bytes:
-                raise AuthProviderError("GitHub response exceeded size limit.")
-            return json.loads(resp.content.decode("utf-8"))
+            from app.core.errors import SSRFBlockedError
+            from app.core.safe_fetch import safe_fetch_bytes
+
+            try:
+                status_code, raw_body, _ = safe_fetch_bytes(
+                    url,
+                    method=method,
+                    allowed_schemes=("https",),
+                    allowed_hosts=("github.com", "api.github.com"),
+                    allow_localhost_loopback=False,
+                    timeout=timeout,
+                    max_response_bytes=max_bytes,
+                    headers=headers,
+                    data=data,
+                    transport=transport,
+                    reject_compressed=True,
+                )
+            except SSRFBlockedError as exc:
+                raise AuthProviderError(f"GitHub endpoint request blocked: {exc}") from exc
+            except httpx.HTTPError as exc:
+                raise AuthProviderError("GitHub endpoint request failed.") from exc
+            if status_code != 200:
+                raise AuthProviderError(f"GitHub endpoint '{url}' returned HTTP {status_code}.")
+            try:
+                return json.loads(raw_body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise AuthProviderError("GitHub endpoint returned invalid JSON.") from exc
 
         token_data = _http_call(
             "POST",

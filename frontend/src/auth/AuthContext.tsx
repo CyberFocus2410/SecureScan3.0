@@ -129,12 +129,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [clearAuthState, refreshAuth]);
 
   const handleProviderCallback = useCallback(
-    async (providerId: string | undefined, code: string, state: string): Promise<string> => {
+    async (providerId: string | undefined, code: string, state: string, iss?: string | null): Promise<string> => {
       setStatus('loading');
       setError(null);
       try {
         const res = providerId
-          ? await completeProviderCallback(providerId, code, state)
+          ? await completeProviderCallback(providerId, code, state, iss)
           : await completeOidcCallback(code, state);
         setPrincipal(res.principal);
         setStatus('authenticated');
