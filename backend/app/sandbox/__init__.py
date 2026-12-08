@@ -27,8 +27,10 @@ def get_sandbox_engine(force_backend: Optional[str] = None) -> SandboxEngine:
     if backend_choice not in {"docker", "bubblewrap", "auto"}:
         raise SandboxUnavailableError(f"Sandbox backend '{backend_choice}' is disabled.")
 
+    sandbox_image = getattr(settings, "SANDBOX_IMAGE", "python:3.11-slim")
+
     if backend_choice == "docker":
-        engine = DockerSandbox()
+        engine = DockerSandbox(default_image=sandbox_image)
         if not engine.is_available():
             raise SandboxUnavailableError("Docker sandbox requested but docker/podman daemon is unavailable.")
         return engine
@@ -40,7 +42,7 @@ def get_sandbox_engine(force_backend: Optional[str] = None) -> SandboxEngine:
         return engine
 
     # auto resolution
-    docker = DockerSandbox()
+    docker = DockerSandbox(default_image=sandbox_image)
     if docker.is_available():
         logger.info("Auto-selected Docker sandbox engine.")
         return docker

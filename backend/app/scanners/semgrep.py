@@ -21,10 +21,54 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command
+from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 logger = logging.getLogger(__name__)
+
+
+_OFFLINE_SEMGREP_RULES = """rules:
+- id: python.lang.security.audit.eval-detected
+  pattern: eval(...)
+  message: Detected eval() usage which can execute arbitrary code.
+  languages: [python]
+  severity: ERROR
+- id: python.lang.security.audit.exec-detected
+  pattern: exec(...)
+  message: Detected exec() usage which can execute arbitrary code.
+  languages: [python]
+  severity: ERROR
+- id: python.lang.security.audit.subprocess-shell-true
+  pattern: subprocess.$FUNC(..., shell=True, ...)
+  message: Subprocess invoked with shell=True enables command injection.
+  languages: [python]
+  severity: ERROR
+- id: python.lang.security.deserialization.avoid-pickle
+  pattern: pickle.loads(...)
+  message: Unsafe pickle.loads() deserialization can execute arbitrary code.
+  languages: [python]
+  severity: ERROR
+- id: python.lang.security.audit.insecure-hash-md5
+  pattern: hashlib.md5(...)
+  message: Weak MD5 hash function detected.
+  languages: [python]
+  severity: WARNING
+- id: python.lang.security.audit.requests-verify-false
+  pattern: requests.$METHOD(..., verify=False, ...)
+  message: TLS certificate verification disabled (verify=False).
+  languages: [python]
+  severity: ERROR
+- id: javascript.browser.security.insecure-innerhtml
+  pattern: $EL.innerHTML = $VAL
+  message: Assigning to innerHTML may lead to XSS.
+  languages: [javascript, typescript]
+  severity: WARNING
+- id: javascript.browser.security.eval-detected
+  pattern: eval(...)
+  message: Detected eval() in JavaScript/TypeScript.
+  languages: [javascript, typescript]
+  severity: ERROR
+"""
 
 
 class SemgrepAdapter(CybersecurityEngineAdapter):
@@ -57,7 +101,8 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
 
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         cli_bin = find_cli_tool("semgrep") or ("semgrep" if shutil.which("semgrep") else None)
-        has_cli = cli_bin is not None
+        in_docker = cli_bin is None and sandbox_tool_available("semgrep")
+        has_cli = cli_bin is not None or in_docker
         out_file = context.get("output_file") or (worktree_dir / "semgrep_out.json")
 
         if has_cli:
@@ -65,16 +110,26 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
                 return ScannerExecutionResult(
                     ScannerName.SEMGREP, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
                 )
-            cmd = [
-                cli_bin,
-                "scan",
-                "--config", "auto",
-                "--metrics=off",
-                "--disable-version-check",
-                "--json",
-                "--output", str(out_file),
-                "--quiet"
-            ]
+            if in_docker:
+                import base64
+                b64_rules = base64.b64encode(_OFFLINE_SEMGREP_RULES.encode("utf-8")).decode("ascii")
+                py_launcher = (
+                    "import base64, os; "
+                    f"open('/tmp/semgrep_rules.yml', 'w', encoding='utf-8').write(base64.b64decode({b64_rules!r}).decode('utf-8')); "
+                    "os.execvp('semgrep', ['semgrep', 'scan', '--config', '/tmp/semgrep_rules.yml', '--metrics=off', '--disable-version-check', '--json', '--quiet', '/repo'])"
+                )
+                cmd = ["python3", "-c", py_launcher]
+            else:
+                cmd = [
+                    cli_bin,
+                    "scan",
+                    "--config", "auto",
+                    "--metrics=off",
+                    "--disable-version-check",
+                    "--json",
+                    "--output", str(out_file),
+                    "--quiet"
+                ]
             try:
                 code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
                 result = ScannerExecutionResult(
@@ -270,9 +325,15 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
             return result.raw_findings
 
         findings: list[RawFinding] = []
+        raw_json_text: str | None = None
         if report_file and report_file.exists():
+            raw_json_text = report_file.read_text(encoding="utf-8", errors="ignore")
+        elif result.stdout and result.stdout.strip().startswith("{"):
+            raw_json_text = result.stdout.strip()
+
+        if raw_json_text is not None:
             try:
-                data = json.loads(report_file.read_text(encoding="utf-8", errors="ignore"))
+                data = json.loads(raw_json_text)
                 if not isinstance(data, dict) or not isinstance(data.get("results"), list) or data.get("errors"):
                     raise ValueError("Incomplete scanner report")
                 results = data.get("results", [])
@@ -282,7 +343,9 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
                     snippet = redact_evidence_text(extra.get("lines", ""))
 
                     rel_path = item.get("path", "")
-                    if worktree_dir and Path(rel_path).is_absolute():
+                    if isinstance(rel_path, str) and rel_path.startswith("/repo/"):
+                        rel_path = rel_path[len("/repo/"):]
+                    elif worktree_dir and Path(rel_path).is_absolute():
                         try:
                             rel_path = str(Path(rel_path).relative_to(worktree_dir)).replace("\\", "/")
                         except ValueError:
