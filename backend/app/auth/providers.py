@@ -100,8 +100,19 @@ class AuthProviderContract(Protocol):
 
 
 def _callback_url(settings: Settings, provider_id: str) -> str:
-    base = (getattr(settings, "AUTH_CALLBACK_BASE_URL", None) or getattr(settings, "PUBLIC_APP_URL", None) or "http://127.0.0.1:4173").rstrip("/")
-    return f"{base}/auth/callback/{provider_id}"
+    import os
+    callback_base = getattr(settings, "AUTH_CALLBACK_BASE_URL", None)
+    public_url = getattr(settings, "PUBLIC_APP_URL", None)
+    bound_frontend = os.environ.get("FRONTEND_URL", "").strip()
+    if callback_base and callback_base != "http://127.0.0.1:4173":
+        base = callback_base
+    elif public_url and public_url != "http://127.0.0.1:4173":
+        base = public_url
+    elif bound_frontend:
+        base = bound_frontend
+    else:
+        base = callback_base or public_url or "http://127.0.0.1:4173"
+    return f"{base.rstrip('/')}/auth/callback/{provider_id}"
 
 
 def _build_oidc_config(
