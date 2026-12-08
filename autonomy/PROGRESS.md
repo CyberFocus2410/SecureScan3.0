@@ -32,7 +32,7 @@
 | 09 | API + database assurance | VERIFIED | wo/09-api-db-assurance | 4bc1694 | qa-reviewer | planning/evidence/09.json |
 | 10 | Performance + resilience | VERIFIED | wo/10-perf-resilience | cfea81a | qa-reviewer | planning/evidence/10.json |
 | 11 | DPDP + global compliance | VERIFIED | wo/11-dpdp-global-compliance | 05f8656 | qa-reviewer | planning/evidence/11.json |
-| 12 | Financial risk | REOPENED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
+| 12 | Financial risk | VERIFIED | wo/12-financial-risk | 6666027 | qa-reviewer | planning/evidence/12.json |
 | 13 | Verified remediation | REOPENED | wo/13-verified-remediation | c7c9676 | qa-reviewer | planning/evidence/13.json |
 | 14 | Continuous monitoring | REOPENED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
 | 15 | Release gates | REOPENED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |

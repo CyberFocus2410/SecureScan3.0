@@ -11,13 +11,13 @@
       "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m financial_risk -p no:cacheprovider -W error",
       "exit": 0,
       "passed": true,
-      "secs": 47.1,
-      "output_sha256": "53aafb340face0d05c32b66bdf7b37057b4040a8b93e8d5270e11a18b16f0cf6",
-      "output_tail": "......                                                                   [100%]\n6 passed, 703 deselected in 34.22s"
+      "secs": 40.6,
+      "output_sha256": "121eada5bc28984c880fdd211b4c9ed26e9eda7812615398737b60ab69ccd7fe",
+      "output_tail": "......                                                                   [100%]\n6 passed, 889 deselected in 30.90s"
     }
   ],
-  "git": "5967e68d971f28f83d9421ff2f177824be87e910",
-  "ts": "2026-12-07T18:53:54+0530",
-  "prev_digest": "",
-  "digest": "86e6052d3cd6f72885a1968066c1f0a63a429b6665846176b07b136330592165"
+  "git": "db9477d5d067e8062e1618d76af7cc88ab6846d6",
+  "ts": "2026-12-08T11:03:40+0530",
+  "prev_digest": "86e6052d3cd6f72885a1968066c1f0a63a429b6665846176b07b136330592165",
+  "digest": "d250d69dc36d58230f7ff2390eb093903c2dd85189d7c33fb356e2e001c8fc02"
 }
