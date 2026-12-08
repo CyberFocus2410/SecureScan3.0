@@ -1,6 +1,6 @@
 {
   "gate": "baseline",
-  "ok": false,
+  "ok": true,
   "exit": 0,
   "counts": {
     "passed": 871,
@@ -12,11 +12,9 @@
     "errors": 0,
     "warnings": 0
   },
-  "problems": [
-    "working tree not clean:\nM  autonomy/PROGRESS.md\nM  planning/evidence/06.json\nM  planning/evidence/baseline.json"
-  ],
-  "output_sha256": "717621892a880f42aeb2ad1c87f7f14bb884310a84b39b2e0623ade207e4fef6",
-  "git": "cfb831241f9677b5a16256acd00e0c42a7a9ae67",
-  "secs": 612.0,
-  "ts": "2026-12-08T10:14:23+0530"
+  "problems": [],
+  "output_sha256": "011295e62b2e4d1b8ab2afaf76bd70b4339e08f418f57828ecb89cda3c5685cc",
+  "git": "487b848a21f43d892dd7d4f06de38a920b76be15",
+  "secs": 470.4,
+  "ts": "2026-12-08T10:51:35+0530"
 }
