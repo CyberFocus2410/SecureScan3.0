@@ -1,0 +1,23 @@
+{
+  "gate": "17",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "hardening & backup-restore suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m hardening -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 14.5,
+      "output_sha256": "2754777a9aa36317c17e60e8a06d04f0611da26f0de0e67a553bb638c2491e15",
+      "output_tail": "..                                                                       [100%]\n2 passed, 882 deselected in 8.27s"
+    }
+  ],
+  "git": "722775e9154ff4275bd5cb879bc8f730eb539152",
+  "ts": "2026-12-08T06:07:00+0530",
+  "prev_digest": "",
+  "digest": "719fc48214e823fd2cb8a3b3786b4a4417d6bb54e342fd4c51e7199ccdb6324d"
+}

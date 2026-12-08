@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-07
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-17 (Production Hardening) -> WO-18 -> F1..F3
-- Last green SHA: a6c16ab       Evidence digest: aa0e2556e584
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WO-18 (Controlled release package) -> F1..F3
+- Last green SHA: 722775e       Evidence digest: 719fc48214e8
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 882 |
-| Passed | 374 | 376 | 858 |
+| Collected | 396 | 398 | 884 |
+| Passed | 374 | 376 | 860 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -37,7 +37,7 @@
 | 14 | Continuous monitoring | VERIFIED | wo/14-continuous-monitoring | 8823ccf | qa-reviewer | planning/evidence/14.json |
 | 15 | Release gates | VERIFIED | wo/15-release-gates | 520cfc7 | qa-reviewer | planning/evidence/15.json |
 | 16 | Complete frontend | VERIFIED | wo/16-frontend | a6c16ab | qa-reviewer | planning/evidence/16.json |
-| 17 | Production hardening | NOT_STARTED | | | | |
+| 17 | Production hardening | VERIFIED | wo/17-production-hardening | 722775e | qa-reviewer | planning/evidence/17.json |
 | 18 | Controlled release package | NOT_STARTED | | | | |
 | F1 | Final adversarial sweep | NOT_STARTED | | | | |
 | F2 | Documentation truth pass | NOT_STARTED | | | | |
@@ -53,12 +53,13 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 - `H-002..H-006` (H4): Legal-review items for DPDP §19 / global frameworks (explicitly listed in `HANDOFF.md`).
 - `H-007` (H4): External CyberRiskIQ reuse/license clearance (if any external CyberRiskIQ model/code is ever imported).
 - `H-008` / `H-009` (H1/H2): GitHub App credentials & live PR write activation (gated OFF until human authorization).
+- `H-010` (H5): Independent third-party security assessment & penetration test + prod isolation/PostgreSQL verification.
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
 Critical: 0  High: 2  Medium: 1  Low: 1
 
 ## Next action (always keep this one line current)
-Execute WO-17 (Production hardening: THREAT_MODEL.md, backup/restore test, SBOM, licences, self-assessment), then WO-18 and F1-F3.
+Execute WO-18 (Controlled release package), then F1 (Adversarial sweep), F2 (Documentation truth), and F3 (Final verification + handoff).
 
 ## Session log (append-only, one line per checkpoint)
 2026-12-06 | 00 | Ground truth baseline, claims audit, self-scan sweep, gates.json adapted | 376 passed / 22 deferred | d3d96b4 (evidence: 2b57574c11a2)
@@ -79,3 +80,4 @@ Execute WO-17 (Production hardening: THREAT_MODEL.md, backup/restore test, SBOM,
 2026-12-07 | 10 | Performance & resilience (E17-E20), hard load caps, instant cancellation on ThreadingHTTPServer, CircuitBreaker | 840 passed / 22 deferred / 0 warnings | cfea81a (evidence: 99931ab8fa78)
 2026-12-07 | 15 | Gateway release gates (4 decisions, anti-averaging), YAML/JSON policy-as-code, SARIF/CycloneDX/SPDX/JSON/PDF exports, securescan ci CLI | 858 passed / 22 deferred / 0 warnings | 520cfc7 (evidence: 18678f2cac27)
 2026-12-08 | 16 | Complete 25-page frontend, /api/v1/platform/* RBAC/CSRF endpoints, OpenAPI types, Playwright+axe full journey | 858 passed + 2 e2e / 22 deferred / 0 warnings | a6c16ab (evidence: aa0e2556e584)
+2026-12-08 | 17 | THREAT_MODEL.md, SECURITY.md, TOOL_LICENSES.md, encrypted backup/restore + self-SBOM tests, H-010 logged | 860 passed + 2 e2e / 22 deferred / 0 warnings | 722775e (evidence: 719fc48214e8)
