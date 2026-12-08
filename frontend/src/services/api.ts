@@ -65,8 +65,8 @@ export interface ToolHealthResponse {
 }
 
 export async function fetchToolHealth(adminToken?: string): Promise<ToolHealthResponse> {
-  return secureRequest<ToolHealthResponse>('/admin/tools/health', {
-    extraHeaders: adminToken ? { 'X-Admin-Token': adminToken } : undefined,
+  return secureRequest<ToolHealthResponse>('/admin/tools', {
+    extraHeaders: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined,
   });
 }
 
@@ -505,6 +505,44 @@ export async function getSbomCycloneDx(auditId: string, signal?: AbortSignal): P
 
 export async function getSbomSpdx(auditId: string, signal?: AbortSignal): Promise<unknown> {
   return secureRequest(`/audits/${encodeURIComponent(auditId)}/sbom/spdx`, { signal });
+}
+
+export interface OrgAuditLogEntry {
+  id: string;
+  actor_user_id: string | null;
+  principal_type: string;
+  organization_id: string | null;
+  project_id: string | null;
+  permission: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  decision: string;
+  reason_code: string;
+  created_at: string | null;
+}
+
+export async function listOrgAuditLogs(
+  orgId: string,
+  limit = 50,
+  signal?: AbortSignal
+): Promise<OrgAuditLogEntry[]> {
+  return secureRequest<OrgAuditLogEntry[]>(
+    `/organizations/${encodeURIComponent(orgId)}/audit-logs?limit=${encodeURIComponent(String(limit))}`,
+    { signal }
+  );
+}
+
+export async function listScopedRepositories(
+  orgId: string,
+  projectId?: string | null,
+  signal?: AbortSignal
+): Promise<import('../types/openapi.generated').Repository[]> {
+  const q = new URLSearchParams({ organization_id: orgId });
+  if (projectId) q.set('project_id', projectId);
+  return secureRequest<import('../types/openapi.generated').Repository[]>(
+    `/repositories?${q.toString()}`,
+    { signal }
+  );
 }
 
 // Backwards-compatible aliases for existing pages

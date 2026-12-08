@@ -1,0 +1,23 @@
+{
+  "gate": "10",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "performance & resilience E17-E20 suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m perf_resilience -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 30.2,
+      "output_sha256": "dec0e442821086424c4fc0ed0e226d559c6fcb47bc5be2d91f7af2b852fc7eab",
+      "output_tail": "........................................................................ [ 80%]\n..................                                                       [100%]\n90 passed, 774 deselected in 22.21s"
+    }
+  ],
+  "git": "cfea81af485842162292c521060ae35c66de6d48",
+  "ts": "2026-12-07T20:07:23+0530",
+  "prev_digest": "",
+  "digest": "99931ab8fa78584cb25fa533eb744b73d1b111ec1031febc7c7ad88a8cec2de4"
+}

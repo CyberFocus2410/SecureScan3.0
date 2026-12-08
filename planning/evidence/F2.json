@@ -1,0 +1,23 @@
+{
+  "gate": "F2",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "documentation & spec verification",
+      "cmd": ".venv\\Scripts\\python.exe -c \"from pathlib import Path; required=['AGENTS.md','HANDOFF.md','EVIDENCE_SPECIFICATION.md','ATLAS_SPECIFICATION.md','AGENT_PERMISSION_MATRIX.md','THREAT_MODEL.md','tools.lock','README.md']; missing=[f for f in required if not Path(f).exists()]; assert not missing, missing\"",
+      "exit": 0,
+      "passed": true,
+      "secs": 0.2,
+      "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_tail": ""
+    }
+  ],
+  "git": "c861014e5e8e2bfa4ca3db780fe497429cda382f",
+  "ts": "2026-12-08T11:57:29+0530",
+  "prev_digest": "042799123b453d5607ef04eda1c562ab59d674ba9c60ee325ed12e607953a452",
+  "digest": "bffd06c3d88338d0ce0f1c75b5c7676b93de4c888034bba7504dfeda556a04f3"
+}

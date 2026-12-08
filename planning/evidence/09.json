@@ -1,0 +1,23 @@
+{
+  "gate": "09",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "api & database assurance suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m api_db_assurance -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 48.9,
+      "output_sha256": "5dc3d7e715cf20f68c9176a61942effed844c3cc7820b051c2ab58a9ec0a33a4",
+      "output_tail": "................................................                         [100%]\n48 passed, 709 deselected in 39.75s"
+    }
+  ],
+  "git": "89141e34a4379ec46d550b5bd88d8fe97e21ca8f",
+  "ts": "2026-12-07T19:05:12+0530",
+  "prev_digest": "",
+  "digest": "774199c2b1673e30c788218e312586e58e38bc46ec993efa2e7eb6f6448a742e"
+}

@@ -1,0 +1,19 @@
+[tool.pytest.ini_options]
+markers = [
+    "adversarial: Adversarial security verification tests (WO-02.7+)",
+    "sandbox_escape: Sandbox escape and containment tests (WO-03)",
+    "execution_denial: Execution denial tests for non-active engines (WO-03)",
+    "evidence: Universal Evidence Engine tests (WO-04)",
+    "atlas: Repository Intelligence & Atlas tests (WO-05)",
+    "security_engines: Cybersecurity scanner adapter tests (WO-08)",
+    "compliance: DPDP & global compliance tests (WO-11)",
+    "swarm: AI Swarm 24-agent contract & security tests (WO-06)",
+    "engineering_engines: Engineering assurance E01-E05 tests (WO-07)",
+    "financial_risk: Financial & operational risk E24 tests (WO-12)",
+    "api_db_assurance: API & database assurance E09/E16/E21 tests (WO-09)",
+    "perf_resilience: Performance & resilience E17-E20 tests (WO-10)",
+    "remediation: Verified AI remediation Resolve tests (WO-13)",
+    "monitoring: Continuous monitoring Sentinel tests (WO-14)",
+    "release_gates: Release gates Gateway & CI/export tests (WO-15)",
+    "hardening: Production hardening backup/restore/SBOM/security tests (WO-17)",
+]

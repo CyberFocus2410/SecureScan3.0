@@ -1,0 +1,23 @@
+{
+  "gate": "11",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "compliance & DPDP suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m compliance -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 44.6,
+      "output_sha256": "5218750db1871b07027ea483f5e6a9c9c6f3d55e3198e9ecf505aa0ce1c38d6b",
+      "output_tail": ".......                                                                  [100%]\n7 passed, 888 deselected in 29.85s"
+    }
+  ],
+  "git": "487b848a21f43d892dd7d4f06de38a920b76be15",
+  "ts": "2026-12-08T10:51:36+0530",
+  "prev_digest": "a9a9e079b6821ea8159c3544f019124db7b75ce8d0c38a9c5c143c789dde168c",
+  "digest": "9e47b4f078af3c395a35c60b8e461c9da084e4bb95f241f6524195c103278720"
+}

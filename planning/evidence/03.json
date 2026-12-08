@@ -1,0 +1,32 @@
+{
+  "gate": "03",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "sandbox escape suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m sandbox_escape -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 29.5,
+      "output_sha256": "347ccacdc1d41815513f60d3b9445a26288d610d3f1489334826222b9d968706",
+      "output_tail": "..........                                                               [100%]\n10 passed, 431 deselected in 22.29s"
+    },
+    {
+      "name": "execution denial for non-active engines",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m execution_denial -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 14.3,
+      "output_sha256": "7bb9e24806bd219f997011788a14eb776a97b10e94de986990e7ab5f7af9302d",
+      "output_tail": "......                                                                   [100%]\n6 passed, 435 deselected in 10.04s"
+    }
+  ],
+  "git": "ddcb8581ca4e0a211c0235b4ed93dfc731a0c7f7",
+  "ts": "2026-12-07T01:06:09+0530",
+  "prev_digest": "",
+  "digest": "124ca2cc88a1ea3583adedc2773ee4a644ff93f50a15108b6881e6c2117dd831"
+}

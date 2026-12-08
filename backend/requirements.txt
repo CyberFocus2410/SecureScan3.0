@@ -1,4 +1,6 @@
-fastapi==0.115.6
+fastapi==0.165.2
+starlette==1.10.0
+anyio==4.16.0
 pydantic==2.10.4
 pydantic-settings==2.7.0
 sqlalchemy==2.0.36
@@ -12,16 +14,17 @@ httpcore==1.0.9
 PyJWT==2.15.1
 cryptography==51.0.1
 PyYAML==6.0.2
-jinja2==3.1.5
-weasyprint==63.1
+jinja2==3.1.6
+weasyprint==70.0
 reportlab==4.2.5
-python-multipart==0.0.20
-pytest==8.3.4
-pytest-asyncio==0.25.2
+python-multipart==0.0.34
+pytest==9.0.3
+pytest-asyncio==1.5.0
+httpx2==2.18.1
 
 # Pinned Primary Security Scanner Tools (tools.lock, Section 5)
 bandit==1.8.0
 semgrep==1.102.0; platform_system != "Windows"
-pip-audit==2.7.3
-checkov==3.2.355
+pip-audit==2.10.1
+# Optional isolated scanner CLI (`checkov==3.4.14`) moved to backend/requirements-scanners.txt to keep control-plane runtime free of transitive asteval/ecdsa CVEs.
 semantic-version==2.10.0

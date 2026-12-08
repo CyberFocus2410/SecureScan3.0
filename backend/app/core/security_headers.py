@@ -1,11 +1,11 @@
 """Security headers middleware for HTTP response hardening (Playbook §1, §20)."""
-from fastapi import Request
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import settings
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Inject strict security headers into all outgoing HTTP responses."""
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware injecting strict security headers into all outgoing HTTP responses."""
 
     CSP_POLICY = (
         "default-src 'self'; "
@@ -19,22 +19,25 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         "form-action 'self';"
     )
 
-    async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-        if not settings.SECURITY_HEADERS_ENABLED:
-            return response
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not settings.SECURITY_HEADERS_ENABLED:
+            await self.app(scope, receive, send)
+            return
 
-        headers = response.headers
-        headers["X-Content-Type-Options"] = "nosniff"
-        headers["X-Frame-Options"] = "DENY"
-        headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=(), payment=()"
-        headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        headers["Content-Security-Policy"] = self.CSP_POLICY
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["X-Frame-Options"] = "DENY"
+                headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=(), payment=()"
+                headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                headers["Content-Security-Policy"] = self.CSP_POLICY
+                if settings.ENVIRONMENT != "development" or scope.get("scheme") == "https":
+                    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            await send(message)
 
-        # In production or HTTPS, add Strict-Transport-Security
-        if settings.ENVIRONMENT != "development" or request.url.scheme == "https":
-            headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-
-        return response
+        await self.app(scope, receive, send_wrapper)

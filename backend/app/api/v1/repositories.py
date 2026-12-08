@@ -26,6 +26,49 @@ from app.services.repo_upload import (
 router = APIRouter(prefix="/repositories", tags=["Repositories"])
 
 
+@router.get("", response_model=list[Repository])
+def list_repositories(
+    organization_id: str | None = None,
+    project_id: str | None = None,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_authenticated_principal),
+    session_id: str = Depends(get_session_id),
+    db: Session = Depends(get_db),
+):
+    """List repositories scoped to the caller's tenant/project or legacy session."""
+    if principal is not None:
+        if not organization_id:
+            raise HTTPException(status_code=400, detail="organization_id is required for authenticated repository listing.")
+        try:
+            require_authorized(
+                db,
+                AuthorizationRequest(
+                    principal=principal,
+                    permission=Permission.REPOSITORY_READ,
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    resource_type="repository",
+                ),
+                not_found_on_deny=True,
+            )
+        except AuthorizationDeniedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+        q = db.query(RepositoryModel).filter(RepositoryModel.organization_id == organization_id)
+        if project_id:
+            q = q.filter(RepositoryModel.project_id == project_id)
+        return q.order_by(RepositoryModel.created_at.desc()).all()
+
+    return (
+        db.query(RepositoryModel)
+        .join(RepositoryAccessModel)
+        .filter(
+            RepositoryModel.organization_id.is_(None),
+            RepositoryAccessModel.session_id == session_id,
+        )
+        .order_by(RepositoryModel.created_at.desc())
+        .all()
+    )
+
+
 @router.post("", response_model=Repository, status_code=status.HTTP_200_OK)
 def create_or_get_repository(
     payload: RepositoryCreate,
@@ -118,6 +161,7 @@ def create_or_get_repository(
 @router.post("/upload", response_model=Repository, status_code=status.HTTP_201_CREATED)
 async def upload_repository(
     request: Request,
+    principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db),
 ):
@@ -127,53 +171,56 @@ async def upload_repository(
     """
     require_static_execution()
     form = await request.form()
-    single_file = form.get("file")
-    multi_files = [item for item in form.getlist("files") if hasattr(item, "read")]
-    relative_paths = [str(p) for p in form.getlist("relative_paths")]
-    raw_project_name = form.get("project_name")
-    project_name = str(raw_project_name) if raw_project_name else None
-
-    has_single = single_file is not None and hasattr(single_file, "read")
-    if not has_single and not multi_files:
-        raise SecureScanException(
-            code=ErrorCode.ERR_VALIDATION_ERROR,
-            message="Please attach a .zip archive or select a repository folder to upload.",
-        )
-
-    repo_id = str(uuid.uuid4())
-    staged_dir = settings.WORKTREE_STORAGE_DIR / "uploads" / repo_id
-
     try:
-        if has_single:
-            uf: UploadFile = single_file  # type: ignore[assignment]
-            filename = uf.filename or "uploaded-repo.zip"
-            if not filename.lower().endswith(".zip"):
-                raise SecureScanException(
-                    code=ErrorCode.ERR_VALIDATION_ERROR,
-                    message="Archive uploads must be a .zip file.",
-                )
-            safe_name = sanitize_project_name(project_name or filename)
-            meta = extract_zip_safely(uf.file, staged_dir)
-        else:
-            entries = []
-            for idx, uf in enumerate(multi_files):
-                rel = (
-                    relative_paths[idx]
-                    if idx < len(relative_paths) and relative_paths[idx]
-                    else (getattr(uf, "filename", None) or f"file_{idx}")
-                )
-                content = await uf.read()
-                entries.append((rel, content))
+        single_file = form.get("file")
+        multi_files = [item for item in form.getlist("files") if hasattr(item, "read")]
+        relative_paths = [str(p) for p in form.getlist("relative_paths")]
+        raw_project_name = form.get("project_name")
+        project_name = str(raw_project_name) if raw_project_name else None
 
-            inferred_name = project_name
-            if not inferred_name and entries:
-                first_part = entries[0][0].replace("\\", "/").lstrip("/").split("/")[0]
-                inferred_name = first_part or "uploaded-folder"
-            safe_name = sanitize_project_name(inferred_name)
-            meta = save_uploaded_files(entries, staged_dir)
-    except Exception:
-        shutil.rmtree(staged_dir, ignore_errors=True)
-        raise
+        has_single = single_file is not None and hasattr(single_file, "read")
+        if not has_single and not multi_files:
+            raise SecureScanException(
+                code=ErrorCode.ERR_VALIDATION_ERROR,
+                message="Please attach a .zip archive or select a repository folder to upload.",
+            )
+
+        repo_id = str(uuid.uuid4())
+        staged_dir = settings.WORKTREE_STORAGE_DIR / "uploads" / repo_id
+
+        try:
+            if has_single:
+                uf: UploadFile = single_file  # type: ignore[assignment]
+                filename = uf.filename or "uploaded-repo.zip"
+                if not filename.lower().endswith(".zip"):
+                    raise SecureScanException(
+                        code=ErrorCode.ERR_VALIDATION_ERROR,
+                        message="Archive uploads must be a .zip file.",
+                    )
+                safe_name = sanitize_project_name(project_name or filename)
+                meta = extract_zip_safely(uf.file, staged_dir)
+            else:
+                entries = []
+                for idx, uf in enumerate(multi_files):
+                    rel = (
+                        relative_paths[idx]
+                        if idx < len(relative_paths) and relative_paths[idx]
+                        else (getattr(uf, "filename", None) or f"file_{idx}")
+                    )
+                    content = await uf.read()
+                    entries.append((rel, content))
+
+                inferred_name = project_name
+                if not inferred_name and entries:
+                    first_part = entries[0][0].replace("\\", "/").lstrip("/").split("/")[0]
+                    inferred_name = first_part or "uploaded-folder"
+                safe_name = sanitize_project_name(inferred_name)
+                meta = save_uploaded_files(entries, staged_dir)
+        except Exception:
+            shutil.rmtree(staged_dir, ignore_errors=True)
+            raise
+    finally:
+        await form.close()
 
     new_repo = RepositoryModel(
         id=repo_id,

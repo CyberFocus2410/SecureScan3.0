@@ -1,0 +1,29 @@
+{
+  "schema_version": "3.0.0",
+  "engines": {
+    "E01": {"name": "Repository Intelligence", "state": "fixture_only", "category": "static"},
+    "E02": {"name": "Code Quality", "state": "unavailable", "category": "static"},
+    "E03": {"name": "Build Intelligence", "state": "unavailable", "category": "static"},
+    "E04": {"name": "Runtime Intelligence", "state": "unavailable", "category": "runtime"},
+    "E05": {"name": "Functional Testing", "state": "unavailable", "category": "runtime"},
+    "E06": {"name": "Static Security", "state": "verified", "category": "static", "adapters": ["semgrep", "bandit", "custom"]},
+    "E07": {"name": "Dynamic Security", "state": "unavailable", "category": "dynamic", "adapters": ["zap"]},
+    "E08": {"name": "Auth & Authorization", "state": "fixture_only", "category": "dynamic", "adapters": ["authz_bola"]},
+    "E09": {"name": "API Assurance", "state": "unavailable", "category": "dynamic"},
+    "E10": {"name": "Credentials", "state": "verified", "category": "static", "adapters": ["gitleaks", "trufflehog"]},
+    "E11": {"name": "Supply Chain", "state": "verified", "category": "static", "adapters": ["osv-scanner", "grype", "syft", "trivy"]},
+    "E12": {"name": "Container & IaC", "state": "verified", "category": "static", "adapters": ["checkov", "hadolint", "iac_config"]},
+    "E13": {"name": "Cloud Security", "state": "unavailable", "category": "cloud"},
+    "E14": {"name": "Domain & Transport", "state": "unavailable", "category": "dynamic", "adapters": ["domain_transport"]},
+    "E15": {"name": "AI Security", "state": "verified", "category": "static", "adapters": ["ai_security", "promptfoo"]},
+    "E16": {"name": "Database Assurance", "state": "unavailable", "category": "runtime_database"},
+    "E17": {"name": "Load & Capacity", "state": "unavailable", "category": "performance"},
+    "E18": {"name": "Frontend Performance", "state": "unavailable", "category": "performance"},
+    "E19": {"name": "Accessibility & Compatibility", "state": "unavailable", "category": "performance"},
+    "E20": {"name": "Resilience & Recovery", "state": "unavailable", "category": "resilience"},
+    "E21": {"name": "External Services", "state": "unavailable", "category": "external"},
+    "E22": {"name": "DPDP & Privacy", "state": "fixture_only", "category": "compliance"},
+    "E23": {"name": "Global Compliance", "state": "fixture_only", "category": "compliance"},
+    "E24": {"name": "Financial & Operational Risk", "state": "unavailable", "category": "risk"}
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "gate": "08",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "cybersecurity engines suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m security_engines -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 58.4,
+      "output_sha256": "d3feea21c19a2d84b22834ddb06b49378d721c3dc7f891de715177bd7fd7dc7a",
+      "output_tail": "........................................................................ [ 72%]\n............................                                             [100%]\n100 passed, 489 deselected in 54.86s"
+    }
+  ],
+  "git": "58292407c968aa76f7a42b8b16d84a35f3061a18",
+  "ts": "2026-12-07T17:55:03+0530",
+  "prev_digest": "",
+  "digest": "4f68718a7bd425ce790756521beb5541935f9c85f0d171dee1e518ace625b85e"
+}

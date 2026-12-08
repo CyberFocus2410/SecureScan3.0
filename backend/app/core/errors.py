@@ -106,7 +106,7 @@ class RepoTooLargeError(SecureScanException):
         super().__init__(
             code=ErrorCode.ERR_REPO_TOO_LARGE,
             message=message,
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             details=details
         )
 
@@ -208,7 +208,7 @@ async def securescan_exception_handler(_: Request, exc: SecureScanException) -> 
 async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
     """Format FastAPI validation errors into the typed error response schema."""
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "error": {
                 "code": ErrorCode.ERR_VALIDATION_ERROR.value,

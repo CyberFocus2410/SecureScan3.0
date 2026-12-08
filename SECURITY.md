@@ -1,4 +1,4 @@
-# Security Policy
+# Security Policy — SecureScan 3.0
 
 SecureScan is a security assessment platform, so we take reports about its own security seriously.
 Thank you for helping keep SecureScan and its users safe.
@@ -64,6 +64,7 @@ and send more evidence.
 ## Scope
 
 **In scope**
+- SecureScan 3.0 control plane, execution boundary, CLI (`securescan.py`), and official Docker images.
 - Authentication and sessions: OIDC flow, cookies, CSRF, session fixation, token handling.
 - Authorization and tenancy: privilege escalation, IDOR, **any cross-organization or cross-project access**.
 - Sandbox and execution isolation: escape, host or cross-tenant file access, egress/SSRF bypass,
@@ -98,6 +99,13 @@ Please:
 
 We will not pursue action against researchers who follow this policy in good faith. This statement is not
 legal advice and does not authorise access to systems you do not own or have permission to test.
+
+## Incident Response Runbook
+
+1. **Contain:** Activate Swarm kill-switch (`SwarmQuotaManager`), revoke active agent delegations (`DelegationPolicy.revoke`), and pause Sentinel monitoring enrollments if automated tooling is involved.
+2. **Isolate & Preserve Evidence:** Verify `TeardownLedger.verify_chain()` and `EvidenceStore.verify_chain()` integrity; export tamper-evident audit logs via `AuthorizationAuditEventModel`.
+3. **Rotate Credentials:** Immediately revoke compromised `AuthenticatedSessionModel` rows and rotate OIDC/GitHub App/secret-store credentials (`H-001`, `H-008`).
+4. **Restore & Verify:** Restore from encrypted backup and run automated integrity + hash-chain verification before resuming traffic.
 
 ## Known limitations
 

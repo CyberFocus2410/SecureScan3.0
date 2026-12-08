@@ -1,0 +1,695 @@
+{
+  "schema_version": "3.0.0",
+  "ceiling_role": "agent_restricted",
+  "global_prohibited_actions": [
+    "host_terminal",
+    "shell_exec",
+    "subprocess_host",
+    "raw_vault_access",
+    "grant_scope",
+    "widen_scope",
+    "subdelegate",
+    "approve_remediation",
+    "self_approve",
+    "override_execution_policy",
+    "override_release_gate",
+    "merge_pr",
+    "deploy_production",
+    "unapproved_llm_egress",
+    "unverified_engine_exec"
+  ],
+  "agents": [
+    {
+      "id": "A01",
+      "name": "Master Orchestrator",
+      "group": "planning",
+      "responsibility": "Assessment planning, task dependencies, lifecycle coordination",
+      "version": "1.0.0",
+      "input_schema": "A01MasterOrchestratorInput",
+      "output_schema": "A01MasterOrchestratorOutput",
+      "model_class": "reasoning",
+      "dependencies": [],
+      "permission_profile": {
+        "required_permissions": ["project:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["plan_task_dag", "read_assessment_state", "dispatch_registered_agent", "write_task_observation"],
+        "allowed_read_scopes": ["project_metadata", "redacted_evidence", "engine_registry"],
+        "allowed_write_scopes": ["task_dag_plan", "task_observations"],
+        "max_delegation_ttl_seconds": 900,
+        "requires_execution_broker": false,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 10,
+        "max_tokens": 8000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 20
+      }
+    },
+    {
+      "id": "A02",
+      "name": "Architecture",
+      "group": "planning",
+      "responsibility": "Frameworks, services, boundaries and topology",
+      "version": "1.0.0",
+      "input_schema": "A02ArchitectureInput",
+      "output_schema": "A02ArchitectureOutput",
+      "model_class": "coding",
+      "dependencies": ["A01"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": ["E01"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A03",
+      "name": "Repository Intelligence",
+      "group": "planning",
+      "responsibility": "Index, retrieve code, track changes",
+      "version": "1.0.0",
+      "input_schema": "A03RepositoryIntelligenceInput",
+      "output_schema": "A03RepositoryIntelligenceOutput",
+      "model_class": "classifier",
+      "dependencies": ["A01"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "retrieve_code_snippets", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": ["E01"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 15,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 50
+      }
+    },
+    {
+      "id": "A04",
+      "name": "Threat Modeling",
+      "group": "planning",
+      "responsibility": "Assets, trust boundaries, security requirements and scope",
+      "version": "1.0.0",
+      "input_schema": "A04ThreatModelingInput",
+      "output_schema": "A04ThreatModelingOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A01", "A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A05",
+      "name": "Code Intelligence",
+      "group": "engineering",
+      "responsibility": "Syntax, logic, types, maintainability and cross-file issues",
+      "version": "1.0.0",
+      "input_schema": "A05CodeIntelligenceInput",
+      "output_schema": "A05CodeIntelligenceOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "retrieve_code_snippets", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E02"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A06",
+      "name": "Build & Runtime",
+      "group": "engineering",
+      "responsibility": "Installation, compilation, startup and runtime failures",
+      "version": "1.0.0",
+      "input_schema": "A06BuildRuntimeInput",
+      "output_schema": "A06BuildRuntimeOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence", "build_logs_redacted"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E03", "E04"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A07",
+      "name": "Functional Testing",
+      "group": "engineering",
+      "responsibility": "Authorized test cases against expected behavior",
+      "version": "1.0.0",
+      "input_schema": "A07FunctionalTestingInput",
+      "output_schema": "A07FunctionalTestingOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence", "test_artifacts_redacted"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E05"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A08",
+      "name": "API Intelligence",
+      "group": "engineering",
+      "responsibility": "Endpoints, schemas, contracts and integrations",
+      "version": "1.0.0",
+      "input_schema": "A08ApiIntelligenceInput",
+      "output_schema": "A08ApiIntelligenceOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E09", "E21"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A09",
+      "name": "Database Intelligence",
+      "group": "engineering",
+      "responsibility": "Models, configuration, query performance and permissions",
+      "version": "1.0.0",
+      "input_schema": "A09DatabaseIntelligenceInput",
+      "output_schema": "A09DatabaseIntelligenceOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E16"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A10",
+      "name": "Performance",
+      "group": "engineering",
+      "responsibility": "Capacity, bottlenecks and resource utilization",
+      "version": "1.0.0",
+      "input_schema": "A10PerformanceInput",
+      "output_schema": "A10PerformanceOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E17", "E18"]
+      },
+      "default_quotas": {
+        "max_steps": 6,
+        "max_tokens": 5000,
+        "max_tool_calls": 8,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 20
+      }
+    },
+    {
+      "id": "A11",
+      "name": "Accessibility & UX",
+      "group": "engineering",
+      "responsibility": "Browser errors, accessibility and frontend speed",
+      "version": "1.0.0",
+      "input_schema": "A11AccessibilityUxInput",
+      "output_schema": "A11AccessibilityUxOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E18", "E19"]
+      },
+      "default_quotas": {
+        "max_steps": 6,
+        "max_tokens": 5000,
+        "max_tool_calls": 8,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 20
+      }
+    },
+    {
+      "id": "A12",
+      "name": "Application Security",
+      "group": "cybersecurity",
+      "responsibility": "Static and runtime security investigation",
+      "version": "1.0.0",
+      "input_schema": "A12ApplicationSecurityInput",
+      "output_schema": "A12ApplicationSecurityOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "retrieve_code_snippets", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E06", "E07"]
+      },
+      "default_quotas": {
+        "max_steps": 10,
+        "max_tokens": 8000,
+        "max_tool_calls": 14,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 35
+      }
+    },
+    {
+      "id": "A13",
+      "name": "Authentication & Authorization",
+      "group": "cybersecurity",
+      "responsibility": "Identity, sessions, roles and account boundaries",
+      "version": "1.0.0",
+      "input_schema": "A13AuthAuthzInput",
+      "output_schema": "A13AuthAuthzOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A02", "A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E08"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A14",
+      "name": "Credential Intelligence",
+      "group": "cybersecurity",
+      "responsibility": "Exposure, permissions, expiry and rotation",
+      "version": "1.0.0",
+      "input_schema": "A14CredentialIntelligenceInput",
+      "output_schema": "A14CredentialIntelligenceOutput",
+      "model_class": "classifier",
+      "dependencies": ["A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 450,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E10"]
+      },
+      "default_quotas": {
+        "max_steps": 6,
+        "max_tokens": 5000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 60,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A15",
+      "name": "Supply Chain",
+      "group": "cybersecurity",
+      "responsibility": "Vulnerable packages, provenance, licensing and integrity",
+      "version": "1.0.0",
+      "input_schema": "A15SupplyChainInput",
+      "output_schema": "A15SupplyChainOutput",
+      "model_class": "classifier",
+      "dependencies": ["A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence", "sbom_inventory"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E11"]
+      },
+      "default_quotas": {
+        "max_steps": 6,
+        "max_tokens": 5000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A16",
+      "name": "Cloud & Infrastructure",
+      "group": "cybersecurity",
+      "responsibility": "Cloud, containers and deployment policies",
+      "version": "1.0.0",
+      "input_schema": "A16CloudInfrastructureInput",
+      "output_schema": "A16CloudInfrastructureOutput",
+      "model_class": "coding",
+      "dependencies": ["A02", "A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence", "iac_manifests"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E12", "E13", "E14"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A17",
+      "name": "AI Security",
+      "group": "cybersecurity",
+      "responsibility": "LLM apps, tools, RAG and information boundaries",
+      "version": "1.0.0",
+      "input_schema": "A17AiSecurityInput",
+      "output_schema": "A17AiSecurityOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A02", "A03", "A04"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "read_redacted_evidence", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "redacted_evidence"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E15"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A18",
+      "name": "Privacy & DPDP",
+      "group": "compliance_business",
+      "responsibility": "Personal data flows, safeguards and organizational evidence",
+      "version": "1.0.0",
+      "input_schema": "A18PrivacyDpdpInput",
+      "output_schema": "A18PrivacyDpdpOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A03", "A04", "A12", "A13", "A14"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_repo_snapshot", "query_atlas_graph", "read_redacted_evidence", "read_policy_pack", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence", "policy_packs"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E22"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A19",
+      "name": "Regulatory Compliance",
+      "group": "compliance_business",
+      "responsibility": "Applicable versioned laws and standards",
+      "version": "1.0.0",
+      "input_schema": "A19RegulatoryComplianceInput",
+      "output_schema": "A19RegulatoryComplianceOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A04", "A12", "A15", "A16", "A18"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_redacted_evidence", "read_policy_pack", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["redacted_evidence", "policy_packs"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E23"]
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A20",
+      "name": "Financial Risk",
+      "group": "compliance_business",
+      "responsibility": "Loss scenarios, remediation costs and consequences",
+      "version": "1.0.0",
+      "input_schema": "A20FinancialRiskInput",
+      "output_schema": "A20FinancialRiskOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A04", "A12", "A18", "A19"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_redacted_evidence", "read_policy_pack", "request_engine_check", "write_task_observation"],
+        "allowed_read_scopes": ["redacted_evidence", "policy_packs"],
+        "allowed_write_scopes": ["task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": ["E24"]
+      },
+      "default_quotas": {
+        "max_steps": 6,
+        "max_tokens": 5000,
+        "max_tool_calls": 8,
+        "timeout_seconds": 90,
+        "max_retries": 1,
+        "retrieval_budget_items": 20
+      }
+    },
+    {
+      "id": "A21",
+      "name": "Correlation",
+      "group": "correlation_assurance",
+      "responsibility": "Related observations and likely root causes",
+      "version": "1.0.0",
+      "input_schema": "A21CorrelationInput",
+      "output_schema": "A21CorrelationOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A05", "A06", "A07", "A08", "A09", "A10", "A11", "A12", "A13", "A14", "A15", "A16", "A17", "A18", "A19", "A20"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_redacted_evidence", "query_atlas_graph", "write_inferred_graph_links", "write_task_observation"],
+        "allowed_read_scopes": ["redacted_evidence", "atlas_index"],
+        "allowed_write_scopes": ["inferred_graph_links", "task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 8000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 40
+      }
+    },
+    {
+      "id": "A22",
+      "name": "Remediation",
+      "group": "correlation_assurance",
+      "responsibility": "Proposed patches and configuration corrections",
+      "version": "1.0.0",
+      "input_schema": "A22RemediationInput",
+      "output_schema": "A22RemediationOutput",
+      "model_class": "coding",
+      "dependencies": ["A21"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read", "remediation:propose"],
+        "allowed_tools": ["read_repo_snapshot", "retrieve_code_snippets", "read_redacted_evidence", "propose_patch_worktree", "write_task_observation"],
+        "allowed_read_scopes": ["repo_snapshot", "atlas_index", "redacted_evidence"],
+        "allowed_write_scopes": ["disposable_patch_worktree", "task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 10,
+        "max_tokens": 8000,
+        "max_tool_calls": 12,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 30
+      }
+    },
+    {
+      "id": "A23",
+      "name": "Independent Verification",
+      "group": "correlation_assurance",
+      "responsibility": "Evidence validation and regression testing",
+      "version": "1.0.0",
+      "input_schema": "A23IndependentVerificationInput",
+      "output_schema": "A23IndependentVerificationOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A22"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "repository:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_redacted_evidence", "read_patch_worktree", "run_approved_test_suite", "write_verification_result", "write_task_observation"],
+        "allowed_read_scopes": ["redacted_evidence", "patch_worktree", "verification_artifacts"],
+        "allowed_write_scopes": ["verification_results", "task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": true,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 6000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 25
+      }
+    },
+    {
+      "id": "A24",
+      "name": "Assurance & Reporting",
+      "group": "correlation_assurance",
+      "responsibility": "Reports, release blockers and limitations",
+      "version": "1.0.0",
+      "input_schema": "A24AssuranceReportingInput",
+      "output_schema": "A24AssuranceReportingOutput",
+      "model_class": "reasoning",
+      "dependencies": ["A21", "A23"],
+      "permission_profile": {
+        "required_permissions": ["project:read", "assessment:read", "evidence:read"],
+        "allowed_tools": ["read_redacted_evidence", "read_verification_results", "draft_assurance_report", "write_task_observation"],
+        "allowed_read_scopes": ["redacted_evidence", "verification_artifacts", "policy_packs"],
+        "allowed_write_scopes": ["assurance_report_draft", "task_observations"],
+        "max_delegation_ttl_seconds": 600,
+        "requires_execution_broker": false,
+        "engine_dependencies": []
+      },
+      "default_quotas": {
+        "max_steps": 8,
+        "max_tokens": 8000,
+        "max_tool_calls": 10,
+        "timeout_seconds": 120,
+        "max_retries": 1,
+        "retrieval_budget_items": 50
+      }
+    }
+  ]
+}

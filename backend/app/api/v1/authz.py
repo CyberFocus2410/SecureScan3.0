@@ -1,7 +1,7 @@
 """Scoped organization & membership governance endpoints (Phase 02.4)."""
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_authenticated_principal, require_csrf_and_origin
@@ -27,12 +27,19 @@ from app.authorization.resource_isolation import (
     get_tenant_dashboard_stats,
 )
 from app.core.db import get_db
-from app.models.platform import OrganizationMembershipModel, OrganizationModel, ProjectMembershipModel, ProjectModel
+from app.models.platform import (
+    AuthorizationAuditEventModel,
+    OrganizationMembershipModel,
+    OrganizationModel,
+    ProjectMembershipModel,
+    ProjectModel,
+)
 
 router = APIRouter(prefix="/organizations", tags=["Organizations & RBAC"])
 
 
 class OrgCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(min_length=1, max_length=100)
 
@@ -45,6 +52,7 @@ class OrgResponse(BaseModel):
 
 
 class RoleAssignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     role_key: str = Field(min_length=1, max_length=64)
 
 
@@ -184,6 +192,7 @@ def admin_revoke_org_user_sessions(
 
 
 class ProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(min_length=1, max_length=100)
 
@@ -197,6 +206,7 @@ class ProjectResponse(BaseModel):
 
 
 class LegacyClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     resource_type: str = Field(pattern="^(repository|target|audit)$")
     resource_id: str = Field(min_length=1, max_length=64)
     legacy_session_id: str = Field(min_length=1, max_length=64)
@@ -455,3 +465,53 @@ def org_dashboard_endpoint(
         return get_tenant_dashboard_stats(db, actor_principal=principal, organization_id=org_id, project_id=project_id)
     except ResourceIsolationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/{org_id}/audit-logs")
+def list_org_audit_logs(
+    org_id: str,
+    response: Response,
+    limit: int = 50,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+):
+    """List tenant-scoped authorization audit events (requires AUDIT_LOG_READ in org_id)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        require_authorized(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.AUDIT_LOG_READ,
+                organization_id=org_id,
+                resource_type="organization",
+                resource_id=org_id,
+            ),
+            not_found_on_deny=True,
+        )
+    except AuthorizationDeniedError as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Resource not found.") from exc
+    bounded_limit = max(1, min(200, limit))
+    rows = (
+        db.query(AuthorizationAuditEventModel)
+        .filter(AuthorizationAuditEventModel.organization_id == org_id)
+        .order_by(AuthorizationAuditEventModel.created_at.desc())
+        .limit(bounded_limit)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "actor_user_id": r.actor_user_id,
+            "principal_type": r.principal_type,
+            "organization_id": r.organization_id,
+            "project_id": r.project_id,
+            "permission": r.permission,
+            "resource_type": r.resource_type,
+            "resource_id": r.resource_id,
+            "decision": r.decision,
+            "reason_code": r.reason_code,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]

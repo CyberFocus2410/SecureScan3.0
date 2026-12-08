@@ -7,13 +7,16 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from app.core.security import redact_text
+from app.evidence.normalizers import NormalizedAdapterResult
+from app.evidence.schemas import EvidenceState, redact_evidence_text
+from app.execution.engine_registry import EngineRegistry
 from app.schemas.enums import ScannerName, Severity, Confidence
 from app.scanners.base import (
-    BaseScannerAdapter,
     ScannerMetadata,
     RawFinding,
     ScannerExecutionResult
 )
+from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 
 
 SENSITIVE_FIELD_NAMES = {
@@ -39,7 +42,7 @@ AUTH_MARKERS_EXPRESS = [
 ]
 
 
-class CustomRulesScanner(BaseScannerAdapter):
+class CustomRulesScanner(CybersecurityEngineAdapter):
     """
     AST and pattern-based security analyzer for FastAPI (Python) and Express (Node.js).
     Enforces conservative semantics:
@@ -48,6 +51,12 @@ class CustomRulesScanner(BaseScannerAdapter):
     - Unsupported framework => NOT_VERIFIED, never clean
     """
     VERSION = "1.0.0"
+    engine_id = "E06"
+    tool_name = "custom"
+    version = VERSION
+    timeout_seconds = 60
+    failure_semantics = dict(DEFAULT_FAILURE_SEMANTICS)
+    binary_name = None
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -96,19 +105,92 @@ class CustomRulesScanner(BaseScannerAdapter):
         # Frontend asset / config scan for secrets (SEC-002, SEC-003)
         findings.extend(self._scan_client_configs(worktree_dir))
 
+        for finding in findings:
+            finding.source_tool = self.tool_name
+            finding.source_version = self.VERSION
+            self.redact_raw_finding(finding)
+
         return ScannerExecutionResult(
             scanner=ScannerName.CUSTOM,
             version=self.VERSION,
             status="COMPLETED",
             duration_ms=50,
-            raw_findings=findings
+            raw_findings=findings,
+            source_tool=self.tool_name,
         )
 
     def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
+        for f in result.raw_findings:
+            self.redact_raw_finding(f)
         return result.raw_findings
 
-    def normalize(self, raw_findings: list[RawFinding], audit_id: str) -> list[Any]:
-        return []
+    def execute_canonical(
+        self,
+        worktree_dir: Path,
+        context: dict[str, Any] | None = None,
+        *,
+        organization_id: str,
+        project_id: str,
+        scan_id: str,
+        asset_id: str,
+        repo_revision: str = "HEAD",
+        registry: EngineRegistry | None = None,
+        environment: str = "isolated",
+        scope: str = "full",
+    ) -> NormalizedAdapterResult:
+        """Run Custom AST security rules gated by EngineRegistry and normalize to CanonicalFinding."""
+        ok, _, msg = self.check_capability(registry, require_active=False)
+        if not ok:
+            return self.not_verified_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=msg,
+            )
+        ctx = dict(context or {})
+        langs = ctx.get("detected_languages") or []
+        frameworks = ctx.get("detected_frameworks") or []
+        if langs and not self.supports(langs, frameworks):
+            return self.normalize_canonical(
+                None,
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                applicable=False,
+            )
+        try:
+            exec_res = self.execute(worktree_dir, ctx)
+        except Exception as exc:
+            return self.error_result(
+                organization_id=organization_id,
+                project_id=project_id,
+                scan_id=scan_id,
+                asset_id=asset_id,
+                repo_revision=repo_revision,
+                environment=environment,
+                scope=scope,
+                reason=f"Custom AST rules crashed: {exc}",
+            )
+        return self.normalize_canonical(
+            exec_res,
+            organization_id=organization_id,
+            project_id=project_id,
+            scan_id=scan_id,
+            asset_id=asset_id,
+            repo_revision=repo_revision,
+            environment=environment,
+            scope=scope,
+            exit_code=0,
+            status=exec_res.status,
+        )
 
     # -------------------------------------------------------------------------
     # FastAPI Deep Analyzer
@@ -812,14 +894,38 @@ class CustomRulesScanner(BaseScannerAdapter):
                     continue
 
                 lines = content.splitlines()
+                has_child_process = "child_process" in content
+                sqli_fstring_re = re.compile(r"""f["'].*?(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER)\s+.*?\{.*?\}["']""", re.IGNORECASE)
 
                 for idx, line in enumerate(lines, start=1):
                     trimmed = line.strip()
                     if trimmed.startswith("//") or trimmed.startswith("#") or trimmed.startswith("/*"):
                         continue
 
+                    # 0. SQL Injection via dynamic f-string or concatenation
+                    if ext == ".py" and sqli_fstring_re.search(trimmed) and ".objects.raw(" not in trimmed and ".extra(" not in trimmed:
+                        findings.append(RawFinding(
+                            rule_id="sec-sast-sql-injection-fstring",
+                            title="SQL Injection via Formatted String Interpolation",
+                            description="SQL query built using f-string interpolation allows attacker-controlled SQL injection (CWE-89).",
+                            category="injection",
+                            severity=Severity.CRITICAL,
+                            confidence=Confidence.CONFIRMED,
+                            file_path=rel_path,
+                            start_line=idx,
+                            end_line=idx,
+                            raw_snippet=redact_evidence_text(trimmed),
+                            cwe_ids=["CWE-89"],
+                            owasp_refs=["A03:2021-Injection"],
+                            technical_fix="Use parameterized SQL queries with bind variables instead of string formatting.",
+                            validation_steps="Pass single-quote test payload and confirm query remains parameterized."
+                        ))
+
                     # 1. Command Injection: Source -> Sink
-                    if any(sink in trimmed for sink in ["os.system(", "subprocess.run(", "subprocess.Popen(", "child_process.exec(", "Runtime.getRuntime().exec("]):
+                    cmd_sink_hit = any(sink in trimmed for sink in ["os.system(", "subprocess.run(", "subprocess.Popen(", "child_process.exec(", "Runtime.getRuntime().exec("])
+                    if not cmd_sink_hit and has_child_process and re.search(r"\bexec\s*\(", trimmed):
+                        cmd_sink_hit = True
+                    if cmd_sink_hit:
                         if any(src in trimmed for src in ["request.", "req.", "params[", "args[", "input(", "sys.argv"]) or "+" in trimmed or "f\"" in trimmed or "f'" in trimmed or "${" in trimmed:
                             findings.append(RawFinding(
                                 rule_id="sec-sast-command-injection-source-sink",
@@ -980,3 +1086,6 @@ class CustomRulesScanner(BaseScannerAdapter):
                             ))
 
         return findings
+
+
+CustomAstAdapter = CustomRulesScanner

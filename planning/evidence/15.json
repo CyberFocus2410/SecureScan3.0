@@ -1,0 +1,23 @@
+{
+  "gate": "15",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "release gates Gateway suite",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests -q -m release_gates -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 49.0,
+      "output_sha256": "9800b5825fa906b94595a95f034a5ebc6430b95bb3cf7fce349ffb07bfacba0a",
+      "output_tail": "..................                                                       [100%]\n18 passed, 877 deselected in 44.41s"
+    }
+  ],
+  "git": "1aa716071e17db12be57c548aa095571e9914f3f",
+  "ts": "2026-12-08T11:36:26+0530",
+  "prev_digest": "18678f2cac27875377be09e63f9d2d60e4981c36f167a0017e626752c01c47bb",
+  "digest": "05823eb4798670d5ebd1281a30695f62ac783ae7946d318db85194486c43bc5c"
+}

@@ -1,0 +1,32 @@
+{
+  "gate": "02.8",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "zero warnings",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe backend/tests/run_baseline_review.py tmp/baseline_review.json -q --tb=short -p no:cacheprovider -W error backend/tests",
+      "exit": 0,
+      "passed": true,
+      "secs": 178.1,
+      "output_sha256": "1956dfee6786c6b40a9dc6c625dd4fb33b036f05b4038071f82004d9b468949b",
+      "output_tail": "ssss....s.s...s.............s........................................... [ 16%]\n........................................................................ [ 33%]\n...............................................s........................ [ 50%]\n........................sss...............................s............. [ 67%]\n........................................................................ [ 84%]\n.....................s.......s....ss....s.s....sss...............        [100%]\n403 passed, 22 skipped in 174.21s (0:02:54)"
+    },
+    {
+      "name": "migrations up/down",
+      "cmd": "set PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && .venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_migrations.py -q -p no:cacheprovider -W error",
+      "exit": 0,
+      "passed": true,
+      "secs": 4.8,
+      "output_sha256": "e888816053b22c0bd85d1960b610f18d9fd2ce9816a2c728f357eace2c9fa891",
+      "output_tail": "....                                                                     [100%]\n4 passed in 2.92s"
+    }
+  ],
+  "git": "360d1782e327c6575df7c7a867719be39b2ab4a9",
+  "ts": "2026-12-07T00:27:18+0530",
+  "prev_digest": "",
+  "digest": "feddb926111bd1a7ebc7396585d1bb72ef8e12c9d772a2ccd0ae4beea20b34bc"
+}

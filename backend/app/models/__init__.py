@@ -27,6 +27,27 @@ from app.models.platform import (
     SessionAuditEventModel,
     AuthorizationAuditEventModel,
 )
+from app.models.evidence import (
+    EvidenceArtifactModel,
+    EvidenceChainEntryModel,
+    CanonicalFindingModel,
+    FindingHistoryModel,
+    EvidenceLinkModel,
+)
+from app.models.atlas import (
+    AtlasNode,
+    AtlasEdge,
+)
+from app.models.persistence import (
+    SwarmTaskModel,
+    SwarmApprovalModel,
+    RiskScenarioModel,
+    RemediationProposalModel,
+    MonitoringEnrollmentModel,
+    MonitoringAlertModel,
+    ReleaseGateDecisionModel,
+    PlatformSettingModel,
+)
 
 __all__ = [
     "RepositoryModel",
@@ -53,5 +74,20 @@ __all__ = [
     "AuthenticatedSessionModel",
     "SessionAuditEventModel",
     "AuthorizationAuditEventModel",
+    "EvidenceArtifactModel",
+    "EvidenceChainEntryModel",
+    "CanonicalFindingModel",
+    "FindingHistoryModel",
+    "EvidenceLinkModel",
+    "AtlasNode",
+    "AtlasEdge",
+    "SwarmTaskModel",
+    "SwarmApprovalModel",
+    "RiskScenarioModel",
+    "RemediationProposalModel",
+    "MonitoringEnrollmentModel",
+    "MonitoringAlertModel",
+    "ReleaseGateDecisionModel",
+    "PlatformSettingModel",
 ]
 

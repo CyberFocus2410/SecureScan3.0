@@ -17,7 +17,7 @@ In accordance with Architecture §5 and ADR-002:
 
 ## 3. Vulnerability Checklist & Target Metrics
 
-SecureScan 2.0 targets a minimum **>= 80% coverage (recall)** on the standard vulnerability checklist across the lab benchmark targets, with honest precision and recall reporting.
+SecureScan 2.0 targets a minimum **>= 80% coverage (recall)** on the standard vulnerability checklist across the containerized lab benchmark targets (`OWASP Juice Shop` / `DVWA`), with honest precision and recall reporting (fixture-measured, not independently benchmarked).
 
 | ID | Vulnerability Category | CWE / OWASP | Detection Technique | Ground Truth Target | Expected Status |
 |---|---|---|---|---|---|
@@ -37,7 +37,7 @@ SecureScan 2.0 targets a minimum **>= 80% coverage (recall)** on the standard vu
 **Target Baseline Metrics:**
 - Total Benchmark Items: 12
 - Target Minimum Detection (>= 80%): 10 / 12 items
-- Projected Engine Recall: **100% (12 / 12)** on target test suite
+- Projected Engine Recall: **100% (12 / 12)** on the controlled containerized test suite (`OWASP Juice Shop` / `DVWA` fixtures; fixture-measured, not independently benchmarked)
 - False Positive Target: < 5% on hardened/clean target baseline
 
 ## 4. Verification Execution

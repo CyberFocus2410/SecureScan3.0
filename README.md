@@ -8,7 +8,7 @@
 [![React 18](https://img.shields.io/badge/Frontend-React%2018%20%2B%20Vite-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Security Standards](https://img.shields.io/badge/Standards-OWASP%20Top%2010%20%7C%20ASVS%205.0%20%7C%20CWE-red.svg)](https://owasp.org/)
 [![Legal Framework](https://img.shields.io/badge/Compliance-India%20DPDP%20Act%202023-darkgreen.svg)](https://www.meity.gov.in/)
-[![Test Suite](https://img.shields.io/badge/Test%20Suite-164%20Passed%20%7C%20AT--01..AT--20-brightgreen.svg)](backend/tests/)
+[![Test Suite](https://img.shields.io/badge/Test%20Suite-376%20Passed%20%7C%2022%20Deferred-brightgreen.svg)](backend/tests/)
 
 ---
 
@@ -68,7 +68,7 @@ SecureScan 2.0 introduces a unified security paradigm:
 
 | Feasibility Dimension | Evaluation & Architectural Guarantee |
 |---|---|
-| **Technical Feasibility** | **High & Demonstrated.** Utilizes a pluggable 3-tier sandbox interface (`DockerSandbox`, `BubblewrapEngine`, and `SubprocessDev`). If primary CLI binaries (Semgrep, Gitleaks, Checkov, Trivy, Syft) are absent in host environments, the system autonomously engages verified, zero-downtime Python fallback engines (AST parsers, entropy scanners, lockfile analyzers) with 100% test coverage. |
+| **Technical Feasibility** | **In-Progress (Phase 02 Foundation).** Defines a pluggable 3-tier sandbox interface (`DockerSandbox`, `BubblewrapEngine`, and `SubprocessDev`) and Python fallback parsers (AST parsers, entropy scanners, lockfile analyzers). Operational execution (static/dynamic/DB/BOLA) remains disabled by default until Phase 03 isolation is independently verified; unavailable engines report `NOT_VERIFIED` or `Error` rather than passing. |
 | **Operational Feasibility** | **High.** Dual deployment model: an intuitive single-page web dashboard (React 18 + Vite) hosted on Vercel with a FastAPI backend on Render, paired with an autonomous CLI dispatcher (`securescan.py`) designed for automated CI/CD gating (`securescan ci --fail-on P0`). |
 | **Economic Feasibility** | **High & Cost-Effective.** Built 100% upon open-source software and open standards (OWASP, CycloneDX, SARIF). Replaces enterprise application security posture management (ASPM) suites costing upwards of $50,000/year with a lightweight, container-deployable architecture. |
 | **Legal & Ethical Feasibility** | **Verified & Compliant.** Operates under strict adherence to Section 43/66 of the Information Technology Act (India), CFAA guidelines, and MeitY directives. Requires cryptographic target ownership verification (DNS TXT, HTTP well-known, HTML meta tags, or signed owner attestation) and immutable consent logging prior to initiating outbound network packets. |
@@ -129,7 +129,7 @@ SecureScan 2.0 unifies **10 discrete security tool areas** and specialized runti
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                   SECURITY TOOL STATUS & COVERAGE MATRIX                               │
 ├────┬─────────────────────────────┬─────────────────────────────────┬───────────────────────────────────┤
-│ #  │ Security Discipline         │ Primary Pinned Tool             │ Native Fallback Chain (100% Up)   │
+│ #  │ Security Discipline         │ Primary Pinned Tool             │ Fallback / Status (Gated until Ph 03) │
 ├────┼─────────────────────────────┼─────────────────────────────────┼───────────────────────────────────┤
 │ 1  │ SAST (Multi-Language)       │ Semgrep (v1.102.0)              │ Bandit (Python) + AST Pattern Eng │
 │ 2  │ Deep SAST (Taint Analysis)  │ CodeQL CLI / Semgrep Taint      │ Custom Source->Sink AST Rules     │
@@ -278,8 +278,8 @@ Every finding across all 10 tools is normalized into a unified schema:
 ## 10. Results & Benchmark Metrics
 
 ### 10.1 Test Suite & Verification Results
-SecureScan 2.0 maintains a comprehensive test suite covering unit logic, integration endpoints, and dedicated security playbooks:
-- **Total Tests:** **164 Passing Tests** (0 Failures, 0 Regressions).
+SecureScan maintains a tracked test suite covering unit logic, integration endpoints, platform isolation, and security playbooks:
+- **Verified Baseline (Phase 02.6):** **376 Passing Tests**, **22 Controlled Deferrals** (15 isolation-dependent, 7 future runtime/API), **0 Unexpected Failures**.
 - **Acceptance Tests (AT-01 .. AT-20):**
   - `AT-01`: Language & Framework Detection (FastAPI & Express).
   - `AT-02`: Strict GitHub URL Parsing (zero network calls on malformed inputs).
@@ -293,12 +293,13 @@ SecureScan 2.0 maintains a comprehensive test suite covering unit logic, integra
   - `AT-15`: Cross-Session Isolation (HTTP 403 Forbidden on foreign session access).
   - `AT-19`: Safe Worktree Ingestion & Asset Pruning (safely handles large ML models such as `.onnx`).
 
-### 10.2 Performance Metrics (Laboratory Benchmark)
-Evaluated across reference repositories (`vulnerable-python-api`, `vulnerable-node-api`, and enterprise monorepos):
-- **Average Static Pipeline Scan Time:** 8.4 seconds.
-- **Average DAST Pipeline Scan Time:** 14.2 seconds (rate-limited at safe 5 req/s).
-- **Secret Redaction Latency:** < 2 ms overhead per source file.
-- **Report Generation Time:** 1.8 seconds (WeasyPrint PDF vector rendering).
+### 10.2 Performance Metrics (Historical / Unverified Targets)
+> [!NOTE]
+> The timings below are historical 2.0 laboratory targets and are not re-verified under the Phase 02.6 baseline (execution engines are gated off until Phase 03).
+- **Average Static Pipeline Scan Time (target):** ~8.4 seconds.
+- **Average DAST Pipeline Scan Time (target):** ~14.2 seconds (rate-limited at safe 5 req/s).
+- **Secret Redaction Latency (target):** < 2 ms overhead per source file.
+- **Report Generation Time (target):** ~1.8 seconds (WeasyPrint PDF vector rendering).
 
 ---
 
@@ -313,8 +314,8 @@ Evaluated across reference repositories (`vulnerable-python-api`, `vulnerable-no
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/CyberFocus2410/SecureScan.git
-cd SecureScan
+git clone https://github.com/CyberFocus2410/SecureScan3.0.git
+cd SecureScan3.0
 
 # 2. Setup Backend Virtual Environment
 cd backend

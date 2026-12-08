@@ -61,6 +61,7 @@ class SessionStatusResponse(BaseModel):
     session_id: str
     user_id: str
     status: str
+    auth_provider: str = "oidc"
     rotation_count: int
     created_at: str
     last_activity_at: str
@@ -83,6 +84,7 @@ def _to_session_status(session) -> SessionStatusResponse:
         session_id=session.id,
         user_id=session.user_id,
         status=session.status,
+        auth_provider=getattr(session, "auth_provider", "oidc") or "oidc",
         rotation_count=session.rotation_count,
         created_at=session.created_at.isoformat() + "Z",
         last_activity_at=session.last_activity_at.isoformat() + "Z",

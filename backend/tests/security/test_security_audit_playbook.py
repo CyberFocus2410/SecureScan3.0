@@ -151,7 +151,7 @@ def test_mass_assignment_extra_fields_rejected_on_repo_create(client):
         "detected_languages": ["Malicious"],
         "is_verified": True
     }
-    res = client.post("/api/v1/repositories", json=payload)
+    res = client.post("/api/v1/repositories", json=payload, headers={"X-Session-ID": str(uuid.uuid4())})
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "ERR_VALIDATION_ERROR"
 
@@ -161,16 +161,17 @@ def test_mass_assignment_extra_fields_rejected_on_repo_create(client):
 # ==============================================================================
 def test_input_validation_malformed_urls_rejected(client):
     """Verify non-HTTP, non-GitHub, and script injection URLs are rejected."""
+    h = {"X-Session-ID": str(uuid.uuid4())}
     # Javascript scheme
-    res1 = client.post("/api/v1/repositories", json={"github_url": "javascript:alert(1)"})
+    res1 = client.post("/api/v1/repositories", json={"github_url": "javascript:alert(1)"}, headers=h)
     assert res1.status_code == 422
 
     # HTTP non-https
-    res2 = client.post("/api/v1/repositories", json={"github_url": "http://github.com/owner/repo"})
+    res2 = client.post("/api/v1/repositories", json={"github_url": "http://github.com/owner/repo"}, headers=h)
     assert res2.status_code in (400, 422)
 
     # Missing repo path
-    res3 = client.post("/api/v1/repositories", json={"github_url": "https://github.com/"})
+    res3 = client.post("/api/v1/repositories", json={"github_url": "https://github.com/"}, headers=h)
     assert res3.status_code in (400, 422)
 
 

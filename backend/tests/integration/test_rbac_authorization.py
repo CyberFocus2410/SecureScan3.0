@@ -308,8 +308,7 @@ def test_api_rbac_scoped_admin_revocation_and_legacy_preservation(tmp_path):
         r_org_a = client.post(
             "/api/v1/organizations",
             json={"name": "Org A", "slug": "org-a-api"},
-            cookies={cookie_name: s_oa.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
         )
         assert r_org_a.status_code == 201
         org_a_id = r_org_a.json()["id"]
@@ -317,8 +316,7 @@ def test_api_rbac_scoped_admin_revocation_and_legacy_preservation(tmp_path):
         r_org_b = client.post(
             "/api/v1/organizations",
             json={"name": "Org B", "slug": "org-b-api"},
-            cookies={cookie_name: s_ob.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_ob.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
         )
         assert r_org_b.status_code == 201
         org_b_id = r_org_b.json()["id"]
@@ -327,56 +325,50 @@ def test_api_rbac_scoped_admin_revocation_and_legacy_preservation(tmp_path):
         assert client.post(
             f"/api/v1/organizations/{org_a_id}/members/{member_a_id}/role",
             json={"role_key": "developer"},
-            cookies={cookie_name: s_oa.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
         ).status_code == 200
 
         # Non-member Owner B gets 404 (no existence disclosure) on Org A members
         assert client.get(
             f"/api/v1/organizations/{org_a_id}/members",
-            cookies={cookie_name: s_ob.raw_credential},
+            headers={"Cookie": f"{cookie_name}={s_ob.raw_credential}"},
         ).status_code == 404
 
         # Owner B cannot revoke Member A's sessions via Org B or Org A
         assert client.post(
             f"/api/v1/organizations/{org_b_id}/users/{member_a_id}/sessions/revoke",
-            cookies={cookie_name: s_ob.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_ob.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
         ).status_code == 404
         assert client.post(
             f"/api/v1/organizations/{org_a_id}/users/{member_a_id}/sessions/revoke",
-            cookies={cookie_name: s_ob.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_ob.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_ob.csrf_token},
         ).status_code == 404
 
         # Owner A cannot globally revoke Member A's sessions via org authority (403)
         rev = client.post(
             f"/api/v1/organizations/{org_a_id}/users/{member_a_id}/sessions/revoke",
-            cookies={cookie_name: s_oa.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
         )
         assert rev.status_code == 403
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: s_ma.raw_credential}).status_code == 200
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={s_ma.raw_credential}"}).status_code == 200
 
         # Owner A can revoke Member A's Org A membership without affecting Member A's global session
         mem_rev = client.post(
             f"/api/v1/organizations/{org_a_id}/members/{member_a_id}/revoke",
-            cookies={cookie_name: s_oa.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
         )
         assert mem_rev.status_code == 200
-        assert client.get(f"/api/v1/organizations/{org_a_id}/members", cookies={cookie_name: s_ma.raw_credential}).status_code == 404
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: s_ma.raw_credential}).status_code == 200
+        assert client.get(f"/api/v1/organizations/{org_a_id}/members", headers={"Cookie": f"{cookie_name}={s_ma.raw_credential}"}).status_code == 404
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={s_ma.raw_credential}"}).status_code == 200
 
         # Owner A self-revocation remains functional
         self_rev = client.post(
             f"/api/v1/organizations/{org_a_id}/users/{owner_a_id}/sessions/revoke",
-            cookies={cookie_name: s_oa.raw_credential},
-            headers={"Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
+            headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}", "Origin": "http://localhost:3000", "X-CSRF-Token": s_oa.csrf_token},
         )
         assert self_rev.status_code == 200
         assert self_rev.json()["revoked_count"] == 1
-        assert client.get("/api/v1/auth/me", cookies={cookie_name: s_oa.raw_credential}).status_code == 401
+        assert client.get("/api/v1/auth/me", headers={"Cookie": f"{cookie_name}={s_oa.raw_credential}"}).status_code == 401
 
         # Legacy session-scoped repository access remains intact
         r1 = client.post("/api/v1/repositories", json={"github_url": "https://github.com/example/legacy"}, headers={"X-Session-ID": "11111111-1111-4111-8111-111111111111"})
@@ -402,7 +394,23 @@ def test_migration_012_to_013_sqlite_and_postgres(tmp_path):
             command.upgrade(config, "012_authenticated_sessions")
             command.upgrade(config, "013_authorization_foundation")
             inspector = inspect(engine)
-            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables)
+            assert set(inspector.get_table_names()) - {"alembic_version"} == set(Base.metadata.tables) - {
+                "evidence_artifacts",
+                "evidence_chain_entries",
+                "canonical_findings",
+                "finding_history",
+                "evidence_links",
+                "atlas_nodes",
+                "atlas_edges",
+                "swarm_tasks",
+                "swarm_approvals",
+                "risk_scenarios",
+                "remediation_proposals",
+                "monitoring_enrollments",
+                "monitoring_alerts",
+                "release_gate_decisions",
+                "platform_settings",
+            }
 
             command.downgrade(config, "012_authenticated_sessions")
             assert "authorization_audit_events" not in inspect(engine).get_table_names()

@@ -1,0 +1,26 @@
+{
+  "manifest_version": "1.0.0",
+  "algorithm": "sha256",
+  "packs": {
+    "dpdp_india_v1.json": {
+      "pack_id": "dpdp_india_v1",
+      "version": "1.0.0",
+      "filename": "dpdp_india_v1.json",
+      "sha256": "5718b682d336fd08e8784babf057f299fe1723ba534f62c23488e40a8109c966",
+      "canonical_sha256": "0d3c98e39e435f17bc0be52810d5be31255e45eecb711fe7f0abc2689200ea3b",
+      "byte_size": 33578,
+      "control_count": 19,
+      "signed_at": "2026-12-08T00:00:00Z"
+    },
+    "global_frameworks_v1.json": {
+      "pack_id": "global_frameworks_v1",
+      "version": "1.0.0",
+      "filename": "global_frameworks_v1.json",
+      "sha256": "f64e811b0abbd1902ffc853947614e508850131b65b523c8b2034b21de765e54",
+      "canonical_sha256": "caf80440b7d6c14d81ca936361b00e0d3d3c5d3540c402db748d7a458f20fd66",
+      "byte_size": 54340,
+      "control_count": 41,
+      "signed_at": "2026-12-08T00:00:00Z"
+    }
+  }
+}

@@ -184,6 +184,7 @@ with tempfile.TemporaryDirectory(prefix="securescan-phase013-") as scratch:
         result = pytest.main(sys.argv[2:] or ["backend/tests"], plugins=[inventory])
     from app.core.db import engine
     engine.dispose()
+destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_text(json.dumps(inventory.results, indent=2), encoding="utf-8")
 raise SystemExit(result)
 

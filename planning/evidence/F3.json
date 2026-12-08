@@ -1,0 +1,32 @@
+{
+  "gate": "F3",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "alembic single head",
+      "cmd": ".venv\\Scripts\\python.exe -c \"import subprocess, sys; out = subprocess.check_output([sys.executable, '-m', 'alembic', 'heads'], cwd='backend', text=True); print(out.strip()); sys.exit(0 if out.count('(head)') == 1 else 1)\"",
+      "exit": 0,
+      "passed": true,
+      "secs": 3.9,
+      "output_sha256": "f545c4f9b8d23e4ffda6504dc6bf57df65e4e6b630cb96eca051bd6cc7b4170e",
+      "output_tail": "017_audit1_persistence_tables (head)"
+    },
+    {
+      "name": "frontend build",
+      "cmd": "cd frontend && npm run build",
+      "exit": 0,
+      "passed": true,
+      "secs": 40.4,
+      "output_sha256": "e7cdd33d6302c90aad01ca3e769620001ab148ab2976ce015980118a40bbd561",
+      "output_tail": "\n> securescan-frontend@1.0.0 build\n> tsc && vite build\n\n\u001b[36mvite v6.4.6 \u001b[32mbuilding for production...\u001b[36m\u001b[39m\ntransforming...\n\u001b[32m\u2713\u001b[39m 1668 modules transformed.\nrendering chunks...\ncomputing gzip size...\n\u001b[2mdist/\u001b[22m\u001b[32mindex.html                 \u001b[39m\u001b[1m\u001b[2m  1.62 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip:   0.77 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[35massets/index-RWNfOLK4.css  \u001b[39m\u001b[1m\u001b[2m 55.69 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip:   9.15 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index-BO0-kbsq.js   \u001b[39m\u001b[1m\u001b[2m457.89 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip: 120.38 kB\u001b[22m\n\u001b[32m\u2713 built in 9.81s\u001b[39m"
+    }
+  ],
+  "git": "a6e1230132398f706b50ec0fb1f56b23669441ff",
+  "ts": "2026-12-08T12:02:04+0530",
+  "prev_digest": "2ceb9223aa03c96f6ee2f5b802d0a19637218ef9573b60a1d44dee17aca0df15",
+  "digest": "6cb6318a59216b19b074836fe40234b218ebe36f851e757a226d39171f540429"
+}

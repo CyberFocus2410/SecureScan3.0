@@ -10,6 +10,8 @@ backend/securescan_dev.db
 
 # Temporary artifacts and worktrees
 tmp/
+frontend/test-results/
+frontend/playwright-report/
 temp/
 test_out.json
 *_report.json

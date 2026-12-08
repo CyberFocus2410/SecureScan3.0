@@ -419,28 +419,9 @@ export interface AuthenticatedPrincipalSummary {
   is_active: boolean;
 }
 
-export interface SessionStatus {
-  id: string;
-  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | string;
-  auth_provider: string;
-  issuer: string;
-  rotation_count: number;
-  created_at: string;
-  last_activity_at: string;
-  idle_expires_at: string;
-  absolute_expires_at: string;
-}
-
-export interface OidcLoginResponse {
-  authorization_url: string;
-  state: string;
-}
-
-export interface OidcCallbackResponse {
-  principal: AuthenticatedPrincipalSummary;
-  session: SessionStatus;
-  csrf_token: string;
-}
+export type SessionStatus = import('./openapi.generated').SessionStatusResponse;
+export type OidcLoginResponse = import('./openapi.generated').OidcLoginResponse;
+export type OidcCallbackResponse = import('./openapi.generated').OidcCallbackResponse;
 
 export interface OrganizationSummary {
   id: string;

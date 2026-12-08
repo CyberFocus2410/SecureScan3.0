@@ -1,0 +1,50 @@
+{
+  "gate": "02.6",
+  "ok": true,
+  "commands_ok": true,
+  "baseline_ok": true,
+  "review_ok": true,
+  "review_note": "",
+  "results": [
+    {
+      "name": "frontend typecheck",
+      "cmd": "cd frontend && npx tsc --noEmit",
+      "exit": 0,
+      "passed": true,
+      "secs": 25.4,
+      "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_tail": ""
+    },
+    {
+      "name": "frontend build",
+      "cmd": "cd frontend && npm run build",
+      "exit": 0,
+      "passed": true,
+      "secs": 38.9,
+      "output_sha256": "870cd6fcb909d797e33e09c99f87d45069ba2508aa8b427a69bf1deb6f53cbb9",
+      "output_tail": "\n> securescan-frontend@1.0.0 build\n> tsc && vite build\n\n\u001b[36mvite v6.4.6 \u001b[32mbuilding for production...\u001b[36m\u001b[39m\ntransforming...\n\u001b[32m\u2713\u001b[39m 1649 modules transformed.\nrendering chunks...\ncomputing gzip size...\n\u001b[2mdist/\u001b[22m\u001b[32mindex.html                 \u001b[39m\u001b[1m\u001b[2m  1.62 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip:   0.77 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[35massets/index-BySA8yBu.css  \u001b[39m\u001b[1m\u001b[2m 53.58 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip:   8.85 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index-C2_grCxA.js   \u001b[39m\u001b[1m\u001b[2m397.29 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m \u2502 gzip: 105.69 kB\u001b[22m\n\u001b[32m\u2713 built in 22.37s\u001b[39m"
+    },
+    {
+      "name": "frontend unit",
+      "cmd": "cd frontend && npm test",
+      "exit": 0,
+      "passed": true,
+      "secs": 3.8,
+      "output_sha256": "1d83d859587c82e8b466f5e294c7b37ba14012298d4faf34f5f3d61f921978b5",
+      "output_tail": "\n> securescan-frontend@1.0.0 test\n> tsx tests/phase026-security.test.tsx\n\nPHASE026_FRONTEND_SECURITY_TESTS_PASSED"
+    },
+    {
+      "name": "e2e (playwright)",
+      "cmd": "cd frontend && npx playwright test",
+      "exit": 0,
+      "passed": true,
+      "secs": 52.6,
+      "output_sha256": "dbde9248578d8d15f155635e00295f4c68e7e44b5102ed86b467d858d780f33e",
+      "output_tail": "[WebServer] INFO  [alembic.runtime.migration] Running upgrade 003_add_unified_findings_and_targets -> 004_add_finding_lifecycle_columns, Add finding lifecycle columns for Step 15.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 004_add_finding_lifecycle_columns -> 005_repository_access, Add repository session grants and recover existing audit ownership.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 005_repository_access -> 006_evidence_scope, Scope public registration metadata and label report generations.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 006_evidence_scope -> 007_audit_target_fk, Align audit target references with the ORM and reject orphan data.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 007_audit_target_fk -> 008_evidence_indexes, Create evidence lookup indexes already modeled by the ORM.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 008_evidence_indexes -> 009_sbom_component_scope, Preserve validated component scope and installation depth.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 009_sbom_component_scope -> 010_platform_foundation, Add multi-tenant identity, organization, and project foundation tables.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 010_platform_foundation -> 011_oidc_auth_transactions, Add OIDC authorization transaction persistence table.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 011_oidc_auth_transactions -> 012_authenticated_sessions, Add centralized authenticated sessions and session audit event tables.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 012_authenticated_sessions -> 013_authorization_foundation, Add authorization audit events table for RBAC and role-change tracking.\n[WebServer] INFO  [alembic.runtime.migration] Running upgrade 013_authorization_foundation -> 014_resource_tenant_isolation, Add nullable tenant/project ownership columns and composite FKs to top-level resources.\n[WebServer] INFO:     Started server process [31892]\n[WebServer] INFO:     Waiting for application startup.\n[WebServer] INFO:     Application startup complete.\n[WebServer] INFO:     Uvicorn running on http://127.0.0.1:18000 (Press CTRL+C to quit)"
+    }
+  ],
+  "git": "ac738a62be98e7a4ce465450a24be9326227a645",
+  "ts": "2026-12-06T23:06:10+0530",
+  "prev_digest": "",
+  "digest": "ff89df2509c9ab39bfaaad9b203433e24c9bd534b7a5d1e074f4a6b8328ab4af"
+}

@@ -105,8 +105,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await completeOidcCallback(code, state);
       setPrincipal(res.principal);
-      setSession(res.session);
       setStatus('authenticated');
+      await refreshAuth();
     } catch (err) {
       clearAuthState();
       setStatus('error');

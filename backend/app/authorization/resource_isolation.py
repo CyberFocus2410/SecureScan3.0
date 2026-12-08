@@ -199,7 +199,7 @@ def authorize_repository_access(
     """Authorize access to a repository (tenant RBAC if owned; legacy session capability if historical)."""
     repo = db.query(RepositoryModel).filter(RepositoryModel.id == repo_id).first()
     if repo is None:
-        raise HTTPException(status_code=404, detail="Repository not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
 
     if repo.organization_id is not None or repo.project_id is not None:
         _enforce_tenant_resource(
@@ -215,7 +215,7 @@ def authorize_repository_access(
 
     # Historical / unassigned resource: never accessible to authenticated tenant-only calls or public
     if principal is not None:
-        raise HTTPException(status_code=404, detail="Repository not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     if not session_id or not db.get(RepositoryAccessModel, (repo.id, session_id)):
         raise UnauthorizedSessionError("Unauthorized session access to repository.")
     return repo
@@ -232,7 +232,7 @@ def authorize_target_access(
     """Authorize access to a target (tenant RBAC if owned; legacy session capability if historical)."""
     target = db.query(TargetModel).filter(TargetModel.id == target_id).first()
     if target is None:
-        raise HTTPException(status_code=404, detail="Target not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
 
     if target.organization_id is not None or target.project_id is not None:
         _enforce_tenant_resource(
@@ -247,7 +247,7 @@ def authorize_target_access(
         return target
 
     if principal is not None:
-        raise HTTPException(status_code=404, detail="Target not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     if not session_id or target.session_id != session_id:
         raise UnauthorizedSessionError("Unauthorized session access to target.")
     return target
@@ -264,17 +264,17 @@ def authorize_audit_access(
     """Authorize access to an audit and validate parent-child tenant consistency."""
     audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
 
     if audit.organization_id is not None or audit.project_id is not None:
         # Validate parent repository/target tenant consistency
         repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
         if repo is None or (repo.organization_id != audit.organization_id or repo.project_id != audit.project_id):
-            raise HTTPException(status_code=404, detail="Audit not found.")
+            raise HTTPException(status_code=404, detail="Resource not found.")
         if audit.target_id:
             target = db.query(TargetModel).filter(TargetModel.id == audit.target_id).first()
             if target is None or (target.organization_id != audit.organization_id or target.project_id != audit.project_id):
-                raise HTTPException(status_code=404, detail="Audit not found.")
+                raise HTTPException(status_code=404, detail="Resource not found.")
 
         _enforce_tenant_resource(
             db,
@@ -288,16 +288,16 @@ def authorize_audit_access(
         return audit
 
     if principal is not None:
-        raise HTTPException(status_code=404, detail="Audit not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     # Ownership consistency invariant: a legacy audit linked to a tenant-owned repository or target
     # MUST NOT receive legacy authorization.
     repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
     if repo is not None and (repo.organization_id is not None or repo.project_id is not None):
-        raise HTTPException(status_code=404, detail="Audit not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     if audit.target_id:
         target = db.query(TargetModel).filter(TargetModel.id == audit.target_id).first()
         if target is not None and (target.organization_id is not None or target.project_id is not None):
-            raise HTTPException(status_code=404, detail="Audit not found.")
+            raise HTTPException(status_code=404, detail="Resource not found.")
     if not session_id or audit.session_id != session_id:
         raise UnauthorizedSessionError("Audit belongs to another session. Access denied.")
     return audit
@@ -314,7 +314,7 @@ def authorize_finding_access(
     """Authorize access to a finding via its owning audit."""
     finding = db.query(FindingModel).filter(FindingModel.id == finding_id).first()
     if finding is None:
-        raise HTTPException(status_code=404, detail="Finding not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     audit = authorize_audit_access(
         db,
         audit_id=finding.audit_id,
@@ -336,7 +336,7 @@ def authorize_report_access(
     """Authorize access to a report artifact via its owning audit."""
     report = db.query(ReportArtifactModel).filter(ReportArtifactModel.id == report_id).first()
     if report is None:
-        raise HTTPException(status_code=404, detail="Report not found.")
+        raise HTTPException(status_code=404, detail="Resource not found.")
     audit = authorize_audit_access(
         db,
         audit_id=report.audit_id,
@@ -419,12 +419,14 @@ def claim_legacy_repository(
     try:
         repo = _lock_resource_row(db, RepositoryModel, repository_id)
         if repo is None:
-            raise ResourceIsolationError("Repository not found.", status_code=404)
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         if repo.organization_id is not None or repo.project_id is not None:
-            raise ResourceIsolationError("Repository has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            if repo.organization_id == organization_id and repo.project_id == project_id:
+                raise ResourceIsolationError("Resource has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         grant = db.get(RepositoryAccessModel, (repo.id, legacy_session_id.strip()))
         if grant is None:
-            raise ResourceIsolationError("Legacy ownership proof failed.", status_code=403, reason_code="LEGACY_PROOF_INVALID")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
 
         claimed_rows = (
             db.query(RepositoryModel)
@@ -529,11 +531,13 @@ def claim_legacy_target(
     try:
         target = _lock_resource_row(db, TargetModel, target_id)
         if target is None:
-            raise ResourceIsolationError("Target not found.", status_code=404)
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         if target.organization_id is not None or target.project_id is not None:
-            raise ResourceIsolationError("Target has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            if target.organization_id == organization_id and target.project_id == project_id:
+                raise ResourceIsolationError("Resource has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         if target.session_id != legacy_session_id.strip():
-            raise ResourceIsolationError("Legacy ownership proof failed.", status_code=403, reason_code="LEGACY_PROOF_INVALID")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
 
         claimed_rows = (
             db.query(TargetModel)
@@ -636,11 +640,13 @@ def claim_legacy_audit(
     try:
         audit = _lock_resource_row(db, AuditModel, audit_id)
         if audit is None:
-            raise ResourceIsolationError("Audit not found.", status_code=404)
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         if audit.organization_id is not None or audit.project_id is not None:
-            raise ResourceIsolationError("Audit has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            if audit.organization_id == organization_id and audit.project_id == project_id:
+                raise ResourceIsolationError("Resource has already been claimed.", status_code=409, reason_code="ALREADY_CLAIMED")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
         if audit.session_id != legacy_session_id.strip():
-            raise ResourceIsolationError("Legacy ownership proof failed.", status_code=403, reason_code="LEGACY_PROOF_INVALID")
+            raise ResourceIsolationError("Resource not found.", status_code=404)
 
         repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first()
         if repo is None:
