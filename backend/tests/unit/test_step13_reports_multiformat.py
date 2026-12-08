@@ -121,23 +121,26 @@ def test_sarif_export_structure_and_schema(seeded_audit_db):
 
 
 def test_markdown_export_headers_and_caveat(seeded_audit_db):
-    """Validates Developer Markdown export headers, disclaimer, priority table, and DPDP caveat."""
+    """Validates Developer Markdown export headers, disclaimer, dynamic priority table, and DPDP caveat."""
     audit_id = seeded_audit_db["audit_id"]
     db = seeded_audit_db["db"]
 
     md = generate_markdown_report(audit_id=audit_id, db=db)
 
-    # 1. Mandatory running disclaimer notice
+    # 1. SecureScan 3.0 header and mandatory running disclaimer notice
+    assert "# SecureScan 3.0 — Security & DPDP Readiness Audit Report" in md
+    assert f"`{audit_id}`" in md
     assert "Developer-assistance report — not a security certificate or legal opinion." in md
 
-    # 2. Priority table with P0 count
+    # 2. Priority table with real P0 count (2 CRITICAL findings in seeded_audit_db)
     assert "Findings Breakdown by Priority" in md
-    assert "| **P0** | Critical |" in md
+    assert "| **P0** | Critical | Confirmed exploitability / immediate danger | 2 |" in md
 
-    # 3. Mandatory DPDP penalty caveat
+    # 3. Mandatory DPDP penalty caveat and penalty categories
     assert "Potential legal category; applicability and liability not determined." in md
+    assert "Linked Statutory Penalty Categories (Section 33)" in md
 
-    # 4. Appendix with pinned tools
+    # 4. Appendix with pinned tools section
     assert "Appendix: Pinned Tool Inventory" in md
 
 
@@ -159,7 +162,7 @@ def test_api_report_endpoints(seeded_audit_db):
     res_md = client.get(f"/api/v1/audits/{audit_id}/markdown", headers=headers)
     assert res_md.status_code == 200
     assert "text/markdown" in res_md.headers["content-type"]
-    assert "SecureScan 2.0" in res_md.text
+    assert "SecureScan 3.0" in res_md.text
 
     # 3. Fix-Pack JSON Endpoint
     res_fix = client.get(f"/api/v1/audits/{audit_id}/fix-pack", headers=headers)

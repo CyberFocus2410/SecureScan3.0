@@ -74,10 +74,13 @@ def collect_audit_report_data(audit_id: str, db: Session) -> dict[str, Any]:
                 "provenance": ev.provenance
             }
 
+        sev_upper = (f.severity or "INFO").upper()
+        priority_map = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2", "LOW": "P3", "INFO": "P3"}
         findings_data.append({
             "id": f.id,
             "fingerprint": f.fingerprint,
             "rule_id": f.rule_id,
+            "priority": priority_map.get(sev_upper, "P2"),
             "scanner_name": f.scanner_name if f.scanner_name in ScannerName._value2member_map_ else None,
             "scanner_version": known_version(f.scanner_version),
             "evidence_classification": classify_finding(f, ev, audit, reconciliation),
