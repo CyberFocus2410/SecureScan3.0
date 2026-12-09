@@ -384,7 +384,14 @@ export const SecurityPage: React.FC = () => {
               Top Priority Fixes
             </h2>
             <div className="space-y-2.5">
-              {findings.slice(0, 5).map((f) => (
+              {findings
+                .filter((f) => !String(f.title || '').startsWith('PASS:'))
+                .sort((a, b) => {
+                  const rank: Record<string, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
+                  return (rank[a.priority || 'P3'] ?? 3) - (rank[b.priority || 'P3'] ?? 3);
+                })
+                .slice(0, 5)
+                .map((f) => (
                 <Link
                   key={f.id}
                   to={`/findings/${f.id}`}
