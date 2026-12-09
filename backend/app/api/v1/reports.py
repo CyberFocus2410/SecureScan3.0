@@ -203,11 +203,19 @@ def get_fix_pack_export(
             "id": f.id,
             "rule_id": f.rule_id,
             "title": f.title,
+            "description": getattr(f, "description", None),
+            "severity": getattr(f, "severity", None),
+            "priority": getattr(f, "priority", None),
+            "confidence": getattr(f, "confidence", None),
+            "scanner_name": getattr(f, "scanner_name", None),
+            "cwe_ids": getattr(f, "cwe_ids", None),
+            "owasp_refs": getattr(f, "owasp_refs", None),
             "file_path": f.file_path,
             "start_line": f.start_line,
             "snippet": getattr(f, "redacted_snippet", None),
             "how_to_fix": getattr(f, "how_to_fix", None),
             "technical_fix": getattr(f, "technical_fix", None),
+            "validation_steps": getattr(f, "validation_steps", None),
         }
         for f in audit.findings
     ]

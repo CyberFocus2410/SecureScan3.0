@@ -117,6 +117,49 @@ def test_fix_pack_generator(tmp_path):
     assert "pass-api-inventory-accurate" not in md
 
 
+def test_fix_pack_real_auto_patch_and_no_fake_diff():
+    """Verifies priority sorting, real deterministic diffs, and no fabricated diffs when manual review is needed."""
+    findings = [
+        {
+            "id": "f-low",
+            "rule_id": "api-bola",
+            "title": "Missing BOLA guard",
+            "severity": "LOW",
+            "priority": "P3",
+            "file_path": "backend/app/api/v1/items.py",
+            "start_line": 42,
+            "snippet": "return db.query(Item).get(item_id)",
+            "technical_fix": "Verify tenant ownership before returning item.",
+        },
+        {
+            "id": "f-crit",
+            "rule_id": "sec-sast-weak-crypto-hash",
+            "title": "Weak Hash MD5",
+            "severity": "CRITICAL",
+            "priority": "P0",
+            "file_path": "backend/app/utils/hash.py",
+            "start_line": 12,
+            "snippet": "digest = hashlib.md5(payload).hexdigest()",
+            "technical_fix": "Use SHA-256 instead of MD5.",
+        },
+    ]
+
+    pack = FixPackGenerator.generate_scan_fix_pack("scan-real", "org/repo", findings)
+    assert pack.total_fixes == 2
+    # P0 / CRITICAL must come first
+    assert pack.artifacts[0].finding_id == "f-crit"
+    assert pack.artifacts[0].patch_kind == "auto_patch"
+    assert "-digest = hashlib.md5(payload).hexdigest()" in pack.artifacts[0].suggested_diff
+    assert "+digest = hashlib.sha256(payload).hexdigest()" in pack.artifacts[0].suggested_diff
+
+    # Guided remediation must NOT fabricate a fake diff
+    assert pack.artifacts[1].finding_id == "f-low"
+    assert pack.artifacts[1].patch_kind == "guided_remediation"
+    assert pack.artifacts[1].suggested_diff == ""
+    assert "# Flagged at" not in pack.to_markdown()
+    assert "Flagged Snippet (Redacted):" in pack.to_markdown()
+
+
 def test_github_draft_pr_service():
     """Verifies that Fix PR creation targets clean feature branches and opens draft PRs."""
     mock_gh = MagicMock()

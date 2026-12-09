@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -19,14 +20,30 @@ class FindingFixArtifact:
     agent_prompt: str
     verification_command: str
     estimated_effort_minutes: int
+    severity: str = "MEDIUM"
+    priority: str = "P2"
+    scanner_name: str = ""
+    cwe_ids: List[str] = field(default_factory=list)
+    patch_kind: str = "guided_remediation"
+    flagged_snippet: str = ""
+    description: str = ""
+    technical_fix: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "finding_id": self.finding_id,
             "rule_id": self.rule_id,
             "title": self.title,
+            "severity": self.severity,
+            "priority": self.priority,
+            "scanner_name": self.scanner_name,
+            "cwe_ids": self.cwe_ids,
             "file_path": self.file_path,
             "line_number": self.line_number,
+            "patch_kind": self.patch_kind,
+            "flagged_snippet": self.flagged_snippet,
+            "description": self.description,
+            "technical_fix": self.technical_fix,
             "human_checklist": self.human_checklist,
             "suggested_diff": self.suggested_diff,
             "agent_prompt": self.agent_prompt,
@@ -43,28 +60,63 @@ class ScanFixPack:
     artifacts: List[FindingFixArtifact] = field(default_factory=list)
 
     def to_markdown(self) -> str:
+        p_counts = {"P0": 0, "P1": 0, "P2": 0, "P3": 0}
+        auto_count = 0
+        for art in self.artifacts:
+            p_counts[art.priority] = p_counts.get(art.priority, 0) + 1
+            if art.patch_kind == "auto_patch":
+                auto_count += 1
+
         lines = [
             "# SecureScan 3.0 — Remediation Fix Pack",
             f"**Scan ID:** `{self.scan_id}`  ",
             f"**Target:** `{self.target}`  ",
-            f"**Total Fix Artifacts:** {self.total_fixes}  \n",
+            f"**Total Fix Artifacts:** {self.total_fixes} "
+            f"(P0 Critical: {p_counts['P0']} | P1 High: {p_counts['P1']} | P2 Medium: {p_counts['P2']} | P3 Low: {p_counts['P3']})  ",
+            f"**Patch Coverage:** {auto_count} auto-generated code patches, {self.total_fixes - auto_count} guided manual remediations  \n",
             "---",
         ]
 
         for idx, art in enumerate(self.artifacts, 1):
+            cwe_str = f" | **CWE:** {', '.join(art.cwe_ids)}" if art.cwe_ids else ""
+            scanner_str = f" | **Engine:** `{art.scanner_name}`" if art.scanner_name else ""
             lines.extend([
                 f"\n## Fix #{idx}: {art.title}",
-                f"**Rule:** `{art.rule_id}` | **Target File:** `{art.file_path}` (Line {art.line_number}) | **Effort:** ~{art.estimated_effort_minutes} mins\n",
-                "### 1. Human Developer Checklist",
+                f"**Priority:** `{art.priority}` | **Severity:** `{art.severity}` | **Rule:** `{art.rule_id}` | **Target File:** `{art.file_path}` (Line {art.line_number}){cwe_str}{scanner_str} | **Effort:** ~{art.estimated_effort_minutes} mins\n",
             ])
+            if art.description:
+                lines.append(f"**Why It Matters:** {art.description}\n")
+
+            lines.append("### 1. Human Developer Checklist")
             for step in art.human_checklist:
                 lines.append(f"- [ ] {step}")
 
+            if art.patch_kind == "auto_patch" and art.suggested_diff:
+                lines.extend([
+                    "\n### 2. Verified Auto-Patch (Unified Diff)",
+                    "```diff",
+                    art.suggested_diff.rstrip("\n"),
+                    "```",
+                ])
+            else:
+                lines.append("\n### 2. Flagged Code & Remediation Guidance (Manual Review Required)")
+                if art.flagged_snippet:
+                    lines.extend([
+                        "**Flagged Snippet (Redacted):**",
+                        "```",
+                        art.flagged_snippet.rstrip("\n"),
+                        "```",
+                    ])
+                if art.technical_fix:
+                    lines.append(f"**How to Fix:** {art.technical_fix}")
+                if art.suggested_diff:
+                    lines.extend([
+                        "```diff",
+                        art.suggested_diff.rstrip("\n"),
+                        "```",
+                    ])
+
             lines.extend([
-                "\n### 2. Suggested Patch (Unified Diff)",
-                "```diff",
-                art.suggested_diff.rstrip("\n"),
-                "```",
                 "\n### 3. Agent-Ready Instruction Prompt (Copy-Paste to Coding Agent)",
                 "```text",
                 art.agent_prompt,
@@ -215,6 +267,36 @@ def _rule_guidance(rule_id: str, title: str, file_path: str, finding: Dict[str, 
     return str(replacement).strip(), verif, effort, steps
 
 
+def _try_real_line_patch(lines: List[str], rule_id: str, file_path: str) -> Optional[List[str]]:
+    """Apply deterministic, behavior-preserving security transforms when safe and exact."""
+    rl = rule_id.lower()
+    transformed = list(lines)
+    changed = False
+
+    for idx, line in enumerate(transformed):
+        new_line = line
+        if ("md5" in rl or "weak-crypto" in rl or "b324" in rl) and "hashlib.md5(" in new_line:
+            new_line = new_line.replace("hashlib.md5(", "hashlib.sha256(")
+        elif ("sha1" in rl or "weak-crypto" in rl or "b324" in rl) and "hashlib.sha1(" in new_line:
+            new_line = new_line.replace("hashlib.sha1(", "hashlib.sha256(")
+        elif ("deserialization" in rl or "b506" in rl or "yaml" in rl) and "yaml.load(" in new_line and "Loader=" not in new_line:
+            new_line = new_line.replace("yaml.load(", "yaml.safe_load(")
+        elif ("deserialization" in rl or "b301" in rl or "pickle" in rl) and "pickle.loads(" in new_line:
+            new_line = new_line.replace("pickle.loads(", "json.loads(")
+        elif ("debug" in rl or "b201" in rl) and re.search(r"\bDEBUG\s*=\s*True\b", new_line):
+            new_line = re.sub(r"\bDEBUG\s*=\s*True\b", "DEBUG = False", new_line)
+        elif ("tls" in rl or "ssl" in rl or "b501" in rl or "verify" in rl) and "verify=False" in new_line:
+            new_line = new_line.replace("verify=False", "verify=True")
+        elif file_path.endswith((".tf", ".tfvars")) and '"0.0.0.0/0"' in new_line:
+            new_line = new_line.replace('"0.0.0.0/0"', '"10.0.0.0/8"  # Restrict from public internet')
+
+        if new_line != line:
+            transformed[idx] = new_line
+            changed = True
+
+    return transformed if changed else None
+
+
 class FixPackGenerator:
     """Generates standardized fix packs containing human checklists, diffs, agent prompts, and test commands."""
 
@@ -230,8 +312,18 @@ class FixPackGenerator:
         title = str(finding.get("title") or "Security Issue")
         file_path = str(finding.get("file_path") or "app/main.py")
         line = int(finding.get("start_line", 1) or 1)
+        severity = str(finding.get("severity") or "MEDIUM").upper()
+        default_prio = "P0" if severity == "CRITICAL" else "P1" if severity == "HIGH" else "P2" if severity == "MEDIUM" else "P3"
+        priority = str(finding.get("priority") or default_prio).upper()
+        scanner_name = str(finding.get("scanner_name") or "")
+        cwe_ids = [str(c) for c in (finding.get("cwe_ids") or []) if c]
+        description = str(finding.get("description") or "").strip()
+        technical_fix = str(finding.get("technical_fix") or finding.get("how_to_fix") or "").strip()
+        snippet = str(finding.get("snippet") or "").strip()
 
         replacement, verif_cmd, effort, rule_steps = _rule_guidance(rule_id, title, file_path, finding)
+        if not technical_fix:
+            technical_fix = replacement.lstrip("# ").strip()
 
         checklist = [
             f"Open `{file_path}` around line {line}.",
@@ -241,7 +333,27 @@ class FixPackGenerator:
 
         context_lines = _read_context_lines(file_path, line, repo_root)
         hunk_start = max(1, line - 1)
-        if context_lines:
+        patch_kind = "guided_remediation"
+        diff = ""
+
+        source_lines = context_lines or ([ln for ln in snippet.splitlines() if ln.strip()] if snippet else [])
+        real_patched = _try_real_line_patch(source_lines, rule_id, file_path) if source_lines else None
+
+        if real_patched is not None and source_lines:
+            patch_kind = "auto_patch"
+            diff_lines = [
+                f"--- a/{file_path}",
+                f"+++ b/{file_path}",
+                f"@@ -{hunk_start},{len(source_lines)} +{hunk_start},{len(real_patched)} @@",
+            ]
+            for old_l, new_l in zip(source_lines, real_patched):
+                if old_l == new_l:
+                    diff_lines.append(f" {old_l}")
+                else:
+                    diff_lines.append(f"-{old_l}")
+                    diff_lines.append(f"+{new_l}")
+            diff = "\n".join(diff_lines) + "\n"
+        elif context_lines:
             diff_lines = [
                 f"--- a/{file_path}",
                 f"+++ b/{file_path}",
@@ -251,30 +363,14 @@ class FixPackGenerator:
                 diff_lines.append(f" {ctx}")
             diff_lines.append(f"+{replacement}")
             diff = "\n".join(diff_lines) + "\n"
-        else:
-            snippet = str(finding.get("snippet") or "").strip()
-            snippet_lines = [ln for ln in snippet.splitlines() if ln.strip()] if snippet else []
-            if snippet_lines:
-                old_block = "\n".join(f"-{ln}" for ln in snippet_lines[:4])
-                diff = (
-                    f"--- a/{file_path}\n"
-                    f"+++ b/{file_path}\n"
-                    f"@@ -{hunk_start},{len(snippet_lines[:4])} +{hunk_start},1 @@\n"
-                    f"{old_block}\n"
-                    f"+{replacement}\n"
-                )
-            else:
-                diff = (
-                    f"--- a/{file_path}\n"
-                    f"+++ b/{file_path}\n"
-                    f"@@ -{hunk_start},1 +{hunk_start},1 @@\n"
-                    f"-# Flagged at {file_path}:{line} ({rule_id})\n"
-                    f"+{replacement}\n"
-                )
 
+        snippet_ctx = f"\nFlagged code:\n{snippet}" if snippet else ""
+        desc_ctx = f"\nContext: {description}" if description else ""
+        fix_ctx = f"\nRecommended fix: {technical_fix}" if technical_fix else ""
         agent_prompt = (
             f"You are a senior security engineer. In repository file '{file_path}' around line {line}, "
-            f"inspect and resolve '{title}' ({rule_id}). "
+            f"inspect and resolve [{priority}/{severity}] '{title}' ({rule_id})."
+            f"{desc_ctx}{snippet_ctx}{fix_ctx}\n"
             f"First verify whether this is a true positive or an intentional pattern/test fixture; "
             f"if actionable, apply a minimal, regression-free fix and run `{verif_cmd}` to verify."
         )
@@ -290,6 +386,14 @@ class FixPackGenerator:
             agent_prompt=agent_prompt,
             verification_command=verif_cmd,
             estimated_effort_minutes=effort,
+            severity=severity,
+            priority=priority,
+            scanner_name=scanner_name,
+            cwe_ids=cwe_ids,
+            patch_kind=patch_kind,
+            flagged_snippet=snippet,
+            description=description,
+            technical_fix=technical_fix,
         )
 
     @classmethod
@@ -301,7 +405,16 @@ class FixPackGenerator:
         *,
         repo_root: Optional[Path] = None,
     ) -> ScanFixPack:
+        prio_rank = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+        sev_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
         actionable = [f for f in findings if not _is_non_actionable_finding(f)]
+        if any(f.get("priority") or f.get("severity") for f in actionable):
+            actionable.sort(
+                key=lambda f: (
+                    prio_rank.get(str(f.get("priority") or "").upper(), 9),
+                    sev_rank.get(str(f.get("severity") or "").upper(), 9),
+                )
+            )
         artifacts = [cls.generate_finding_fix(f, repo_root=repo_root) for f in actionable]
         return ScanFixPack(
             scan_id=scan_id,

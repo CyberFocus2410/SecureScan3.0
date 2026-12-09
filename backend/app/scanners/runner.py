@@ -71,16 +71,24 @@ def is_docker_sandbox_active() -> bool:
         return False
 
 
-@lru_cache(maxsize=32)
+_TOOL_IMAGE_CACHE: set[tuple[str, str, str]] = set()
+
+
 def _check_tool_in_image(binary: str, image: str, tool_name: str) -> bool:
+    key = (binary, image, tool_name)
+    if key in _TOOL_IMAGE_CACHE:
+        return True
     try:
         res = subprocess.run(
             [binary, "run", "--rm", "--entrypoint", "which", image, tool_name],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=5,
+            timeout=15,
         )
-        return res.returncode == 0
+        if res.returncode == 0:
+            _TOOL_IMAGE_CACHE.add(key)
+            return True
+        return False
     except Exception:
         return False
 
