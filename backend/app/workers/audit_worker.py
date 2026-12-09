@@ -48,6 +48,7 @@ from app.scanners.iac_config import IacConfigScanner
 from app.scanners.database_static import DatabaseStaticScanner
 from app.scanners.api_security import ApiSecurityScanner
 from app.scanners.ai_security import AiSecurityScanner
+from app.scanners.extended_tools import get_extended_dast_adapters, get_extended_static_adapters
 from app.services.sbom import inspect_dependency_inventory, persist_sbom_components
 from app.services.normalization import normalize_and_persist_scan_results
 from app.services.security_controls import evaluate_security_controls
@@ -281,7 +282,8 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             IacConfigScanner(),
             DatabaseStaticScanner(),
             ApiSecurityScanner(),
-            AiSecurityScanner()
+            AiSecurityScanner(),
+            *get_extended_static_adapters(),
         ]
 
         scanner_results = []
@@ -448,49 +450,83 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         status="COMPLETED",
                         duration_ms=int(dast_res.duration_seconds * 1000),
                         findings_count=len(dast_res.findings),
+                        provenance={
+                            "engine": "dast_zap",
+                            "fallback": False,
+                            "external_status": "COMPLETED",
+                            "exit_code": 0,
+                            "validation": "RECORDED_EXECUTION",
+                        },
                     ))
                     db.commit()
                     _record_component(db, audit_id, "dynamic", "COMPLETED", target_url=target_url)
 
-                    # Complementary Strix-inspired HTTP probe & Nuclei template scan
+                    # Complementary live-web scanners (Strix httpx + nuclei + katana + testssl.sh) run concurrently
                     from app.scanners.httpx_probe import HttpxProbeAdapter
                     from app.scanners.nuclei import NucleiAdapter
+                    dast_adapters = [HttpxProbeAdapter(), NucleiAdapter(), *get_extended_dast_adapters()]
                     sub_counts: dict[str, int] = {}
-                    for dast_cls, dast_name in ((HttpxProbeAdapter, "httpx_probe"), (NucleiAdapter, "nuclei")):
-                        inst = dast_cls()
-                        res = inst.execute(target_dir, {"target_url": target_url})
-                        sub_counts[dast_name] = len(res.raw_findings)
-                        for rf in res.raw_findings:
-                            db.add(FindingModel(
+
+                    def _run_dast_tool(inst):
+                        t_name = getattr(inst, "tool_name", None) or (
+                            "httpx_probe" if isinstance(inst, HttpxProbeAdapter) else "nuclei"
+                        )
+                        try:
+                            r = inst.execute(target_dir, {"target_url": target_url})
+                        except Exception as d_exc:
+                            r = ScannerExecutionResult(
+                                inst.metadata().name,
+                                getattr(inst, "VERSION", "unknown"),
+                                "FAILED",
+                                0,
+                                error_code=type(d_exc).__name__,
+                                error_message=str(d_exc)[:200],
+                                source_tool=t_name,
+                                fallback=False,
+                            )
+                        return t_name, r
+
+                    with ThreadPoolExecutor(max_workers=4) as dast_pool:
+                        for dast_name, res in dast_pool.map(_run_dast_tool, dast_adapters):
+                            sub_counts[dast_name] = len(res.raw_findings)
+                            for rf in res.raw_findings:
+                                db.add(FindingModel(
+                                    id=str(uuid4()),
+                                    audit_id=audit_id,
+                                    fingerprint=str(getattr(rf, "fingerprint", None) or uuid4().hex[:16]),
+                                    scanner_name=dast_name,
+                                    scanner_version=res.version,
+                                    rule_id=rf.rule_id,
+                                    category=rf.category,
+                                    severity=rf.severity.value if hasattr(rf.severity, "value") else str(rf.severity),
+                                    confidence=rf.confidence.value if hasattr(rf.confidence, "value") else str(rf.confidence),
+                                    title=rf.title[:255],
+                                    description=rf.description,
+                                    file_path=rf.file_path[:1024],
+                                    start_line=rf.start_line,
+                                    end_line=rf.end_line,
+                                    redacted_snippet=rf.raw_snippet,
+                                    technical_fix=rf.technical_fix,
+                                ))
+                            db.add(ScannerRunModel(
                                 id=str(uuid4()),
                                 audit_id=audit_id,
-                                fingerprint=str(getattr(rf, "fingerprint", None) or uuid4().hex[:16]),
-                                scanner_name=dast_name,
-                                scanner_version=res.version,
-                                rule_id=rf.rule_id,
-                                category=rf.category,
-                                severity=rf.severity.value if hasattr(rf.severity, "value") else str(rf.severity),
-                                confidence=rf.confidence.value if hasattr(rf.confidence, "value") else str(rf.confidence),
-                                title=rf.title[:255],
-                                description=rf.description,
-                                file_path=rf.file_path[:1024],
-                                start_line=rf.start_line,
-                                end_line=rf.end_line,
-                                redacted_snippet=rf.raw_snippet,
-                                technical_fix=rf.technical_fix,
+                                scanner=dast_name,
+                                version=res.version,
+                                status=res.status,
+                                duration_ms=res.duration_ms,
+                                findings_count=len(res.raw_findings),
+                                error_code=res.error_code,
+                                provenance={
+                                    "engine": dast_name,
+                                    "fallback": res.fallback,
+                                    "external_status": res.external_status,
+                                    "exit_code": res.exit_code,
+                                    "validation": "RECORDED_EXECUTION" if res.status == "COMPLETED" else "NOT_VERIFIED",
+                                },
                             ))
-                        db.add(ScannerRunModel(
-                            id=str(uuid4()),
-                            audit_id=audit_id,
-                            scanner=dast_name,
-                            version=res.version,
-                            status=res.status,
-                            duration_ms=res.duration_ms,
-                            findings_count=len(res.raw_findings),
-                            error_code=res.error_code,
-                        ))
-                        db.commit()
-                        log_audit_event(db, audit_id, "DAST", res.status, f"{dast_name}: {res.status} ({len(res.raw_findings)} findings)")
+                            db.commit()
+                            log_audit_event(db, audit_id, "DAST", res.status, f"{dast_name}: {res.status} ({len(res.raw_findings)} findings)")
                     dast_summary = {
                         "executed": True,
                         "target_url": target_url,

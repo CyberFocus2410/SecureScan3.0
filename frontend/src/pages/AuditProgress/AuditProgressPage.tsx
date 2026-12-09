@@ -31,11 +31,29 @@ const ENGINE_DISPLAY_NAMES: Record<string, string> = {
   dast_zap: 'OWASP ZAP DAST Scanner',
   httpx_probe: 'HTTPX Security Header Probe',
   nuclei: 'Nuclei Template Scanner',
+  katana: 'Katana JS/Web Endpoint Crawler',
+  testssl: 'testssl.sh TLS/Cipher Suite Auditor',
+  trivy: 'Trivy Vulnerability & Misconfig Scanner',
+  syft: 'Syft CycloneDX SBOM Engine',
+  grype: 'Grype CVE Vulnerability Matcher',
+  hadolint: 'Hadolint Dockerfile Analyzer',
+  zizmor: 'Zizmor GitHub Actions Security',
+  actionlint: 'Actionlint CI/CD Workflow Validator',
+  checkov: 'Checkov IaC Policy Scanner',
+  kubescape: 'Kubescape Kubernetes Security',
+  'kube-linter': 'KubeLinter Manifest Auditor',
+  gosec: 'Gosec Go AST Security Scanner',
+  'pip-audit': 'pip-audit Python Dependency Scanner',
+  sqlfluff: 'SQLFluff SQL Security Linter',
   database_runtime: 'Runtime Database Assurance',
 };
 
 function formatEngineName(run: ScannerRun): string {
-  const raw = (run.evidence_classification?.engine || run.scanner || '').trim();
+  const scannerKey = (run.scanner || '').trim().toLowerCase();
+  const raw = (ENGINE_DISPLAY_NAMES[scannerKey]
+    ? run.scanner
+    : run.evidence_classification?.engine || run.scanner || ''
+  ).trim();
   const key = raw.toLowerCase();
   if (ENGINE_DISPLAY_NAMES[key]) return ENGINE_DISPLAY_NAMES[key];
   if (raw) return raw.replace(/_/g, ' ');

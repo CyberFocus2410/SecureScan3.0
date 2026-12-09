@@ -4,8 +4,13 @@ from app.core.domain_enums import ScannerName, Confidence
 UNKNOWN = frozenset({"", "unknown", "unverified", "unversioned", "none"})
 NPM_INPUT_VALIDATION = "npm-input-validation-v2"
 NPM_SCOPE_RECONCILIATION = "npm-scope-reconciliation-v2"
-INTERNAL_ENGINES = frozenset({"custom", "iac_config", "db_static", "api_security", "ai_security",
-                              "builtin_git_history", "builtin_secret_patterns", "builtin_trufflehog_fallback"})
+INTERNAL_ENGINES = frozenset({
+    "custom", "iac_config", "db_static", "api_security", "ai_security",
+    "builtin_git_history", "builtin_secret_patterns", "builtin_trufflehog_fallback",
+    "trivy", "syft", "grype", "hadolint", "zizmor", "actionlint",
+    "checkov", "kubescape", "kube-linter", "gosec", "pip-audit", "sqlfluff",
+    "katana", "testssl", "httpx_probe", "nuclei", "dast_zap",
+})
 
 
 def known_version(version):
