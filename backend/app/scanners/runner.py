@@ -109,7 +109,9 @@ def sandbox_tool_available(tool_name: str) -> bool:
 def execute_sandboxed_command(
     cmd: list[str],
     worktree_dir: Path,
-    timeout_seconds: int | None = None
+    timeout_seconds: int | None = None,
+    *,
+    allow_network: bool = False,
 ) -> Tuple[int, str, str, int]:
     """
     Execute scanner command through active sandbox engine (Docker, Bubblewrap, or SubprocessDev).
@@ -118,4 +120,11 @@ def execute_sandboxed_command(
     """
     require_static_execution()
     engine = get_sandbox_engine()
+    if allow_network and engine.name == "docker":
+        return engine.execute(
+            cmd,
+            worktree_dir,
+            timeout_seconds=timeout_seconds,
+            limits_override={"network": "bridge"},
+        )
     return engine.execute(cmd, worktree_dir, timeout_seconds=timeout_seconds)
