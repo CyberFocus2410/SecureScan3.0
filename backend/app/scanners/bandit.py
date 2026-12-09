@@ -26,7 +26,7 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command
+from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 
@@ -67,23 +67,35 @@ class BanditAdapter(CybersecurityEngineAdapter):
         return None
 
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
-        cmd_prefix = self._resolve_bandit_cmd()
-        has_cli = cmd_prefix is not None
+        in_docker = is_docker_sandbox_active() and sandbox_tool_available("bandit")
+        cmd_prefix = None if in_docker else self._resolve_bandit_cmd()
+        has_cli = in_docker or cmd_prefix is not None
         report_file = context.get("report_file") or (worktree_dir / "bandit_report.json")
 
         if has_cli:
-            if report_file.exists() or report_file.is_symlink():
+            if not in_docker and (report_file.exists() or report_file.is_symlink()):
                 return ScannerExecutionResult(
                     ScannerName.BANDIT, "unknown", "NOT_VERIFIED", 0, error_code="PREEXISTING_REPORT"
                 )
-            cmd = [
-                *cmd_prefix,
-                "-r", str(worktree_dir),
-                "-f", "json",
-                "-o", str(report_file),
-                "-q"
-            ]
-            code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
+            if in_docker:
+                cmd = [
+                    "bandit",
+                    "-r", "/repo",
+                    "-f", "json",
+                    "-q",
+                    "-x", "/repo/.git,/repo/node_modules,/repo/.venv,/repo/venv,/repo/dist,/repo/build",
+                ]
+            else:
+                cmd = [
+                    *cmd_prefix,
+                    "-r", str(worktree_dir),
+                    "-f", "json",
+                    "-o", str(report_file),
+                    "-q"
+                ]
+            code, stdout, stderr, duration_ms = execute_sandboxed_command(
+                cmd, worktree_dir, timeout_seconds=self.timeout_seconds
+            )
             if code in (126, 127):
                 # Minimal sandbox container lacks host Python/bandit binary; use honest AST fallback
                 result = self._fallback_bandit(worktree_dir)
@@ -101,7 +113,12 @@ class BanditAdapter(CybersecurityEngineAdapter):
         else:
             result = self._fallback_bandit(worktree_dir)
 
-        result.raw_findings = self.parse(result, report_file=report_file, worktree_dir=worktree_dir)
+        result.raw_findings = self.parse(
+            result,
+            report_file=None if in_docker else report_file,
+            worktree_dir=worktree_dir,
+            raw_stdout=stdout if has_cli and code not in (126, 127) else None,
+        )
         return result
 
     def _fallback_bandit(self, worktree_dir: Path) -> ScannerExecutionResult:
@@ -157,19 +174,35 @@ class BanditAdapter(CybersecurityEngineAdapter):
             raw_findings=findings
         )
 
-    def parse(self, result: ScannerExecutionResult, report_file: Path | None = None, worktree_dir: Path | None = None) -> list[RawFinding]:
+    def parse(
+        self,
+        result: ScannerExecutionResult,
+        report_file: Path | None = None,
+        worktree_dir: Path | None = None,
+        raw_stdout: str | None = None,
+    ) -> list[RawFinding]:
         if result.raw_findings or result.scanner == ScannerName.CUSTOM:
             return result.raw_findings
 
         findings: list[RawFinding] = []
+        raw_json: str | None = None
         if report_file and report_file.exists():
+            raw_json = report_file.read_text(encoding="utf-8", errors="ignore")
+        else:
+            candidate = raw_stdout if raw_stdout is not None else result.stdout
+            if candidate and "{" in candidate:
+                raw_json = candidate[candidate.find("{"):]
+
+        if raw_json:
             try:
-                data = json.loads(report_file.read_text(encoding="utf-8", errors="ignore"))
+                data = json.loads(raw_json)
                 if not isinstance(data, dict) or not isinstance(data.get("results"), list) or data.get("errors"):
                     raise ValueError("Incomplete scanner report")
                 for res in data.get("results", []):
                     rel_file = res.get("filename", "")
-                    if worktree_dir and Path(rel_file).is_absolute():
+                    if rel_file.startswith("/repo/"):
+                        rel_file = rel_file[len("/repo/"):]
+                    elif worktree_dir and Path(rel_file).is_absolute():
                         try:
                             rel_file = str(Path(rel_file).relative_to(worktree_dir)).replace("\\", "/")
                         except ValueError:

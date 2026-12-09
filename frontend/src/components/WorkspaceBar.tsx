@@ -1,12 +1,21 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, FolderKanban, KeyRound, LogOut, ShieldAlert } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Building2, FolderKanban, KeyRound, LogOut, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useWorkspace } from '../auth/WorkspaceContext';
+import { fetchHealth } from '../services/api';
 
 export const WorkspaceBar: React.FC = () => {
   const { status, principal, logout } = useAuth();
   const { organizations, projects, activeOrgId, activeProjectId, selectOrganization, selectProject } = useWorkspace();
+  const { data: health } = useQuery({
+    queryKey: ['assessment-health'],
+    queryFn: fetchHealth,
+    refetchInterval: 30000,
+    enabled: status === 'authenticated',
+  });
+  const executionReady = health?.assessment_execution?.status === 'READY';
 
   if (status !== 'authenticated' || !principal) {
     return null;
@@ -66,10 +75,17 @@ export const WorkspaceBar: React.FC = () => {
         </div>
 
         <div className="flex items-center space-x-3 text-slate-600">
-          <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-            <ShieldAlert className="w-3 h-3" />
-            <span>Execution: Unavailable (Phase 02)</span>
-          </span>
+          {executionReady ? (
+            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <ShieldCheck className="w-3 h-3" />
+              <span>Execution: Ready (Docker Sandbox)</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+              <ShieldAlert className="w-3 h-3" />
+              <span>Execution: Unavailable</span>
+            </span>
+          )}
           <span className="font-medium text-slate-800">{principal.subject || principal.user_id}</span>
           <Link to="/sessions" className="inline-flex items-center space-x-1 text-slate-600 hover:text-indigo-600">
             <KeyRound className="w-3.5 h-3.5" />

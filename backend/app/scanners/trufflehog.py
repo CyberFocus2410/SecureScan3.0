@@ -167,7 +167,7 @@ class TruffleHogAdapter(CybersecurityEngineAdapter):
         duration_ms = int((time.time() - start_time) * 1000)
         return ScannerExecutionResult(
             scanner=ScannerName.TRUFFLEHOG if external_status == "COMPLETED" else ScannerName.CUSTOM,
-            version="unknown",
+            version=self.VERSION if external_status == "COMPLETED" else "unknown",
             status=external_status if has_cli else "NOT_VERIFIED",
             duration_ms=duration_ms,
             raw_findings=findings,
