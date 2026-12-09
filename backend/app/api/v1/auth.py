@@ -19,6 +19,7 @@ from app.auth.oidc_service import (
 from app.auth.providers import list_public_providers
 from app.auth.session_deps import (
     clear_session_cookie,
+    effective_cookie_samesite,
     get_authenticated_principal,
     get_validated_session,
     require_csrf_and_origin,
@@ -51,25 +52,27 @@ def _binding_cookie_name(cfg=settings) -> str:
 
 def _set_binding_cookie(response: Response, token: str, *, max_age: int) -> None:
     is_prod = settings.ENVIRONMENT.lower() not in ("development", "test")
+    samesite = effective_cookie_samesite(settings)
     response.set_cookie(
         key=_binding_cookie_name(settings),
         value=token,
         max_age=max_age,
         httponly=True,
-        secure=is_prod,
-        samesite="lax",
+        secure=is_prod or samesite == "none",
+        samesite=samesite,
         path="/",
     )
 
 
 def _delete_binding_cookie(response: Response) -> None:
     is_prod = settings.ENVIRONMENT.lower() not in ("development", "test")
+    samesite = effective_cookie_samesite(settings)
     response.delete_cookie(
         key=_binding_cookie_name(settings),
         path="/",
-        secure=is_prod,
+        secure=is_prod or samesite == "none",
         httponly=True,
-        samesite="lax",
+        samesite=samesite,
     )
 
 

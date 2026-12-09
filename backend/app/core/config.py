@@ -108,6 +108,7 @@ class Settings(BaseSettings):
     PUBLIC_APP_URL: str = "http://127.0.0.1:4173"
     TRUSTED_FRONTEND_ORIGINS: list[str] = []
     AUTH_CALLBACK_BASE_URL: str = "http://127.0.0.1:4173"
+    SESSION_COOKIE_SAMESITE: str = "lax"
 
     GOOGLE_AUTH_ENABLED: bool = False
     GOOGLE_CLIENT_ID: str | None = None

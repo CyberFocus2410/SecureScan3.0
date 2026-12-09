@@ -22,6 +22,22 @@ def session_cookie_name(cfg: Settings = settings) -> str:
     return "__Host-securescan_session"
 
 
+def effective_cookie_samesite(cfg: Settings = settings) -> str:
+    """Use SameSite=None when production frontend and backend are HTTPS on different hosts."""
+    if cfg.ENVIRONMENT.lower() in ("development", "test"):
+        return "lax"
+    configured = (getattr(cfg, "SESSION_COOKIE_SAMESITE", "lax") or "lax").strip().lower()
+    if configured == "none":
+        return "none"
+    pub = (getattr(cfg, "PUBLIC_APP_URL", "") or "").strip()
+    cb = (getattr(cfg, "AUTH_CALLBACK_BASE_URL", "") or "").strip()
+    if pub.startswith("https://") and cb.startswith("https://"):
+        from urllib.parse import urlparse
+        if urlparse(pub).netloc.lower() != urlparse(cb).netloc.lower():
+            return "none"
+    return "lax"
+
+
 def set_session_cookie(
     response: Response,
     raw_credential: str,
@@ -29,25 +45,27 @@ def set_session_cookie(
     cfg: Settings = settings,
 ) -> None:
     is_prod_like = cfg.ENVIRONMENT.lower() not in ("development", "test")
+    samesite = effective_cookie_samesite(cfg)
     response.set_cookie(
         key=session_cookie_name(cfg),
         value=raw_credential,
         max_age=max(60, int(cfg.SESSION_ABSOLUTE_TTL_SECONDS)),
         httponly=True,
-        secure=is_prod_like,
-        samesite="lax",
+        secure=is_prod_like or samesite == "none",
+        samesite=samesite,
         path="/",
     )
 
 
 def clear_session_cookie(response: Response, *, cfg: Settings = settings) -> None:
     is_prod_like = cfg.ENVIRONMENT.lower() not in ("development", "test")
+    samesite = effective_cookie_samesite(cfg)
     response.delete_cookie(
         key=session_cookie_name(cfg),
         path="/",
         httponly=True,
-        secure=is_prod_like,
-        samesite="lax",
+        secure=is_prod_like or samesite == "none",
+        samesite=samesite,
     )
 
 
