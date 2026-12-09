@@ -5,7 +5,11 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|favicon\\.ico|robots\\.txt).*)",
+      "source": "/api/:path*",
+      "destination": "https://securescan3-0.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!assets/|api/|favicon\\.ico|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ]
