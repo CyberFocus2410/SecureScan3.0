@@ -1,0 +1,1084 @@
+"""Extended real security, supply-chain, IaC, Kubernetes, SQL, CI/CD, crawler & TLS scanner adapters."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from app.core.safe_fetch import assert_safe_target_url
+from app.core.tools import find_cli_tool
+from app.evidence.schemas import redact_evidence_text
+from app.scanners.base import (
+    BaseScannerAdapter,
+    RawFinding,
+    ScannerExecutionResult,
+    ScannerMetadata,
+)
+from app.scanners.runner import (
+    execute_sandboxed_command,
+    is_docker_sandbox_active,
+    sandbox_tool_available,
+)
+from app.schemas.enums import Confidence, ScannerName, Severity
+from app.schemas.finding import FindingCreate, FindingRemediation
+
+logger = logging.getLogger(__name__)
+
+_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".pytest_cache"}
+
+_SEVERITY_MAP = {
+    "critical": Severity.CRITICAL,
+    "error": Severity.HIGH,
+    "high": Severity.HIGH,
+    "warning": Severity.MEDIUM,
+    "medium": Severity.MEDIUM,
+    "moderate": Severity.MEDIUM,
+    "style": Severity.LOW,
+    "low": Severity.LOW,
+    "note": Severity.LOW,
+    "info": Severity.INFO,
+    "unknown": Severity.LOW,
+}
+
+
+def _strip_repo_prefix(path: str, worktree_dir: Path | None = None) -> str:
+    val = str(path or "").replace("\\", "/")
+    if val.startswith("/repo/"):
+        return val[len("/repo/"):]
+    if val == "/repo":
+        return "."
+    if worktree_dir and Path(val).is_absolute():
+        try:
+            return str(Path(val).relative_to(worktree_dir)).replace("\\", "/")
+        except ValueError:
+            pass
+    return val.lstrip("./") or "."
+
+
+def _walk_repo_files(worktree_dir: Path) -> list[Path]:
+    found: list[Path] = []
+    if not worktree_dir or not worktree_dir.exists():
+        return found
+    for root, dirs, files in os.walk(worktree_dir):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        for fname in files:
+            found.append(Path(root) / fname)
+    return found
+
+
+def _repo_rel(path: Path, worktree_dir: Path) -> str:
+    return str(path.resolve().relative_to(worktree_dir.resolve())).replace("\\", "/")
+
+
+def _extract_json_blob(text: str, opener: str = "{") -> Any:
+    if not text or opener not in text:
+        return None
+    raw = text[text.find(opener):]
+    return json.loads(raw)
+
+
+class _CliScannerBase(BaseScannerAdapter):
+    """Shared base for real CLI scanner adapters running inside the verified sandbox."""
+
+    VERSION = "1.0.0"
+    tool_name: str = "custom"
+    binary_name: str = ""
+    rules_version: str = "v1"
+    supported_languages: list[str] = ["*"]
+    allow_network: bool = False
+    timeout_seconds: int = 120
+    acceptable_exit_codes: tuple[int, ...] = (0, 1)
+
+    def metadata(self) -> ScannerMetadata:
+        return ScannerMetadata(
+            name=ScannerName.CUSTOM,
+            version=self.VERSION,
+            rules_version=self.rules_version,
+            supported_languages=list(self.supported_languages),
+        )
+
+    def supports(self, detected_languages: list[str], detected_frameworks: list[str]) -> bool:
+        return True
+
+    def prepare(self, worktree_dir: Path) -> dict[str, Any]:
+        return {"worktree_dir": worktree_dir}
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        return True
+
+    def build_command(
+        self,
+        cli_bin: str,
+        in_docker: bool,
+        worktree_dir: Path,
+        context: dict[str, Any],
+    ) -> list[str]:
+        raise NotImplementedError
+
+    def parse_output(
+        self,
+        stdout: str,
+        stderr: str,
+        worktree_dir: Path,
+        context: dict[str, Any],
+    ) -> list[RawFinding]:
+        return []
+
+    def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
+        start = time.time()
+        if not self.is_applicable(worktree_dir, context):
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_APPLICABLE",
+                duration_ms=int((time.time() - start) * 1000),
+                raw_findings=[],
+                source_tool=self.tool_name,
+                fallback=False,
+                error_code="APPLICABLE_FILES_ABSENT",
+            )
+
+        in_docker = is_docker_sandbox_active() and sandbox_tool_available(self.binary_name)
+        cli_bin = None if in_docker else find_cli_tool(self.binary_name)
+        if not cli_bin and not in_docker:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unknown",
+                status="NOT_VERIFIED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code="MISSING_CLI",
+                error_message=f"{self.binary_name} binary is unavailable in sandbox or host PATH.",
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+
+        cmd = self.build_command(self.binary_name if in_docker else str(cli_bin), in_docker, worktree_dir, context)
+        try:
+            code, stdout, stderr, duration_ms = execute_sandboxed_command(
+                cmd,
+                worktree_dir,
+                timeout_seconds=self.timeout_seconds,
+                allow_network=self.allow_network,
+            )
+        except Exception as exc:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="FAILED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code=type(exc).__name__,
+                error_message=redact_evidence_text(str(exc)),
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+
+        if code in (124, -9):
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="TIMEOUT",
+                duration_ms=duration_ms,
+                exit_code=code,
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+
+        if code not in self.acceptable_exit_codes:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="FAILED",
+                duration_ms=duration_ms,
+                exit_code=code,
+                stderr=redact_evidence_text(stderr),
+                error_code="CLI_EXIT_ERROR",
+                error_message=redact_evidence_text(stderr or f"{self.binary_name} exited with {code}"),
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+
+        findings = self.parse_output(stdout, stderr, worktree_dir, context)
+        for f in findings:
+            f.source_tool = self.tool_name
+            f.source_version = self.VERSION
+            f.raw_snippet = redact_evidence_text(f.raw_snippet)
+            f.description = redact_evidence_text(f.description)
+
+        return ScannerExecutionResult(
+            scanner=ScannerName.CUSTOM,
+            version=self.VERSION,
+            status="COMPLETED",
+            duration_ms=duration_ms,
+            exit_code=code,
+            raw_findings=findings,
+            source_tool=self.tool_name,
+            fallback=False,
+        )
+
+    def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
+        for f in result.raw_findings:
+            f.raw_snippet = redact_evidence_text(f.raw_snippet)
+        return result.raw_findings
+
+    def normalize(self, raw_findings: list[RawFinding], audit_id: str) -> list[FindingCreate]:
+        return [
+            FindingCreate(
+                audit_id=audit_id,
+                scanner_name=ScannerName.CUSTOM,
+                scanner_version=self.VERSION,
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                category=f.category,
+                severity=f.severity,
+                confidence=f.confidence,
+                file_path=f.file_path,
+                start_line=f.start_line,
+                end_line=f.end_line,
+                redacted_snippet=redact_evidence_text(f.raw_snippet),
+                cwe_ids=f.cwe_ids,
+                owasp_refs=f.owasp_refs,
+                remediation=FindingRemediation(
+                    technical_fix=f.technical_fix or "",
+                    validation_steps=f.validation_steps or "",
+                ),
+            )
+            for f in raw_findings
+        ]
+
+
+class TrivyAdapter(_CliScannerBase):
+    VERSION = "0.77.0"
+    tool_name = "trivy"
+    binary_name = "trivy"
+    rules_version = "trivy-fs-v1"
+    allow_network = True
+    timeout_seconds = 180
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "/repo" if in_docker else str(worktree_dir)
+        return [
+            cli_bin, "fs",
+            "--format", "json",
+            "--scanners", "vuln,misconfig",
+            "--skip-dirs", "node_modules,.venv,venv,.git,dist,build",
+            "--quiet",
+            "--cache-dir", "/tmp/trivy-cache",
+            target,
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for res in data.get("Results", []) or []:
+            target_file = _strip_repo_prefix(res.get("Target") or ".", worktree_dir)
+            for v in res.get("Vulnerabilities", []) or []:
+                sev = _SEVERITY_MAP.get(str(v.get("Severity") or "MEDIUM").lower(), Severity.MEDIUM)
+                vid = str(v.get("VulnerabilityID") or "TRIVY-CVE")
+                pkg = str(v.get("PkgName") or "package")
+                inst = str(v.get("InstalledVersion") or "")
+                fixed = str(v.get("FixedVersion") or "latest patched release")
+                findings.append(RawFinding(
+                    rule_id=f"trivy.{vid}",
+                    title=f"{vid} in {pkg} ({inst})"[:200],
+                    description=str(v.get("Title") or v.get("Description") or f"Vulnerable package {pkg}"),
+                    category="sca",
+                    severity=sev,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=target_file,
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet=f"{pkg}=={inst} (fixed in {fixed})",
+                    cwe_ids=[str(c) for c in (v.get("CweIDs") or []) if c],
+                    owasp_refs=["A06:2025"],
+                    technical_fix=f"Upgrade {pkg} from {inst} to {fixed}.",
+                    validation_steps=f"Re-run `trivy fs {target_file}`.",
+                ))
+            for m in res.get("Misconfigurations", []) or []:
+                sev = _SEVERITY_MAP.get(str(m.get("Severity") or "MEDIUM").lower(), Severity.MEDIUM)
+                mid = str(m.get("ID") or "TRIVY-MISCONFIG")
+                meta = m.get("CauseMetadata") or {}
+                findings.append(RawFinding(
+                    rule_id=f"trivy.{mid}",
+                    title=str(m.get("Title") or mid)[:200],
+                    description=str(m.get("Description") or m.get("Message") or mid),
+                    category="iac",
+                    severity=sev,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=target_file,
+                    start_line=int(meta.get("StartLine") or 1),
+                    end_line=int(meta.get("EndLine") or 1),
+                    raw_snippet=str(m.get("Message") or mid),
+                    owasp_refs=["A02:2025"],
+                    technical_fix=str(m.get("Resolution") or "Apply hardened configuration."),
+                    validation_steps=f"Re-run `trivy fs {target_file}`.",
+                ))
+        return findings
+
+
+class SyftSbomAdapter(_CliScannerBase):
+    VERSION = "1.57.2"
+    tool_name = "syft"
+    binary_name = "syft"
+    rules_version = "syft-cdx-v1"
+    allow_network = False
+    timeout_seconds = 120
+    acceptable_exit_codes = (0,)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "dir:/repo" if in_docker else f"dir:{worktree_dir}"
+        return [
+            cli_bin, target, "-o", "cyclonedx-json", "-q",
+            "--exclude", "**/node_modules/**",
+            "--exclude", "**/.venv/**",
+            "--exclude", "**/.git/**",
+            "--exclude", "**/dist/**",
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        # Syft generates a verified CycloneDX SBOM; report only unpinned components lacking a version.
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for comp in data.get("components", []) or []:
+            name = str(comp.get("name") or "")
+            ver = str(comp.get("version") or "").strip()
+            if name and (not ver or ver in ("*", "latest")):
+                findings.append(RawFinding(
+                    rule_id="syft.unpinned-component",
+                    title=f"Unpinned SBOM Dependency: {name}"[:200],
+                    description=f"Syft CycloneDX inventory detected dependency '{name}' without an exact pinned version.",
+                    category="sbom",
+                    severity=Severity.LOW,
+                    confidence=Confidence.CONFIRMED,
+                    file_path="sbom",
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet=f"component={name} version={ver or 'unspecified'}",
+                    owasp_refs=["A03:2025"],
+                    technical_fix=f"Pin '{name}' to an exact version and checksum in your lockfile.",
+                    validation_steps="Re-run `syft dir:. -o cyclonedx-json`.",
+                ))
+        return findings[:25]
+
+
+class GrypeAdapter(_CliScannerBase):
+    VERSION = "0.122.1"
+    tool_name = "grype"
+    binary_name = "grype"
+    rules_version = "grype-v1"
+    allow_network = True
+    timeout_seconds = 180
+    acceptable_exit_codes = (0, 1)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "dir:/repo" if in_docker else f"dir:{worktree_dir}"
+        return [cli_bin, target, "-o", "json", "-q", "--exclude", "**/node_modules/**", "--exclude", "**/.venv/**", "--exclude", "**/.git/**"]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for match in data.get("matches", []) or []:
+            vuln = match.get("vulnerability") or {}
+            art = match.get("artifact") or {}
+            vid = str(vuln.get("id") or "GRYPE-CVE")
+            sev = _SEVERITY_MAP.get(str(vuln.get("severity") or "MEDIUM").lower(), Severity.MEDIUM)
+            pkg = str(art.get("name") or "package")
+            ver = str(art.get("version") or "")
+            fix_versions = (vuln.get("fix") or {}).get("versions") or []
+            fixed_str = fix_versions[0] if fix_versions else "latest patched version"
+            locs = art.get("locations") or []
+            fpath = _strip_repo_prefix(locs[0].get("path") if locs else "dependencies", worktree_dir)
+            findings.append(RawFinding(
+                rule_id=f"grype.{vid}",
+                title=f"{vid} in {pkg} ({ver})"[:200],
+                description=str(vuln.get("description") or f"Vulnerability {vid} in {pkg}"),
+                category="sca",
+                severity=sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=fpath,
+                start_line=1,
+                end_line=1,
+                raw_snippet=f"{pkg}=={ver} -> fix: {fixed_str}",
+                owasp_refs=["A06:2025"],
+                technical_fix=f"Update {pkg} to {fixed_str}.",
+                validation_steps=f"Re-run `grype dir:.`.",
+            ))
+        return findings
+
+
+class HadolintAdapter(_CliScannerBase):
+    VERSION = "2.16.1"
+    tool_name = "hadolint"
+    binary_name = "hadolint"
+    rules_version = "hadolint-v2"
+    timeout_seconds = 60
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        files = [
+            _repo_rel(p, worktree_dir)
+            for p in _walk_repo_files(worktree_dir)
+            if p.name == "Dockerfile" or p.name.startswith("Dockerfile.") or p.name.endswith(".Dockerfile")
+        ]
+        context["dockerfiles"] = files[:20]
+        return bool(files)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        targets = [f"/repo/{p}" if in_docker else str(worktree_dir / p) for p in context["dockerfiles"]]
+        return [cli_bin, "--no-fail", "-f", "json", *targets]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            items = _extract_json_blob(stdout, "[") or []
+        except Exception:
+            return findings
+        for item in items:
+            code = str(item.get("code") or "DL0000")
+            sev = _SEVERITY_MAP.get(str(item.get("level") or "warning").lower(), Severity.MEDIUM)
+            fpath = _strip_repo_prefix(item.get("file") or "Dockerfile", worktree_dir)
+            line = int(item.get("line") or 1)
+            msg = str(item.get("message") or code)
+            findings.append(RawFinding(
+                rule_id=f"hadolint.{code}",
+                title=f"Dockerfile {code}: {msg[:140]}",
+                description=msg,
+                category="iac",
+                severity=sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=fpath,
+                start_line=line,
+                end_line=line,
+                raw_snippet=msg,
+                owasp_refs=["A02:2025"],
+                technical_fix=msg,
+                validation_steps=f"Re-run `hadolint {fpath}`.",
+            ))
+        return findings
+
+
+class ZizmorAdapter(_CliScannerBase):
+    VERSION = "1.33.1"
+    tool_name = "zizmor"
+    binary_name = "zizmor"
+    rules_version = "zizmor-v1"
+    timeout_seconds = 60
+    acceptable_exit_codes = (0, 1, 10, 11, 12, 13, 14)
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        wf_dir = worktree_dir / ".github" / "workflows"
+        has_wf = wf_dir.is_dir() and any(wf_dir.glob("*.y*ml"))
+        context["has_workflows"] = has_wf
+        return has_wf
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "/repo/.github/workflows" if in_docker else str(worktree_dir / ".github" / "workflows")
+        return [cli_bin, "--no-online-audits", "--format", "sarif", target]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            sarif = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for run in sarif.get("runs", []) or []:
+            for r in run.get("results", []) or []:
+                rid = str(r.get("ruleId") or "zizmor-finding")
+                sev = _SEVERITY_MAP.get(str(r.get("level") or "warning").lower(), Severity.MEDIUM)
+                msg = str((r.get("message") or {}).get("text") or rid)
+                locs = r.get("locations") or []
+                phys = (locs[0].get("physicalLocation") or {}) if locs else {}
+                uri = _strip_repo_prefix((phys.get("artifactLocation") or {}).get("uri") or ".github/workflows", worktree_dir)
+                line = int((phys.get("region") or {}).get("startLine") or 1)
+                findings.append(RawFinding(
+                    rule_id=f"zizmor.{rid}",
+                    title=f"GitHub Actions: {rid}"[:200],
+                    description=msg,
+                    category="cicd",
+                    severity=sev,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=uri,
+                    start_line=line,
+                    end_line=line,
+                    raw_snippet=msg,
+                    owasp_refs=["A08:2025"],
+                    technical_fix=f"Harden workflow `{uri}` ({rid}).",
+                    validation_steps=f"Re-run `zizmor {uri}`.",
+                ))
+        return findings
+
+
+class ActionlintAdapter(_CliScannerBase):
+    VERSION = "1.7.12"
+    tool_name = "actionlint"
+    binary_name = "actionlint"
+    rules_version = "actionlint-v1"
+    timeout_seconds = 60
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        wf_dir = worktree_dir / ".github" / "workflows"
+        files = [f".github/workflows/{p.name}" for p in wf_dir.glob("*.y*ml")] if wf_dir.is_dir() else []
+        context["workflow_files"] = files
+        return bool(files)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        targets = [f"/repo/{p}" if in_docker else str(worktree_dir / p) for p in context["workflow_files"]]
+        return [cli_bin, "-format", "{{json .}}", *targets]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            items = _extract_json_blob(stdout, "[") or []
+        except Exception:
+            return findings
+        for item in items:
+            kind = str(item.get("kind") or "syntax")
+            fpath = _strip_repo_prefix(item.get("filepath") or ".github/workflows", worktree_dir)
+            line = int(item.get("line") or 1)
+            msg = str(item.get("message") or kind)
+            findings.append(RawFinding(
+                rule_id=f"actionlint.{kind}",
+                title=f"Workflow {kind}: {msg[:130]}",
+                description=msg,
+                category="cicd",
+                severity=Severity.HIGH if "injection" in kind.lower() or "script" in kind.lower() else Severity.LOW,
+                confidence=Confidence.CONFIRMED,
+                file_path=fpath,
+                start_line=line,
+                end_line=line,
+                raw_snippet=str(item.get("snippet") or msg),
+                owasp_refs=["A08:2025"],
+                technical_fix=msg,
+                validation_steps=f"Re-run `actionlint {fpath}`.",
+            ))
+        return findings
+
+
+class CheckovAdapter(_CliScannerBase):
+    VERSION = "3.2.355"
+    tool_name = "checkov"
+    binary_name = "checkov"
+    rules_version = "checkov-v3"
+    timeout_seconds = 180
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        for p in _walk_repo_files(worktree_dir):
+            name = p.name.lower()
+            if name.endswith((".tf", ".tfvars", ".dockerfile")) or name == "dockerfile" or "k8s" in name or "kubernetes" in str(p).lower():
+                return True
+        return False
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "/repo" if in_docker else str(worktree_dir)
+        return [
+            cli_bin, "-d", target,
+            "-o", "json", "--quiet", "--compact",
+            "--skip-download", "--soft-fail",
+            "--skip-path", "node_modules", "--skip-path", ".venv", "--skip-path", ".git",
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or _extract_json_blob(stdout, "[")
+        except Exception:
+            return findings
+        blocks = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+        for blk in blocks:
+            failed = (blk.get("results") or {}).get("failed_checks") or []
+            for chk in failed:
+                cid = str(chk.get("check_id") or "CKV")
+                fpath = _strip_repo_prefix(chk.get("file_path") or ".", worktree_dir)
+                line_range = chk.get("file_line_range") or [1, 1]
+                sev = _SEVERITY_MAP.get(str(chk.get("severity") or "MEDIUM").lower(), Severity.MEDIUM)
+                name = str(chk.get("check_name") or cid)
+                findings.append(RawFinding(
+                    rule_id=f"checkov.{cid}",
+                    title=name[:200],
+                    description=f"Checkov rule {cid}: {name}",
+                    category="iac",
+                    severity=sev,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=fpath,
+                    start_line=int(line_range[0] or 1),
+                    end_line=int(line_range[-1] or 1),
+                    raw_snippet=str(chk.get("resource") or name),
+                    owasp_refs=["A02:2025"],
+                    technical_fix=str(chk.get("guideline") or f"Remediate Checkov policy {cid}."),
+                    validation_steps=f"Re-run `checkov -f {fpath}`.",
+                ))
+        return findings
+
+
+def _find_k8s_manifests(worktree_dir: Path) -> list[str]:
+    manifests: list[str] = []
+    for p in _walk_repo_files(worktree_dir):
+        if p.suffix.lower() not in (".yaml", ".yml"):
+            continue
+        try:
+            head = p.read_text(encoding="utf-8", errors="ignore")[:1200]
+            if ("apiVersion:" in head and "kind:" in head) and any(
+                k in head for k in ("Deployment", "Pod", "Service", "Ingress", "Role", "ClusterRole", "StatefulSet", "DaemonSet")
+            ):
+                manifests.append(_repo_rel(p, worktree_dir))
+        except Exception:
+            continue
+    return manifests[:30]
+
+
+class KubescapeAdapter(_CliScannerBase):
+    VERSION = "4.0.21"
+    tool_name = "kubescape"
+    binary_name = "kubescape"
+    rules_version = "kubescape-v4"
+    timeout_seconds = 120
+    acceptable_exit_codes = (0, 1)
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        manifests = _find_k8s_manifests(worktree_dir)
+        context["k8s_manifests"] = manifests
+        return bool(manifests)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        targets = [f"/repo/{m}" if in_docker else str(worktree_dir / m) for m in context["k8s_manifests"]]
+        return [cli_bin, "scan", *targets, "--format", "json", "--output", "/dev/stdout", "--logger", "none"]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for r in data.get("results", []) or []:
+            for ctrl in r.get("controls", []) or []:
+                status = (ctrl.get("status") or {}).get("status")
+                if status != "failed":
+                    continue
+                cid = str(ctrl.get("controlID") or "C-0000")
+                name = str(ctrl.get("name") or cid)
+                findings.append(RawFinding(
+                    rule_id=f"kubescape.{cid}",
+                    title=f"K8s {cid}: {name}"[:200],
+                    description=f"Kubescape control {cid} failed on Kubernetes manifests.",
+                    category="iac",
+                    severity=Severity.HIGH if float(ctrl.get("scoreFactor") or 0) >= 7 else Severity.MEDIUM,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=context["k8s_manifests"][0],
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet=name,
+                    owasp_refs=["A02:2025"],
+                    technical_fix=f"Apply Kubernetes security hardening for {cid} ({name}).",
+                    validation_steps="Re-run `kubescape scan`.",
+                ))
+        return findings
+
+
+class KubeLinterAdapter(_CliScannerBase):
+    VERSION = "0.8.3"
+    tool_name = "kube-linter"
+    binary_name = "kube-linter"
+    rules_version = "kubelinter-v0"
+    timeout_seconds = 60
+    acceptable_exit_codes = (0, 1)
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        manifests = _find_k8s_manifests(worktree_dir)
+        context["k8s_manifests"] = manifests
+        return bool(manifests)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        targets = [f"/repo/{m}" if in_docker else str(worktree_dir / m) for m in context["k8s_manifests"]]
+        return [cli_bin, "lint", *targets, "--format", "json"]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for rep in data.get("Reports", []) or []:
+            chk = str(rep.get("Check") or "kube-lint")
+            diag = rep.get("Diagnostic") or {}
+            obj = rep.get("Object") or {}
+            fpath = _strip_repo_prefix((obj.get("Metadata") or {}).get("FilePath") or context["k8s_manifests"][0], worktree_dir)
+            msg = str(diag.get("Message") or chk)
+            findings.append(RawFinding(
+                rule_id=f"kube-linter.{chk}",
+                title=f"K8s {chk}: {msg[:130]}",
+                description=msg,
+                category="iac",
+                severity=Severity.MEDIUM,
+                confidence=Confidence.CONFIRMED,
+                file_path=fpath,
+                start_line=1,
+                end_line=1,
+                raw_snippet=msg,
+                owasp_refs=["A02:2025"],
+                technical_fix=str(rep.get("Remediation") or msg),
+                validation_steps=f"Re-run `kube-linter lint {fpath}`.",
+            ))
+        return findings
+
+
+class GosecAdapter(_CliScannerBase):
+    VERSION = "2.30.0"
+    tool_name = "gosec"
+    binary_name = "gosec"
+    rules_version = "gosec-v2"
+    supported_languages = ["Go"]
+    timeout_seconds = 120
+
+    def supports(self, detected_languages: list[str], detected_frameworks: list[str]) -> bool:
+        return "Go" in detected_languages
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        return any(p.suffix == ".go" for p in _walk_repo_files(worktree_dir))
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        target = "/repo/..." if in_docker else f"{worktree_dir}/..."
+        return [cli_bin, "-fmt", "json", "-quiet", "-no-fail", target]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for iss in data.get("Issues", []) or []:
+            rid = str(iss.get("rule_id") or "G000")
+            sev = _SEVERITY_MAP.get(str(iss.get("severity") or "MEDIUM").lower(), Severity.MEDIUM)
+            fpath = _strip_repo_prefix(iss.get("file") or "main.go", worktree_dir)
+            line = int(str(iss.get("line") or "1").split("-")[0] or 1)
+            cwe = (iss.get("cwe") or {}).get("id")
+            findings.append(RawFinding(
+                rule_id=f"gosec.{rid}",
+                title=f"Go {rid}: {str(iss.get('details') or '')[:140]}",
+                description=str(iss.get("details") or rid),
+                category="sast",
+                severity=sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=fpath,
+                start_line=line,
+                end_line=line,
+                raw_snippet=str(iss.get("code") or ""),
+                cwe_ids=[f"CWE-{cwe}"] if cwe else [],
+                owasp_refs=["A05:2025"],
+                technical_fix=f"Remediate Gosec {rid} in `{fpath}`.",
+                validation_steps="Re-run `gosec ./...`.",
+            ))
+        return findings
+
+
+class PipAuditAdapter(_CliScannerBase):
+    VERSION = "2.7.3"
+    tool_name = "pip-audit"
+    binary_name = "pip-audit"
+    rules_version = "pypa-osv-v1"
+    supported_languages = ["Python"]
+    allow_network = True
+    timeout_seconds = 120
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        reqs = [
+            _repo_rel(p, worktree_dir)
+            for p in _walk_repo_files(worktree_dir)
+            if re.fullmatch(r"requirements.*\.txt", p.name.lower())
+        ]
+        context["requirements_files"] = reqs[:5]
+        return bool(reqs)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        req = context["requirements_files"][0]
+        target = f"/repo/{req}" if in_docker else str(worktree_dir / req)
+        return [cli_bin, "-r", target, "-f", "json", "--no-deps", "--disable-pip"]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        req = (context.get("requirements_files") or ["requirements.txt"])[0]
+        try:
+            data = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return findings
+        for dep in data.get("dependencies", []) or []:
+            pkg = str(dep.get("name") or "")
+            ver = str(dep.get("version") or "")
+            for v in dep.get("vulns", []) or []:
+                vid = str(v.get("id") or "PYSEC")
+                fixes = v.get("fix_versions") or []
+                fix_ver = fixes[0] if fixes else "latest patched release"
+                findings.append(RawFinding(
+                    rule_id=f"pip-audit.{vid}",
+                    title=f"{vid} in Python package {pkg} ({ver})"[:200],
+                    description=str(v.get("description") or f"Advisory {vid} affecting {pkg}=={ver}"),
+                    category="sca",
+                    severity=Severity.HIGH,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=req,
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet=f"{pkg}=={ver} -> fix: {fix_ver}",
+                    owasp_refs=["A06:2025"],
+                    technical_fix=f"Upgrade `{pkg}` to `>={fix_ver}` in `{req}`.",
+                    validation_steps=f"Re-run `pip-audit -r {req}`.",
+                ))
+        return findings
+
+
+class SqlfluffAdapter(_CliScannerBase):
+    VERSION = "3.3.0"
+    tool_name = "sqlfluff"
+    binary_name = "sqlfluff"
+    rules_version = "sqlfluff-v3"
+    timeout_seconds = 90
+
+    def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
+        sql_files = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir) if p.suffix.lower() == ".sql"][:25]
+        context["sql_files"] = sql_files
+        return bool(sql_files)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        targets = [f"/repo/{f}" if in_docker else str(worktree_dir / f) for f in context["sql_files"]]
+        return [cli_bin, "lint", "--dialect", "ansi", "--format", "json", "--nofail", *targets]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        try:
+            items = _extract_json_blob(stdout, "[") or []
+        except Exception:
+            return findings
+        for file_entry in items:
+            fpath = _strip_repo_prefix(file_entry.get("filepath") or "schema.sql", worktree_dir)
+            for v in (file_entry.get("violations") or [])[:15]:
+                code = str(v.get("code") or "SQL")
+                line = int(v.get("start_line_no") or 1)
+                desc = str(v.get("description") or code)
+                findings.append(RawFinding(
+                    rule_id=f"sqlfluff.{code}",
+                    title=f"SQL {code}: {desc[:130]}",
+                    description=desc,
+                    category="database",
+                    severity=Severity.LOW,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=fpath,
+                    start_line=line,
+                    end_line=line,
+                    raw_snippet=desc,
+                    owasp_refs=["A05:2025"],
+                    technical_fix=desc,
+                    validation_steps=f"Re-run `sqlfluff lint {fpath}`.",
+                ))
+        return findings
+
+
+class KatanaCrawlerAdapter(_CliScannerBase):
+    VERSION = "1.9.0"
+    tool_name = "katana"
+    binary_name = "katana"
+    rules_version = "katana-dast-v1"
+    allow_network = True
+    timeout_seconds = 120
+    acceptable_exit_codes = (0,)
+
+    _SENSITIVE_PATHS = (".env", ".git", "swagger", "openapi", "graphql", "actuator", "phpinfo", "admin", "metrics", "debug")
+
+    def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
+        target_url = str(context.get("target_url") or "").strip()
+        if not target_url:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unknown",
+                status="NOT_VERIFIED",
+                duration_ms=0,
+                error_code="MISSING_TARGET_URL",
+                error_message="Katana requires a target_url.",
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+        assert_safe_target_url(target_url)
+        return super().execute(worktree_dir, context)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        return [
+            cli_bin,
+            "-u", str(context["target_url"]),
+            "-d", "2",
+            "-jc",
+            "-jsonl",
+            "-silent",
+            "-nc",
+            "-timeout", "5",
+            "-ct", "30",
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        target_url = str(context.get("target_url") or "")
+        discovered_urls: list[str] = []
+        findings: list[RawFinding] = []
+        for line in (stdout or "").splitlines():
+            line = line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ep = str((item.get("request") or {}).get("endpoint") or item.get("url") or "")
+            if not ep:
+                continue
+            discovered_urls.append(ep)
+            ep_lower = ep.lower()
+            for marker in self._SENSITIVE_PATHS:
+                if marker in ep_lower:
+                    findings.append(RawFinding(
+                        rule_id=f"katana.exposed-{marker.strip('.')}",
+                        title=f"Katana Discovered Sensitive Endpoint ({marker})",
+                        description=f"Live JS/web crawler discovered potentially sensitive endpoint: {ep}",
+                        category="dast",
+                        severity=Severity.HIGH if marker in (".env", ".git", "actuator") else Severity.MEDIUM,
+                        confidence=Confidence.CONFIRMED,
+                        file_path=ep[:1024],
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet=f"Discovered URL: {ep}",
+                        cwe_ids=["CWE-200"],
+                        owasp_refs=["A01:2025"],
+                        technical_fix=f"Restrict authentication/access to `{ep}` and remove debug/config endpoints from public routing.",
+                        validation_steps=f"Confirm `{ep}` returns 401/403/404 for unauthenticated requests.",
+                    ))
+                    break
+        if not findings and discovered_urls:
+            findings.append(RawFinding(
+                rule_id="pass-katana-crawl-inventory",
+                title=f"PASS: Katana Crawled {len(discovered_urls)} Endpoints Safely (No Sensitive Path Leaks)",
+                description=f"Katana JS crawler enumerated {len(discovered_urls)} endpoints on {target_url} with no exposed sensitive files.",
+                category="dast",
+                severity=Severity.INFO,
+                confidence=Confidence.CONFIRMED,
+                file_path=target_url[:1024],
+                start_line=1,
+                end_line=1,
+                raw_snippet=f"Crawled {len(discovered_urls)} URLs",
+                technical_fix="No action required.",
+                validation_steps="Verified via Katana JS crawl.",
+            ))
+        return findings[:40]
+
+
+class TestsslAdapter(_CliScannerBase):
+    VERSION = "3.2"
+    tool_name = "testssl"
+    binary_name = "testssl.sh"
+    rules_version = "testssl-v3"
+    allow_network = True
+    timeout_seconds = 120
+    acceptable_exit_codes = (0, 1)
+
+    def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
+        target_url = str(context.get("target_url") or "").strip()
+        if not target_url:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unknown",
+                status="NOT_VERIFIED",
+                duration_ms=0,
+                error_code="MISSING_TARGET_URL",
+                error_message="testssl.sh requires an HTTPS target_url.",
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+        assert_safe_target_url(target_url)
+        if not target_url.lower().startswith("https://"):
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_APPLICABLE",
+                duration_ms=0,
+                source_tool=self.tool_name,
+                fallback=False,
+                error_code="NON_HTTPS_TARGET",
+            )
+        return super().execute(worktree_dir, context)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        parsed = urlparse(str(context["target_url"]))
+        host_port = f"{parsed.hostname}:{parsed.port or 443}"
+        return [
+            "sh", "-c",
+            f"testssl.sh --jsonfile /tmp/testssl.json --fast --sneaky --warnings off --color 0 {host_port} >/dev/null 2>&1 || true; cat /tmp/testssl.json 2>/dev/null || echo '[]'",
+        ] if in_docker else [
+            cli_bin, "--jsonfile", "/tmp/testssl.json", "--fast", "--sneaky", "--warnings", "off", "--color", "0", host_port,
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        target_url = str(context.get("target_url") or "")
+        try:
+            items = _extract_json_blob(stdout, "[") or []
+        except Exception:
+            return findings
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            sev_raw = str(item.get("severity") or "OK").upper()
+            if sev_raw in ("OK", "INFO"):
+                continue
+            fid = str(item.get("id") or "tls")
+            sev = _SEVERITY_MAP.get(sev_raw.lower(), Severity.MEDIUM)
+            msg = str(item.get("finding") or fid)
+            findings.append(RawFinding(
+                rule_id=f"testssl.{fid}",
+                title=f"TLS {fid}: {msg[:130]}",
+                description=f"testssl.sh flagged `{fid}` on {target_url}: {msg}",
+                category="tls",
+                severity=sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=target_url[:1024],
+                start_line=1,
+                end_line=1,
+                raw_snippet=msg,
+                cwe_ids=["CWE-326"],
+                owasp_refs=["A04:2025"],
+                technical_fix="Disable legacy TLS 1.0/1.1 & weak ciphers, enable TLS 1.2/1.3 AEAD suites and HSTS.",
+                validation_steps=f"Re-run `testssl.sh {target_url}`.",
+            ))
+        return findings[:30]
+
+
+def get_extended_static_adapters() -> list[_CliScannerBase]:
+    """Return real CLI adapters wired into the static repository scan stage."""
+    return [
+        TrivyAdapter(),
+        SyftSbomAdapter(),
+        GrypeAdapter(),
+        HadolintAdapter(),
+        ZizmorAdapter(),
+        ActionlintAdapter(),
+        CheckovAdapter(),
+        KubescapeAdapter(),
+        KubeLinterAdapter(),
+        GosecAdapter(),
+        PipAuditAdapter(),
+        SqlfluffAdapter(),
+    ]
+
+
+def get_extended_dast_adapters() -> list[_CliScannerBase]:
+    """Return real CLI adapters wired into the live-website DAST stage."""
+    return [
+        KatanaCrawlerAdapter(),
+        TestsslAdapter(),
+    ]

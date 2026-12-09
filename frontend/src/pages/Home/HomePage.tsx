@@ -54,6 +54,7 @@ export const HomePage: React.FC = () => {
   const { data: health } = useQuery({ queryKey: ['assessment-health'], queryFn: fetchHealth });
   const execution = health?.assessment_execution;
   const assessmentReady = execution?.status === 'READY' && execution.capabilities.static === 'AVAILABLE';
+  const dynamicReady = execution?.capabilities?.dynamic === 'AVAILABLE';
   const unavailableMessage = execution?.message || 'Assessment execution is unavailable because the verified execution environment is not ready.';
 
   // Mode & Parameters
@@ -153,38 +154,61 @@ export const HomePage: React.FC = () => {
       }
     }
 
-    if (mode !== 'REPO') {
-      setError('Website assessments are unavailable pending isolated worker validation.');
+    if ((mode === 'WEBSITE' || mode === 'BOTH') && !dynamicReady) {
+      setError('Dynamic website execution is unavailable — enable DAST_ENABLED=true and verify Docker sandbox.');
+      return;
+    }
+
+    if ((mode === 'WEBSITE' || mode === 'BOTH') && (!websiteUrl.startsWith('http://') && !websiteUrl.startsWith('https://'))) {
+      setError('Live Target URL must start with http:// or https://');
       return;
     }
 
     try {
       setLoading(true);
 
-      let repoId: string;
-      if (repoSource === 'UPLOAD') {
-        const repo = uploadedZip
-          ? await uploadRepositoryArchive(
-              uploadedZip,
-              undefined,
-              workspace?.activeOrgId || undefined,
-              workspace?.activeProjectId || undefined
-            )
-          : await uploadRepositoryFolder(
-              uploadedFolderFiles,
-              uploadedFolderName || undefined,
-              workspace?.activeOrgId || undefined,
-              workspace?.activeProjectId || undefined
-            );
-        repoId = repo.id;
-      } else {
-        const repo = await submitRepository(
-          repoUrl,
-          branch,
-          workspace?.activeOrgId || undefined,
-          workspace?.activeProjectId || undefined
-        );
-        repoId = repo.id;
+      let repoId: string | undefined;
+      if (mode === 'REPO' || mode === 'BOTH') {
+        if (repoSource === 'UPLOAD') {
+          const repo = uploadedZip
+            ? await uploadRepositoryArchive(
+                uploadedZip,
+                undefined,
+                workspace?.activeOrgId || undefined,
+                workspace?.activeProjectId || undefined
+              )
+            : await uploadRepositoryFolder(
+                uploadedFolderFiles,
+                uploadedFolderName || undefined,
+                workspace?.activeOrgId || undefined,
+                workspace?.activeProjectId || undefined
+              );
+          repoId = repo.id;
+        } else {
+          const repo = await submitRepository(
+            repoUrl,
+            branch,
+            workspace?.activeOrgId || undefined,
+            workspace?.activeProjectId || undefined
+          );
+          repoId = repo.id;
+        }
+      }
+
+      let targetId: string | undefined;
+      if (mode === 'WEBSITE' || mode === 'BOTH') {
+        let targetObj = activeTarget;
+        if (!targetObj || targetObj.url !== websiteUrl.trim()) {
+          targetObj = await createTarget(
+            websiteUrl.trim(),
+            'WEBSITE',
+            'Live Web Target',
+            workspace?.activeOrgId ?? undefined,
+            workspace?.activeProjectId ?? undefined
+          );
+          setActiveTarget(targetObj);
+        }
+        targetId = targetObj.id;
       }
 
       const scopes = mode === 'REPO' ? ['SECURITY', 'DPDP'] : ['SECURITY', 'DPDP', 'DAST'];
@@ -192,7 +216,7 @@ export const HomePage: React.FC = () => {
         repoId,
         scopes,
         undefined,
-        undefined,
+        targetId,
         workspace?.activeOrgId || undefined,
         workspace?.activeProjectId || undefined
       );

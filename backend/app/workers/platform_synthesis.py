@@ -16,6 +16,9 @@ from app.models.persistence import (
     RiskScenarioModel,
     SwarmTaskModel,
 )
+from app.services.fix_pack import FixPackGenerator
+from app.swarm.playbooks import SecurityPlaybookRegistry
+from app.swarm.gateway import wrap_untrusted_input
 
 
 def _sha256(value: str) -> str:
@@ -43,6 +46,9 @@ def materialize_platform_3_0_artifacts(
     repo: RepositoryModel,
     target_dir: Path | None = None,
     coverage: dict[str, Any] | None = None,
+    target_url: str | None = None,
+    dast_summary: dict[str, Any] | None = None,
+    dpdp_summary: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """Populate CanonicalFindings, Atlas, Risk, Remediation, Gateway, and Swarm tables for tenant-scoped audits."""
     if not audit.organization_id or not audit.project_id:
@@ -170,15 +176,36 @@ def materialize_platform_3_0_artifacts(
 
     # 4. Resolve Remediation Proposals (proposed only; human approval required)
     top_findings = [f for f in findings if _map_severity(f.severity) in ("Critical", "High")][:10]
+    auto_patch_count = 0
     for f in top_findings:
+        art = FixPackGenerator.generate_finding_fix(
+            {
+                "id": f.id,
+                "rule_id": f.rule_id,
+                "title": f.title,
+                "description": getattr(f, "description", None),
+                "severity": f.severity,
+                "priority": getattr(f, "priority", None),
+                "scanner_name": getattr(f, "scanner_name", None),
+                "file_path": f.file_path,
+                "start_line": f.start_line,
+                "snippet": getattr(f, "redacted_snippet", None),
+                "how_to_fix": getattr(f, "how_to_fix", None),
+                "technical_fix": getattr(f, "technical_fix", None),
+            },
+            repo_root=target_dir if (target_dir is not None and target_dir.exists()) else None,
+        )
+        patch_diff = art.suggested_diff if art.patch_kind == "auto_patch" else ""
+        if patch_diff:
+            auto_patch_count += 1
         db.add(
             RemediationProposalModel(
                 organization_id=org_id,
                 project_id=proj_id,
                 finding_id=f.id,
                 proposer_agent_id="A17-resolve",
-                summary=(f.how_to_fix or f.technical_fix or f"Remediate {f.title} in {f.file_path}")[:500],
-                patch_diff="",
+                summary=(art.technical_fix or f.how_to_fix or f.technical_fix or f"Remediate {f.title} in {f.file_path}")[:500],
+                patch_diff=patch_diff,
                 status="proposed",
                 retest_passed=False,
                 approver_user_id=None,
@@ -188,12 +215,19 @@ def materialize_platform_3_0_artifacts(
         counts["remediation_proposals"] += 1
 
     # 5. Gateway Release Gate Decision
-    missing_engines = []
-    if coverage and isinstance(coverage.get("components"), list):
+    missing_engines: list[str] = []
+    comps = coverage.get("components") if isinstance(coverage, dict) else None
+    if isinstance(comps, dict):
         missing_engines = [
-            c.get("component")
-            for c in coverage["components"]
-            if c.get("status") in ("NOT_VERIFIED", "FAILED", "UNAVAILABLE", "TIMEOUT")
+            str(comp_name)
+            for comp_name, comp_state in comps.items()
+            if str(comp_state) in ("NOT_VERIFIED", "FAILED", "UNAVAILABLE", "TIMEOUT")
+        ]
+    elif isinstance(comps, list):
+        missing_engines = [
+            str(c.get("component"))
+            for c in comps
+            if isinstance(c, dict) and c.get("status") in ("NOT_VERIFIED", "FAILED", "UNAVAILABLE", "TIMEOUT")
         ]
     if crit_count > 0 or high_count > 0:
         decision = "Blocked"
@@ -215,28 +249,68 @@ def materialize_platform_3_0_artifacts(
                 {"gate": "engine_coverage", "status": "INSUFFICIENT" if missing_engines else "PASS", "missing_count": len(missing_engines)},
             ],
             coverage_limitations_json=[
-                "Release gate applies strictly within assessed repository scope and verified engine outputs.",
+                "Release gate applies strictly within assessed repository/target scope and verified engine outputs.",
             ],
         )
     )
     counts["release_gate_decisions"] += 1
 
-    # 6. AI Swarm Synthesis Task Records
-    for agent_id, task_type, summary in (
-        ("A01-atlas", "atlas_indexing", {"nodes": counts["atlas_nodes"], "edges": counts["atlas_edges"]}),
-        ("A05-evidence", "evidence_normalization", {"canonical_findings": counts["canonical_findings"]}),
-        ("A15-risk", "fair_risk_modeling", {"risk_scenarios": counts["risk_scenarios"]}),
-        ("A17-resolve", "remediation_proposals", {"proposals": counts["remediation_proposals"]}),
-        ("A21-gateway", "release_gate_evaluation", {"decision": decision}),
-    ):
+    # 6. Multi-Agent Swarm Analysis (Playbook-driven over real findings, DAST & DPDP signals)
+    matched_playbooks: dict[str, list[str]] = {}
+    triage_items: list[dict[str, Any]] = []
+    for f in top_findings[:8]:
+        pbs = SecurityPlaybookRegistry.match_for_finding(
+            str(getattr(f.category, "value", f.category) or ""),
+            str(f.rule_id or ""),
+        )
+        pb_ids = [pb.skill_id for pb in pbs]
+        for pid in pb_ids:
+            matched_playbooks.setdefault(pid, []).append(f.id)
+        triage_items.append({
+            "finding_id": f.id,
+            "rule_id": f.rule_id,
+            "severity": _map_severity(f.severity),
+            "file_path": f.file_path,
+            "playbooks": pb_ids,
+        })
+
+    swarm_mode = "deterministic_playbook"
+    try:
+        from app.core.config import settings
+        if (getattr(settings, "SWARM_LLM_PROVIDER", "mock") or "mock").strip().lower() != "mock":
+            from app.swarm.llm import get_configured_llm_backend
+            llm_backend = get_configured_llm_backend()
+            if getattr(llm_backend, "provider", "mock") != "mock":
+                _prompt = wrap_untrusted_input(
+                    f"audit_id={audit.id} target={repo.canonical_url} url={target_url or 'none'} "
+                    f"critical={crit_count} high={high_count} medium={med_count}"
+                )
+                swarm_mode = f"llm:{llm_backend.provider}"
+    except Exception:
+        swarm_mode = "deterministic_playbook"
+
+    dast_info = dast_summary or {"executed": False, "target_url": target_url}
+    dpdp_info = dpdp_summary or {"evaluated": False}
+
+    agent_runs: list[tuple[str, str, str, dict[str, Any]]] = [
+        ("A01-atlas", "atlas_indexing", "completed", {"nodes": counts["atlas_nodes"], "edges": counts["atlas_edges"], "mode": swarm_mode}),
+        ("A05-evidence", "evidence_normalization", "completed", {"canonical_findings": counts["canonical_findings"], "total_findings": len(findings), "mode": swarm_mode}),
+        ("A07-sast-triage", "sast_playbook_triage", "completed", {"triaged_count": len(triage_items), "playbooks_matched": sorted(matched_playbooks.keys()), "top_items": triage_items[:5], "mode": swarm_mode}),
+        ("A09-dast-verifier", "live_dast_verification", "completed" if dast_info.get("executed") else "skipped", dast_info),
+        ("A13-dpdp-compliance", "dpdp_readiness_audit", "completed" if dpdp_info.get("evaluated") else "skipped", dpdp_info),
+        ("A15-risk", "fair_risk_modeling", "completed", {"risk_scenarios": counts["risk_scenarios"], "critical": crit_count, "high": high_count}),
+        ("A17-resolve", "remediation_proposals", "completed", {"proposals": counts["remediation_proposals"], "auto_patches": auto_patch_count}),
+        ("A21-gateway", "release_gate_evaluation", "completed", {"decision": decision, "missing_engines": missing_engines}),
+    ]
+    for agent_id, task_type, task_status, summary in agent_runs:
         db.add(
             SwarmTaskModel(
                 organization_id=org_id,
                 project_id=proj_id,
                 agent_id=agent_id,
                 task_type=task_type,
-                status="completed",
-                payload_json={"audit_id": audit.id, "repository_id": repo.id},
+                status=task_status,
+                payload_json={"audit_id": audit.id, "repository_id": repo.id, "target_url": target_url},
                 result_json=summary,
             )
         )

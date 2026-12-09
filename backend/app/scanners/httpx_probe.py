@@ -18,7 +18,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
-from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
+from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.schemas.enums import Confidence, ScannerName, Severity
 from app.schemas.finding import FindingCreate, FindingRemediation
 
@@ -39,7 +39,7 @@ class HttpxProbeAdapter(BaseScannerAdapter):
     Python `httpx` GET probe against the verified target URL.
     """
 
-    VERSION = "1.6.10"
+    VERSION = "1.13.1"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -72,21 +72,24 @@ class HttpxProbeAdapter(BaseScannerAdapter):
 
         assert_safe_target_url(target_url)
 
-        cli_bin = find_cli_tool("httpx")
-        in_docker = cli_bin is None and sandbox_tool_available("httpx")
+        in_docker = is_docker_sandbox_active() and sandbox_tool_available("httpx")
+        cli_bin = None if in_docker else find_cli_tool("httpx")
         if cli_bin or in_docker:
             cmd = [
                 "httpx" if in_docker else cli_bin,
                 "-u",
                 target_url,
                 "-json",
+                "-irh",
                 "-title",
                 "-tech-detect",
                 "-status-code",
                 "-silent",
             ]
             try:
-                code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=60)
+                code, stdout, stderr, duration_ms = execute_sandboxed_command(
+                    cmd, worktree_dir, timeout_seconds=60, allow_network=True
+                )
                 if code == 0 and stdout.strip():
                     return ScannerExecutionResult(
                         scanner=ScannerName.CUSTOM,

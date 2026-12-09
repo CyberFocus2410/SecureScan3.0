@@ -363,7 +363,7 @@ export async function uploadRepositoryFolder(
 }
 
 export async function startAudit(
-  repositoryId: string,
+  repositoryId: string | undefined,
   scopes = ['SECURITY', 'DPDP'],
   commitSha?: string,
   targetId?: string,
@@ -373,7 +373,7 @@ export async function startAudit(
   return secureRequest<{ audit_id: string; status: string }>('/audits', {
     method: 'POST',
     body: {
-      repository_id: repositoryId,
+      repository_id: repositoryId || undefined,
       scopes,
       commit_sha: commitSha,
       target_id: targetId,

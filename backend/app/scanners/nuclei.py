@@ -16,7 +16,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
-from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
+from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.schemas.enums import Confidence, ScannerName, Severity
 from app.schemas.finding import FindingCreate, FindingRemediation
 
@@ -38,7 +38,7 @@ class NucleiAdapter(BaseScannerAdapter):
     is not installed; never fabricates pass or vulnerability results.
     """
 
-    VERSION = "3.3.7"
+    VERSION = "3.11.1"
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -71,8 +71,8 @@ class NucleiAdapter(BaseScannerAdapter):
 
         assert_safe_target_url(target_url)
 
-        cli_bin = find_cli_tool("nuclei")
-        in_docker = cli_bin is None and sandbox_tool_available("nuclei")
+        in_docker = is_docker_sandbox_active() and sandbox_tool_available("nuclei")
+        cli_bin = None if in_docker else find_cli_tool("nuclei")
         if not cli_bin and not in_docker:
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
@@ -85,22 +85,40 @@ class NucleiAdapter(BaseScannerAdapter):
                 fallback=False,
             )
 
+        template_args = (
+            [
+                "-t",
+                "/opt/nuclei-templates/ssl",
+                "-t",
+                "/opt/nuclei-templates/http/exposures/configs",
+                "-t",
+                "/opt/nuclei-templates/http/misconfiguration/http-missing-security-headers.yaml",
+            ]
+            if in_docker
+            else []
+        )
         cmd = [
             "nuclei" if in_docker else cli_bin,
             "-u",
             target_url,
+            *template_args,
             "-jsonl",
             "-silent",
             "-nc",
+            "-no-interactsh",
             "-severity",
-            "critical,high,medium,low",
+            "critical,high,medium,low,info",
             "-rate-limit",
-            "10",
+            "80",
+            "-c",
+            "25",
             "-timeout",
-            "10",
+            "3",
         ]
         try:
-            code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir, timeout_seconds=180)
+            code, stdout, stderr, duration_ms = execute_sandboxed_command(
+                cmd, worktree_dir, timeout_seconds=180, allow_network=True
+            )
         except Exception as exc:
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
