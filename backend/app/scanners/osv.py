@@ -101,7 +101,7 @@ class OsvScannerAdapter(CybersecurityEngineAdapter):
                     for finding in findings:
                         finding.source_tool = ScannerName.OSV_SCANNER.value
                     return ScannerExecutionResult(
-                        ScannerName.OSV_SCANNER, "unknown", "COMPLETED", duration,
+                        ScannerName.OSV_SCANNER, self.VERSION, "COMPLETED", duration,
                         raw_findings=findings, external_status="COMPLETED", exit_code=exit_code,
                     )
             except (TimeoutError, subprocess.TimeoutExpired):

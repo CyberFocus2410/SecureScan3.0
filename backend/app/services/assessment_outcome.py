@@ -131,6 +131,8 @@ def reconcile_assessment(db, audit, *, sbom_components=None):
                 refs = metrics.get("control_refs")
                 valid = bool(isinstance(refs, list) and refs and all(isinstance(ref, str) for ref in refs)
                              and len(refs) == len(control_ids[domain]) and set(refs) == control_ids[domain])
+            elif component == "dynamic":
+                valid = bool(metrics.get("target_url"))
             if not valid:
                 state = "NOT_VERIFIED"
         rows[component].append(state)

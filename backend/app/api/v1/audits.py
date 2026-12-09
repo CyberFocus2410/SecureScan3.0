@@ -19,7 +19,8 @@ from app.authorization.resource_isolation import (
 from app.core.db import get_db
 from app.core.session import get_session_id
 from app.core.config import settings
-from app.core.assessment_execution import require_static_execution
+from urllib.parse import urlparse
+from app.core.assessment_execution import execution_capabilities, require_static_execution
 from app.core.errors import (
     RepoNotFoundError,
     AuditNotFoundError,
@@ -120,36 +121,50 @@ def start_audit(
     Queue a new audit for the specified repository (FR-AUD-01, D-11).
     Enforces tenant/project isolation or legacy per-session quotas and deduplication.
     """
-    repo = authorize_repository_access(
-        db,
-        repo_id=str(payload.repository_id),
-        principal=principal,
-        session_id=session_id,
-        permission=Permission.REPOSITORY_READ,
-    )
+    if payload.repository_id is not None:
+        repo = authorize_repository_access(
+            db,
+            repo_id=str(payload.repository_id),
+            principal=principal,
+            session_id=session_id,
+            permission=Permission.REPOSITORY_READ,
+        )
 
-    if principal is not None:
-        if payload.organization_id and payload.organization_id != repo.organization_id:
-            raise HTTPException(status_code=404, detail="Resource not found.")
-        if payload.project_id and payload.project_id != repo.project_id:
-            raise HTTPException(status_code=404, detail="Resource not found.")
-        try:
-            require_authorized(
+        if principal is not None:
+            if payload.organization_id and payload.organization_id != repo.organization_id:
+                raise HTTPException(status_code=404, detail="Resource not found.")
+            if payload.project_id and payload.project_id != repo.project_id:
+                raise HTTPException(status_code=404, detail="Resource not found.")
+            try:
+                require_authorized(
+                    db,
+                    AuthorizationRequest(
+                        principal=principal,
+                        permission=Permission.ASSESSMENT_EXECUTE,
+                        organization_id=repo.organization_id,
+                        project_id=repo.project_id,
+                        resource_type="repository",
+                        resource_id=repo.id,
+                    ),
+                    not_found_on_deny=True,
+                )
+            except AuthorizationDeniedError as exc:
+                raise HTTPException(status_code=exc.status_code, detail="Assessment execution is unavailable or forbidden.") from exc
+
+        if payload.target_id:
+            target = authorize_target_access(
                 db,
-                AuthorizationRequest(
-                    principal=principal,
-                    permission=Permission.ASSESSMENT_EXECUTE,
-                    organization_id=repo.organization_id,
-                    project_id=repo.project_id,
-                    resource_type="repository",
-                    resource_id=repo.id,
-                ),
-                not_found_on_deny=True,
+                target_id=str(payload.target_id),
+                principal=principal,
+                session_id=session_id,
+                permission=Permission.PROJECT_READ,
             )
-        except AuthorizationDeniedError as exc:
-            raise HTTPException(status_code=exc.status_code, detail="Assessment execution is unavailable or forbidden.") from exc
-
-    if payload.target_id:
+            if principal is not None and (target.organization_id != repo.organization_id or target.project_id != repo.project_id):
+                raise HTTPException(status_code=404, detail="Resource not found.")
+            assert_target_can_be_scanned(db, target.id, requires_active_testing=False)
+    else:
+        if not payload.target_id:
+            raise HTTPException(status_code=422, detail="Either repository_id or target_id must be supplied.")
         target = authorize_target_access(
             db,
             target_id=str(payload.target_id),
@@ -157,13 +172,61 @@ def start_audit(
             session_id=session_id,
             permission=Permission.PROJECT_READ,
         )
-        if principal is not None and (target.organization_id != repo.organization_id or target.project_id != repo.project_id):
-            raise HTTPException(status_code=404, detail="Resource not found.")
-        assert_target_can_be_scanned(db, target.id, requires_active_testing=True)
+        if principal is not None:
+            org_id = payload.organization_id or target.organization_id
+            proj_id = payload.project_id or target.project_id
+            if (payload.organization_id and payload.organization_id != target.organization_id) or (
+                payload.project_id and payload.project_id != target.project_id
+            ):
+                raise HTTPException(status_code=404, detail="Resource not found.")
+            try:
+                require_authorized(
+                    db,
+                    AuthorizationRequest(
+                        principal=principal,
+                        permission=Permission.ASSESSMENT_EXECUTE,
+                        organization_id=org_id,
+                        project_id=proj_id,
+                        resource_type="target",
+                        resource_id=target.id,
+                    ),
+                    not_found_on_deny=True,
+                )
+            except AuthorizationDeniedError as exc:
+                raise HTTPException(status_code=exc.status_code, detail="Assessment execution is unavailable or forbidden.") from exc
+        assert_target_can_be_scanned(db, target.id, requires_active_testing=False)
+        parsed_host = (urlparse(target.url).hostname or "web-target").lower()
+        web_canonical = f"web://{parsed_host}"
+        repo_q = db.query(RepositoryModel).filter(RepositoryModel.canonical_url == web_canonical)
+        if target.organization_id:
+            repo_q = repo_q.filter(
+                RepositoryModel.organization_id == target.organization_id,
+                RepositoryModel.project_id == target.project_id,
+            )
+        else:
+            repo_q = repo_q.filter(RepositoryModel.organization_id.is_(None))
+        repo = repo_q.first()
+        if not repo:
+            repo = RepositoryModel(
+                id=str(uuid.uuid4()),
+                organization_id=target.organization_id,
+                project_id=target.project_id,
+                github_owner="web-target",
+                github_repo=parsed_host[:100],
+                canonical_url=web_canonical,
+                default_branch="main",
+            )
+            db.add(repo)
+            db.flush()
+            if principal is None:
+                db.add(RepositoryAccessModel(repository_id=repo.id, session_id=session_id))
+            db.commit()
+            db.refresh(repo)
 
     require_static_execution()
-    if any(scope.value == "DAST" for scope in payload.scopes):
-        raise HTTPException(status_code=503, detail="Dynamic assessment is unavailable.")
+    if any(scope.value == "DAST" for scope in payload.scopes) or payload.target_id:
+        if execution_capabilities().get("dynamic") != "AVAILABLE":
+            raise HTTPException(status_code=503, detail="Dynamic assessment is unavailable.")
 
     # Enforce concurrency and deduplication quotas
     check_session_quotas_and_dedupe(

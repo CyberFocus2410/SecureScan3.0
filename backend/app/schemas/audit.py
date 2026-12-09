@@ -32,7 +32,7 @@ class Repository(BaseModel):
 
 
 class AuditCreate(BaseModel):
-    repository_id: UUID
+    repository_id: UUID | None = None
     scopes: list[AuditScope] = [AuditScope.SECURITY, AuditScope.DPDP]
     commit_sha: str | None = None
     target_id: str | None = None

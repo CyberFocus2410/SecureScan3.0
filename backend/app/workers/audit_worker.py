@@ -1,4 +1,6 @@
 """Background audit worker and pipeline state machine orchestrator."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import logging
 import os
 from uuid import uuid4
 import shutil
@@ -16,13 +18,17 @@ from app.core.errors import (
     DuplicateActiveAuditError,
     AuditNotFoundError
 )
+from app.dpdp.live_site_audit import LiveSiteDpdpAuditor
 from app.models.models import (
     AuditModel,
     EVIDENCE_REVISION,
+    FindingModel,
     RepositoryModel,
     RepositoryAccessModel,
     AuditEventModel,
-    ToolRunModel
+    ScannerRunModel,
+    TargetModel,
+    ToolRunModel,
 )
 from app.services.github_import import (
     clone_shallow_worktree,
@@ -193,13 +199,16 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             return
 
         is_uploaded = repo.canonical_url.startswith("upload://")
+        is_web_only = repo.canonical_url.startswith("web://")
         log_audit_event(
             db,
             audit_id=audit_id,
             stage="IMPORTING",
             state="IN_PROGRESS",
             message=(
-                f"Loading uploaded repository '{repo.github_repo}'"
+                f"Preparing live website target workspace '{repo.github_repo}'"
+                if is_web_only
+                else f"Loading uploaded repository '{repo.github_repo}'"
                 if is_uploaded
                 else f"Starting safe clone of {repo.canonical_url}"
             )
@@ -207,9 +216,12 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
 
         target_dir = worktree_dir or (settings.WORKTREE_STORAGE_DIR / str(audit_id))
 
-        # Check if local fixture, uploaded archive, or clone remote
+        # Check if web-only target, local fixture, uploaded archive, or clone remote
         if not target_dir.exists():
-            if is_uploaded:
+            if is_web_only:
+                target_dir.mkdir(parents=True, exist_ok=True)
+                resolved_sha = audit.commit_sha
+            elif is_uploaded:
                 staged_upload_dir = settings.WORKTREE_STORAGE_DIR / "uploads" / str(repo.id)
                 if not staged_upload_dir.exists():
                     raise RuntimeError(
@@ -227,7 +239,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         else:
             resolved_sha = audit.commit_sha or repo.last_commit_sha
 
-        languages, frameworks = detect_languages_and_frameworks(target_dir)
+        languages, frameworks = ([], []) if is_web_only else detect_languages_and_frameworks(target_dir)
         repo.last_commit_sha = resolved_sha
         repo.detected_languages = languages
         repo.detected_frameworks = frameworks
@@ -273,12 +285,17 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         ]
 
         scanner_results = []
-        for adapter in adapters:
+
+        def _run_adapter_task(adapter):
             meta = adapter.metadata()
             component = getattr(adapter, "tool_name", meta.name.value)
             applicability = None
             try:
-                if adapter.supports(languages, frameworks):
+                if is_web_only:
+                    result = ScannerExecutionResult(
+                        meta.name, "unknown", "NOT_APPLICABLE", 0, error_code="WEB_TARGET_ONLY",
+                    )
+                elif adapter.supports(languages, frameworks):
                     ctx = adapter.prepare(target_dir)
                     ctx["detected_languages"] = languages
                     ctx["detected_frameworks"] = frameworks
@@ -304,28 +321,34 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 result = ScannerExecutionResult(
                     meta.name, "unknown", "FAILED", 0, error_code=type(exc).__name__
                 )
-            actual_tool = result.source_tool or getattr(result.scanner, "value", result.scanner)
-            fallback = result.fallback or (actual_tool == "custom" and meta.name.value != "custom")
-            if actual_tool == "custom":
-                actual_tool = f"{component}_builtin_fallback" if fallback else component
-            result.source_tool = actual_tool
-            result.fallback = fallback
-            # A built-in substitute can emit observations but cannot establish external coverage.
-            if fallback and result.status == "COMPLETED":
-                result.status = "NOT_VERIFIED"
-            result.execution_ref = str(uuid4())
-            scanner_results.append(result)
-            _record_component(
-                db, audit_id, component, result.status, tool=actual_tool, version=result.version,
-                duration_ms=result.duration_ms,
-                findings_count=len(result.raw_findings),
-                fallback=fallback, external_status=result.external_status,
-                exit_code=result.exit_code, error_code=result.error_code,
-                applicability=applicability, execution_ref=result.execution_ref,
-            )
-            log_audit_event(
-                db, audit_id, "SCANNING", result.status, f"{actual_tool}: {result.status}"
-            )
+            return meta, component, applicability, result
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(_run_adapter_task, adapter) for adapter in adapters]
+            for fut in as_completed(futures):
+                meta, component, applicability, result = fut.result()
+                actual_tool = result.source_tool or getattr(result.scanner, "value", result.scanner)
+                fallback = result.fallback or (actual_tool == "custom" and meta.name.value != "custom")
+                if actual_tool == "custom":
+                    actual_tool = f"{component}_builtin_fallback" if fallback else component
+                result.source_tool = actual_tool
+                result.fallback = fallback
+                # A built-in substitute can emit observations but cannot establish external coverage.
+                if fallback and result.status == "COMPLETED":
+                    result.status = "NOT_VERIFIED"
+                result.execution_ref = str(uuid4())
+                scanner_results.append(result)
+                _record_component(
+                    db, audit_id, component, result.status, tool=actual_tool, version=result.version,
+                    duration_ms=result.duration_ms,
+                    findings_count=len(result.raw_findings),
+                    fallback=fallback, external_status=result.external_status,
+                    exit_code=result.exit_code, error_code=result.error_code,
+                    applicability=applicability, execution_ref=result.execution_ref,
+                )
+                log_audit_event(
+                    db, audit_id, "SCANNING", result.status, f"{actual_tool}: {result.status}"
+                )
 
         # 3. NORMALIZING Stage
         log_audit_event(
@@ -351,41 +374,59 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         )
 
         # 3b. SBOM Extraction & Persistence (Step 4, ADR-002)
-        try:
-            inventory = inspect_dependency_inventory(target_dir)
-            persisted_count = persist_sbom_components(db, audit_id, inventory.components)
-            if persisted_count > 0:
-                log_audit_event(
-                    db,
-                    audit_id=audit_id,
-                    stage="NORMALIZING",
-                    state="DONE",
-                    message=f"SBOM generated: cataloged {persisted_count} components across lockfiles."
+        if is_web_only:
+            _record_component(db, audit_id, "sbom", "NOT_APPLICABLE", scope="web-target-only")
+        else:
+            try:
+                inventory = inspect_dependency_inventory(target_dir)
+                persisted_count = persist_sbom_components(db, audit_id, inventory.components)
+                if persisted_count > 0:
+                    log_audit_event(
+                        db,
+                        audit_id=audit_id,
+                        stage="NORMALIZING",
+                        state="DONE",
+                        message=f"SBOM generated: cataloged {persisted_count} components across lockfiles."
+                    )
+                _record_component(
+                    db, audit_id, "sbom", inventory.status, inputs=inventory.inputs,
+                    components_count=persisted_count, scope="root-dependency-inventory",
+                    inventory_outcome="COMPLETE" if inventory.status == "COMPLETED" else
+                    "PARTIAL" if persisted_count else "UNAVAILABLE",
                 )
-            _record_component(
-                db, audit_id, "sbom", inventory.status, inputs=inventory.inputs,
-                components_count=persisted_count, scope="root-dependency-inventory",
-                inventory_outcome="COMPLETE" if inventory.status == "COMPLETED" else
-                "PARTIAL" if persisted_count else "UNAVAILABLE",
-            )
-        except Exception:
-            db.rollback()
-            _record_component(db, audit_id, "sbom", "FAILED")
+            except Exception:
+                db.rollback()
+                _record_component(db, audit_id, "sbom", "FAILED")
 
         # 3b. OPTIONAL DYNAMIC (DAST) & RUNTIME DATABASE SCANNERS (capability-gated)
+        target_url = None
+        dast_crawled_pages = []
+        dast_summary: dict = {"executed": False, "target_url": None}
         if audit.target_id and execution_capabilities().get("dynamic") == "AVAILABLE":
-            from app.models.models import TargetModel
             from app.dast.pipeline import DastPipeline
             target_obj = db.get(TargetModel, audit.target_id)
             target_url = getattr(target_obj, "url", None) or getattr(target_obj, "primary_url", None) if target_obj else None
             if target_url:
+                log_audit_event(
+                    db, audit_id, "DAST", "IN_PROGRESS",
+                    f"Running live website DAST, HTTP probe, and Nuclei scans on {target_url}",
+                )
                 try:
-                    dast_res = DastPipeline.run_scan(target_url=target_url, target_id=audit.target_id, db=db)
+                    dast_res = DastPipeline.run_scan(
+                        target_url=target_url,
+                        target_id=audit.target_id,
+                        db=db,
+                        passive_only=not bool(getattr(target_obj, "verified", False)),
+                        progress_cb=lambda phase, _pct, msg: log_audit_event(
+                            db, audit_id, f"DAST:{phase}", "IN_PROGRESS", msg
+                        ),
+                    )
+                    dast_crawled_pages = getattr(dast_res, "crawled_pages", None) or []
                     for df in dast_res.findings:
                         db.add(FindingModel(
-                            id=str(uuid.uuid4()),
+                            id=str(uuid4()),
                             audit_id=audit_id,
-                            fingerprint=str(df.get("fingerprint") or uuid.uuid4().hex[:16]),
+                            fingerprint=str(df.get("fingerprint") or uuid4().hex[:16]),
                             scanner_name="dast_zap",
                             scanner_version="2.15.0",
                             rule_id=str(df.get("rule_id") or "dast-finding"),
@@ -400,7 +441,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                             technical_fix=str(df.get("remediation") or "Apply runtime HTTP/TLS hardening."),
                         ))
                     db.add(ScannerRunModel(
-                        id=str(uuid.uuid4()),
+                        id=str(uuid4()),
                         audit_id=audit_id,
                         scanner="dast_zap",
                         version="2.15.0",
@@ -408,19 +449,22 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         duration_ms=int(dast_res.duration_seconds * 1000),
                         findings_count=len(dast_res.findings),
                     ))
-                    _record_component(db, audit_id, "dast", "COMPLETED")
+                    db.commit()
+                    _record_component(db, audit_id, "dynamic", "COMPLETED", target_url=target_url)
 
                     # Complementary Strix-inspired HTTP probe & Nuclei template scan
                     from app.scanners.httpx_probe import HttpxProbeAdapter
                     from app.scanners.nuclei import NucleiAdapter
+                    sub_counts: dict[str, int] = {}
                     for dast_cls, dast_name in ((HttpxProbeAdapter, "httpx_probe"), (NucleiAdapter, "nuclei")):
                         inst = dast_cls()
                         res = inst.execute(target_dir, {"target_url": target_url})
+                        sub_counts[dast_name] = len(res.raw_findings)
                         for rf in res.raw_findings:
                             db.add(FindingModel(
-                                id=str(uuid.uuid4()),
+                                id=str(uuid4()),
                                 audit_id=audit_id,
-                                fingerprint=str(getattr(rf, "fingerprint", None) or uuid.uuid4().hex[:16]),
+                                fingerprint=str(getattr(rf, "fingerprint", None) or uuid4().hex[:16]),
                                 scanner_name=dast_name,
                                 scanner_version=res.version,
                                 rule_id=rf.rule_id,
@@ -436,7 +480,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                                 technical_fix=rf.technical_fix,
                             ))
                         db.add(ScannerRunModel(
-                            id=str(uuid.uuid4()),
+                            id=str(uuid4()),
                             audit_id=audit_id,
                             scanner=dast_name,
                             version=res.version,
@@ -445,9 +489,19 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                             findings_count=len(res.raw_findings),
                             error_code=res.error_code,
                         ))
+                        db.commit()
+                        log_audit_event(db, audit_id, "DAST", res.status, f"{dast_name}: {res.status} ({len(res.raw_findings)} findings)")
+                    dast_summary = {
+                        "executed": True,
+                        "target_url": target_url,
+                        "crawled_urls_count": len(dast_res.crawled_urls),
+                        "dast_findings": len(dast_res.findings),
+                        **sub_counts,
+                    }
                 except Exception as exc:
+                    db.rollback()
                     db.add(ScannerRunModel(
-                        id=str(uuid.uuid4()),
+                        id=str(uuid4()),
                         audit_id=audit_id,
                         scanner="dast_zap",
                         version="2.15.0",
@@ -456,7 +510,9 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         findings_count=0,
                         error_code=type(exc).__name__,
                     ))
-                    _record_component(db, audit_id, "dast", "FAILED")
+                    db.commit()
+                    _record_component(db, audit_id, "dynamic", "FAILED", target_url=target_url)
+                    log_audit_event(db, audit_id, "DAST", "FAILED", f"Live DAST failed ({type(exc).__name__}).")
 
         if audit.target_id and execution_capabilities().get("runtime_database") == "AVAILABLE":
             from app.scanners.database_runtime import DatabaseRuntimeScanner
@@ -525,19 +581,45 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         )
 
         scope_set = {str(s).upper() for s in (audit.scopes or [])}
+        dpdp_summary: dict = {"evaluated": False}
         if "DPDP" in scope_set or "BOTH" in scope_set:
             as_of_val = None
             if getattr(settings, "AS_OF_DATE", None):
                 try:
                     as_of_val = datetime.strptime(str(settings.AS_OF_DATE)[:10], "%Y-%m-%d").date()
                 except (ValueError, TypeError) as exc:
-                    import logging
                     logging.getLogger("securescan.worker").warning("Invalid AS_OF_DATE %r: %s", settings.AS_OF_DATE, exc)
+            live_dpdp_signals = None
+            if target_url:
+                try:
+                    live_dpdp_signals = LiveSiteDpdpAuditor.audit(target_url, crawled_pages=dast_crawled_pages)
+                    log_audit_event(
+                        db,
+                        audit_id=audit_id,
+                        stage="DPDP",
+                        state="DONE",
+                        message=(
+                            f"Live website DPDP audit complete ({live_dpdp_signals.get('pages_inspected', 0)} pages, "
+                            f"privacy_notice={live_dpdp_signals.get('privacy_notice_found')}, "
+                            f"trackers={len(live_dpdp_signals.get('third_party_trackers') or [])})"
+                        ),
+                    )
+                except Exception as exc:
+                    logging.getLogger("securescan.worker").warning("Live site DPDP inspection failed: %s", exc)
             dpdp_controls = evaluate_dpdp_controls(
                 db=db,
                 audit_id=audit_id,
-                as_of_date=as_of_val or date.today()
+                as_of_date=as_of_val or date.today(),
+                target_dir=None if is_web_only else target_dir,
+                live_dpdp_signals=live_dpdp_signals,
             )
+            dpdp_summary = {
+                "evaluated": True,
+                "controls_count": len(dpdp_controls),
+                "evidence_supports": sum(1 for c in dpdp_controls if c.readiness_label == "evidence_supports"),
+                "potential_gap": sum(1 for c in dpdp_controls if c.readiness_label == "potential_gap"),
+                "live_dpdp": live_dpdp_signals or {},
+            }
 
             _record_component(db, audit_id, "dpdp_controls", "COMPLETED", control_refs=[row.id for row in dpdp_controls])
 
@@ -545,14 +627,32 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         try:
             from app.workers.platform_synthesis import materialize_platform_3_0_artifacts
 
-            materialize_platform_3_0_artifacts(
+            log_audit_event(
+                db,
+                audit_id=audit_id,
+                stage="SWARM",
+                state="IN_PROGRESS",
+                message="Running multi-agent security, DAST, DPDP, risk, and remediation Swarm team",
+            )
+            swarm_counts = materialize_platform_3_0_artifacts(
                 db,
                 audit=audit,
                 repo=repo,
-                target_dir=target_dir,
+                target_dir=None if is_web_only else target_dir,
                 coverage=coverage,
+                target_url=target_url,
+                dast_summary=dast_summary,
+                dpdp_summary=dpdp_summary,
             )
-        except Exception:
+            log_audit_event(
+                db,
+                audit_id=audit_id,
+                stage="SWARM",
+                state="DONE",
+                message=f"Swarm agents completed ({swarm_counts.get('swarm_tasks', 0)} tasks, {swarm_counts.get('remediation_proposals', 0)} remediation proposals).",
+            )
+        except Exception as exc:
+            logging.getLogger("securescan.worker").warning("Platform synthesis failed: %s", exc)
             db.rollback()
         audit.status = "COMPLETED" if coverage["complete"] else "PARTIAL"
         audit.current_stage = "COMPLETED"

@@ -5,7 +5,10 @@ from dataclasses import asdict, is_dataclass
 from typing import Callable, Dict, List, Optional, Any
 from urllib.parse import urlparse
 
+import httpx
 from sqlalchemy.orm import Session
+
+from app.core.assessment_execution import execution_capabilities
 
 from app.core.errors import TargetNotVerifiedError, ConsentRequiredError, DastDisabledError, SSRFBlockedError
 from app.core.safe_fetch import assert_safe_target_url
@@ -38,6 +41,7 @@ class DastExecutionResult:
         self.crawled_urls = crawled_urls
         self.duration_seconds = duration_seconds
         self.zero_data_extraction_proven = zero_data_extraction_proven
+        self.crawled_pages: List[CrawledPage] = []
 
 
 class DastPipeline:
@@ -65,7 +69,8 @@ class DastPipeline:
         intensity: str = "Standard",
         static_findings: Optional[List[Dict[str, Any]]] = None,
         progress_cb: Optional[Callable[[str, int, str], None]] = None,
-        is_cancelled: Optional[Callable[[], bool]] = None
+        is_cancelled: Optional[Callable[[], bool]] = None,
+        passive_only: bool = False,
     ) -> DastExecutionResult:
         start_time = time.time()
 
@@ -79,7 +84,20 @@ class DastPipeline:
         emit_progress("GATE_CHECK", 5, "Verifying target ownership, consent, and scope boundaries...")
         if db is None or not target_id:
             raise DastDisabledError("Runtime assessment requires the isolated execution and authorization boundary.")
-        assert_target_can_be_scanned(db=db, target_id=target_id, requires_active_testing=True)
+        if passive_only and execution_capabilities().get("dynamic") != "AVAILABLE":
+            raise DastDisabledError("Dynamic assessment is unavailable.")
+        target_obj = assert_target_can_be_scanned(
+            db=db, target_id=target_id, requires_active_testing=not passive_only
+        )
+        can_run_active = False
+        if not passive_only:
+            can_run_active = True
+        elif bool(getattr(target_obj, "verified", False)):
+            try:
+                assert_target_can_be_scanned(db=db, target_id=target_id, requires_active_testing=True)
+                can_run_active = True
+            except DastDisabledError:
+                can_run_active = False
 
         # Anti-SSRF Check
         assert_safe_target_url(target_url)
@@ -159,14 +177,14 @@ class DastPipeline:
                                 r = client.get(s_url)
                                 if r.status_code == 200:
                                     scripts_dict[s_url] = r.text
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Failed to fetch script %s: %s", s_url, exc)
 
             fe_findings = FrontendAnalyzer.audit_page(page.url, page.text, scripts_dict)
             raw_findings.extend(fe_findings)
 
-        # Step 7: Safe Backend Exposure & Active Probes
-        if intensity.lower() in ("standard", "deep"):
+        # Step 7: Safe Backend Exposure & Active Probes (strictly gated on verified target)
+        if can_run_active and intensity.lower() in ("standard", "deep"):
             emit_progress("BACKEND_PROBES", 85, "Executing safe, non-destructive backend exposure and injection probes...")
             try:
                 backend_tester = BackendExposureTester(base_url=target_url, timeout=4.0)
@@ -209,7 +227,7 @@ class DastPipeline:
         duration = time.time() - start_time
         emit_progress("COMPLETE", 100, f"DAST testing completed in {duration:.1f}s. Zero data extraction verified.")
 
-        return DastExecutionResult(
+        res_obj = DastExecutionResult(
             target_url=target_url,
             findings=final_findings,
             evidenced_passes=passes,
@@ -217,3 +235,5 @@ class DastPipeline:
             duration_seconds=duration,
             zero_data_extraction_proven=True
         )
+        res_obj.crawled_pages = crawled_pages
+        return res_obj

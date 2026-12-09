@@ -19,7 +19,8 @@ from app.core.errors import (
     ErrorCode,
     SSRFBlockedError
 )
-from app.core.safe_fetch import is_safe_url, safe_fetch
+from app.core.assessment_execution import execution_capabilities
+from app.core.safe_fetch import assert_safe_target_url, is_safe_url, safe_fetch
 from app.models.models import (
     TargetModel,
     TargetVerificationModel,
@@ -288,8 +289,25 @@ def assert_target_can_be_scanned(
         raise TargetNotFoundError(f"Target ID '{target_id}' does not exist.")
 
     if not requires_active_testing:
+        assert_safe_target_url(target.url)
         return target
 
     if not settings.DAST_ENABLED:
         raise DastDisabledError("Active testing is disabled.")
-    raise DastDisabledError("Active testing requires a verified isolated worker and scoped authorization.")
+    if execution_capabilities().get("dynamic") != "AVAILABLE":
+        raise DastDisabledError("Active testing requires a verified isolated worker and scoped authorization.")
+
+    has_active_verification = (
+        bool(target.verified)
+        and db.query(TargetVerificationModel)
+        .filter(
+            TargetVerificationModel.target_id == target_id,
+            TargetVerificationModel.status == "VERIFIED",
+            TargetVerificationModel.expires_at > datetime.utcnow(),
+        )
+        .first()
+        is not None
+    )
+    if not has_active_verification:
+        raise DastDisabledError("Active testing requires a verified isolated worker and scoped authorization.")
+    return target
