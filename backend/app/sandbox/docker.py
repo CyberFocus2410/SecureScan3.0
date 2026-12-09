@@ -47,16 +47,23 @@ class DockerSandbox(SandboxEngine):
     def is_available(self) -> bool:
         if not self._binary:
             return False
-        try:
-            res = subprocess.run(
-                [self._binary, "info"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            )
-            return res.returncode == 0
-        except Exception:
-            return False
+        for attempt in range(2):
+            try:
+                res = subprocess.run(
+                    [self._binary, "version", "--format", "{{.Server.Version}}"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=15,
+                )
+                if res.returncode == 0:
+                    return True
+            except subprocess.TimeoutExpired:
+                if attempt == 0:
+                    continue
+                return False
+            except Exception:
+                return False
+        return False
 
     def build_container_cmd(
         self,

@@ -116,7 +116,13 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
                 py_launcher = (
                     "import base64, os; "
                     f"open('/tmp/semgrep_rules.yml', 'w', encoding='utf-8').write(base64.b64decode({b64_rules!r}).decode('utf-8')); "
-                    "os.execvp('semgrep', ['semgrep', 'scan', '--config', '/tmp/semgrep_rules.yml', '--metrics=off', '--disable-version-check', '--json', '--quiet', '/repo'])"
+                    "os.execvp('semgrep', ['semgrep', 'scan', '--config', '/tmp/semgrep_rules.yml', "
+                    "'--metrics=off', '--disable-version-check', "
+                    "'--exclude', 'node_modules', '--exclude', '.venv', '--exclude', 'venv', "
+                    "'--exclude', 'dist', '--exclude', 'build', '--exclude', '.git', "
+                    "'--exclude', '.pytest_cache', '--exclude', '__pycache__', "
+                    "'--exclude', 'SecureScan_3_Antigravity_Development_Kit', '--exclude', 'Upgrade', "
+                    "'--json', '--quiet', '/repo'])"
                 )
                 cmd = ["python3", "-c", py_launcher]
             else:
@@ -131,7 +137,9 @@ class SemgrepAdapter(CybersecurityEngineAdapter):
                     "--quiet"
                 ]
             try:
-                code, stdout, stderr, duration_ms = execute_sandboxed_command(cmd, worktree_dir)
+                code, stdout, stderr, duration_ms = execute_sandboxed_command(
+                    cmd, worktree_dir, timeout_seconds=180
+                )
                 result = ScannerExecutionResult(
                     scanner=ScannerName.SEMGREP,
                     version=self.VERSION,
