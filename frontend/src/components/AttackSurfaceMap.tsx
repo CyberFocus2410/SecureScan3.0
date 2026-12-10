@@ -46,8 +46,8 @@ export const AttackSurfaceMap: React.FC<AttackSurfaceMapProps> = ({ data, findin
     });
     seen.add('root');
 
-    // Extract routes from findings
-    const routeRegex = /\/([a-zA-Z0-9_\-{}]+(?:\/[a-zA-Z0-9_\-{}]+)*)/g;
+    // Extract routes from findings using a linear-time pattern (no nested quantifiers)
+    const routeRegex = /\/[a-zA-Z0-9_{}/-]+/g;
     const extractedRoutes = new Map<string, { risk: 'high' | 'medium' | 'low'; count: number }>();
 
     findings.forEach(f => {

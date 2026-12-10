@@ -137,7 +137,7 @@ When a user submits a repository like `https://github.com/CyberFocus2410/LostLin
 
 ### Stage 1: Strict URL Parsing & Security Canonicalization (AT-02)
 - Rejects non-HTTPS schemes (`http://`, `ssh://`, `git://`).
-- Rejects user credentials embedded in URLs (`https://user:pass@github.com/...`).
+- Rejects user credentials embedded in URLs (`https://<user>:<token> [at] github.com/...`).
 - Rejects IP addresses, port numbers, query strings (`?foo=bar`), and URL fragments (`#readme`).
 - Only accepts public `https://github.com/{owner}/{repo}` paths.
 - Canonicalizes `.git` endings.

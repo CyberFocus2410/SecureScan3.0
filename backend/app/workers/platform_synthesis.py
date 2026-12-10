@@ -186,7 +186,7 @@ def materialize_platform_3_0_artifacts(
                 "description": getattr(f, "description", None),
                 "severity": f.severity,
                 "priority": getattr(f, "priority", None),
-                "scanner_name": getattr(f, "scanner_name", None),
+                "scanner_name": getattr(f, "tool", None) or getattr(f, "scanner_name", None),
                 "file_path": f.file_path,
                 "start_line": f.start_line,
                 "snippet": getattr(f, "redacted_snippet", None),
