@@ -93,7 +93,7 @@ def _check_tool_in_image(binary: str, image: str, tool_name: str) -> bool:
         return False
 
 
-def sandbox_tool_available(tool_name: str) -> bool:
+def sandbox_tool_available(tool_name: str, image: str | None = None) -> bool:
     """Verify whether `tool_name` is installed inside the active Docker sandbox image."""
     if not is_docker_sandbox_active():
         return False
@@ -102,8 +102,38 @@ def sandbox_tool_available(tool_name: str) -> bool:
     binary = shutil.which("docker") or shutil.which("podman")
     if not binary:
         return False
-    image = getattr(settings, "SANDBOX_IMAGE", "python:3.11-slim")
-    return _check_tool_in_image(binary, image, tool_name)
+    target_image = image or getattr(settings, "SANDBOX_IMAGE", "python:3.11-slim")
+    return _check_tool_in_image(binary, target_image, tool_name)
+
+
+_IMAGE_INSPECT_CACHE: set[tuple[str, str]] = set()
+
+
+def image_available(image: str) -> bool:
+    """Return True if the specified container image is present locally."""
+    if not is_docker_sandbox_active():
+        return False
+    if not image or not re.fullmatch(r"[a-zA-Z0-9._:/@-]+", image):
+        return False
+    binary = shutil.which("docker") or shutil.which("podman")
+    if not binary:
+        return False
+    key = (binary, image)
+    if key in _IMAGE_INSPECT_CACHE:
+        return True
+    try:
+        res = subprocess.run(
+            [binary, "image", "inspect", image],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        if res.returncode == 0:
+            _IMAGE_INSPECT_CACHE.add(key)
+            return True
+        return False
+    except Exception:
+        return False
 
 
 def execute_sandboxed_command(
@@ -112,6 +142,10 @@ def execute_sandboxed_command(
     timeout_seconds: int | None = None,
     *,
     allow_network: bool = False,
+    image: str | None = None,
+    env_passthrough: list[str] | tuple[str, ...] | None = None,
+    limits_override: dict | None = None,
+    docker_opts: dict | None = None,
 ) -> Tuple[int, str, str, int]:
     """
     Execute scanner command through active sandbox engine (Docker, Bubblewrap, or SubprocessDev).
@@ -120,11 +154,21 @@ def execute_sandboxed_command(
     """
     require_static_execution()
     engine = get_sandbox_engine()
-    if allow_network and engine.name == "docker":
+    if engine.name == "docker":
+        merged_limits: dict = {}
+        if docker_opts:
+            merged_limits.update(docker_opts)
+        if limits_override:
+            merged_limits.update(limits_override)
+        if allow_network:
+            merged_limits["network"] = "bridge"
+        if env_passthrough:
+            merged_limits["env_passthrough"] = list(env_passthrough)
         return engine.execute(
             cmd,
             worktree_dir,
             timeout_seconds=timeout_seconds,
-            limits_override={"network": "bridge"},
+            limits_override=merged_limits or None,
+            image=image,
         )
     return engine.execute(cmd, worktree_dir, timeout_seconds=timeout_seconds)

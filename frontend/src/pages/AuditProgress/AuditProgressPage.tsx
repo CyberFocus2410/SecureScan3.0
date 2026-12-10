@@ -66,6 +66,7 @@ export const AuditProgressPage: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [scannerRuns, setScannerRuns] = useState<ScannerRun[]>([]);
   const [cancelling, setCancelling] = useState(false);
+  const [showNotApplicable, setShowNotApplicable] = useState(false);
 
   useEffect(() => {
     if (!auditId) return;
@@ -201,20 +202,49 @@ export const AuditProgressPage: React.FC = () => {
       )}
 
       {/* Scanner Runs Detail */}
-      {scannerRuns.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-6">
-          {scannerRuns.map((run) => (
-            <div key={run.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="font-semibold text-xs sm:text-sm text-slate-900 dark:text-white truncate">{formatEngineName(run)}</span>
-                <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version || run.version || '1.0.0'}</span>
+      {scannerRuns.length > 0 && (() => {
+        const activeRuns = scannerRuns.filter((run) => run.status !== 'NOT_APPLICABLE');
+        const notApplicableRuns = scannerRuns.filter((run) => run.status === 'NOT_APPLICABLE');
+        return (
+          <div className="mb-6 space-y-3">
+            {activeRuns.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {activeRuns.map((run) => (
+                  <div key={run.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="font-semibold text-xs sm:text-sm text-slate-900 dark:text-white truncate">{formatEngineName(run)}</span>
+                      <span className="text-[10px] font-mono text-slate-400">{run.evidence_classification?.version || run.version || '1.0.0'}</span>
+                    </div>
+                    <ScannerRunStatus run={run} />
+                    <p className="text-xs text-slate-500">{run.findings_count} findings discovered</p>
+                  </div>
+                ))}
               </div>
-              <ScannerRunStatus run={run} />
-              <p className="text-xs text-slate-500">{run.findings_count} findings discovered</p>
-            </div>
-          ))}
-        </div>
-      )}
+            )}
+            {notApplicableRuns.length > 0 && (
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/70 dark:bg-slate-900/60 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowNotApplicable((prev) => !prev)}
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer flex items-center justify-between w-full"
+                >
+                  <span>Not applicable to this target ({notApplicableRuns.length})</span>
+                  <span className="font-mono text-[11px]">{showNotApplicable ? 'Hide' : 'Show'}</span>
+                </button>
+                {showNotApplicable && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {notApplicableRuns.map((run) => (
+                      <span key={run.id} className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500">
+                        {formatEngineName(run)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Real-Time Pipeline Events Log */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs" role="region" aria-label="Audit Pipeline Events">

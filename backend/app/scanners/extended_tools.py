@@ -21,6 +21,7 @@ from app.scanners.base import (
 )
 from app.scanners.runner import (
     execute_sandboxed_command,
+    image_available,
     is_docker_sandbox_active,
     sandbox_tool_available,
 )
@@ -60,7 +61,8 @@ def _strip_repo_prefix(path: str, worktree_dir: Path | None = None) -> str:
     return val.lstrip("./") or "."
 
 
-def _walk_repo_files(worktree_dir: Path) -> list[Path]:
+def build_repo_file_index(worktree_dir: Path) -> list[Path]:
+    """Walk the repository once, skipping ignored directories, returning file Paths."""
     found: list[Path] = []
     if not worktree_dir or not worktree_dir.exists():
         return found
@@ -69,6 +71,17 @@ def _walk_repo_files(worktree_dir: Path) -> list[Path]:
         for fname in files:
             found.append(Path(root) / fname)
     return found
+
+
+def _walk_repo_files(worktree_dir: Path, context: dict[str, Any] | None = None) -> list[Path]:
+    if context is not None:
+        cached = context.get("file_index")
+        if isinstance(cached, list):
+            return cached
+        idx = build_repo_file_index(worktree_dir)
+        context["file_index"] = idx
+        return idx
+    return build_repo_file_index(worktree_dir)
 
 
 def _repo_rel(path: Path, worktree_dir: Path) -> str:
@@ -93,6 +106,15 @@ class _CliScannerBase(BaseScannerAdapter):
     allow_network: bool = False
     timeout_seconds: int = 120
     acceptable_exit_codes: tuple[int, ...] = (0, 1)
+    image: str | None = None
+    required_env: tuple[str, ...] = ()
+    env_passthrough: tuple[str, ...] = ()
+    requires_verified_target: bool = False
+    tier: str = "STANDARD"          # QUICK | STANDARD | DEEP
+    mode: str = "static"              # static | dast | credentialed | enrichment
+    category: str = "security"
+    display_name: str = ""
+    docker_opts: dict[str, Any] = {}
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -131,6 +153,21 @@ class _CliScannerBase(BaseScannerAdapter):
 
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         start = time.time()
+        # Gate 1: verified target requirement for active DAST/auth probes
+        if self.requires_verified_target and context.get("target_verified") is not True:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_APPLICABLE",
+                duration_ms=int((time.time() - start) * 1000),
+                raw_findings=[],
+                source_tool=self.tool_name,
+                fallback=False,
+                error_code="TARGET_NOT_VERIFIED",
+                error_message="Verified target ownership required before active testing.",
+            )
+
+        # Gate 2: applicability against repo files or live target URL
         if not self.is_applicable(worktree_dir, context):
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
@@ -143,8 +180,32 @@ class _CliScannerBase(BaseScannerAdapter):
                 error_code="APPLICABLE_FILES_ABSENT",
             )
 
-        in_docker = is_docker_sandbox_active() and sandbox_tool_available(self.binary_name)
-        cli_bin = None if in_docker else find_cli_tool(self.binary_name)
+        # Gate 3: required environment credentials
+        missing_env = [var for var in self.required_env if not str(os.environ.get(var) or "").strip()]
+        if missing_env:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unknown",
+                status="NOT_VERIFIED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code="CREDENTIALS_NOT_CONFIGURED",
+                error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+
+        # Gate 4: image and CLI binary availability
+        docker_active = is_docker_sandbox_active()
+        if self.image:
+            in_docker = (
+                docker_active
+                and image_available(self.image)
+                and sandbox_tool_available(self.binary_name, image=self.image)
+            )
+            cli_bin = None
+        else:
+            in_docker = docker_active and sandbox_tool_available(self.binary_name)
+            cli_bin = None if in_docker else find_cli_tool(self.binary_name)
         if not cli_bin and not in_docker:
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
@@ -157,6 +218,12 @@ class _CliScannerBase(BaseScannerAdapter):
                 fallback=False,
             )
 
+        # SSRF guard for any live target URL passed to network-capable adapters
+        target_url = str(context.get("target_url") or "").strip()
+        if self.mode == "dast" and target_url:
+            assert_safe_target_url(target_url)
+
+        # Gate 5: execute inside hardened sandbox
         cmd = self.build_command(self.binary_name if in_docker else str(cli_bin), in_docker, worktree_dir, context)
         try:
             code, stdout, stderr, duration_ms = execute_sandboxed_command(
@@ -164,6 +231,9 @@ class _CliScannerBase(BaseScannerAdapter):
                 worktree_dir,
                 timeout_seconds=self.timeout_seconds,
                 allow_network=self.allow_network,
+                image=self.image if in_docker else None,
+                env_passthrough=self.env_passthrough or None,
+                docker_opts=self.docker_opts or None,
             )
         except Exception as exc:
             return ScannerExecutionResult(
@@ -250,6 +320,186 @@ class _CliScannerBase(BaseScannerAdapter):
             )
             for f in raw_findings
         ]
+
+
+class SarifCliAdapter(_CliScannerBase):
+    """Reusable base for CLI tools outputting SARIF 2.1.0 JSON."""
+
+    default_category: str = "sast"
+    default_owasp: tuple[str, ...] = ("A03:2025",)
+
+    def parse_sarif(self, sarif: dict[str, Any], worktree_dir: Path) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        for run in sarif.get("runs", []) or []:
+            driver_rules = {
+                str(r.get("id")): r
+                for r in ((run.get("tool") or {}).get("driver") or {}).get("rules", []) or []
+                if isinstance(r, dict) and r.get("id")
+            }
+            for res in run.get("results", []) or []:
+                rid = str(res.get("ruleId") or "rule")
+                rule_meta = driver_rules.get(rid, {})
+                level = str(
+                    res.get("level")
+                    or (rule_meta.get("defaultConfiguration") or {}).get("level")
+                    or "warning"
+                ).lower()
+                sev = _SEVERITY_MAP.get(level, Severity.MEDIUM)
+                sec_score = ((rule_meta.get("properties") or {}).get("security-severity"))
+                if sec_score is not None:
+                    try:
+                        score = float(sec_score)
+                        if score >= 9.0:
+                            sev = Severity.CRITICAL
+                        elif score >= 7.0:
+                            sev = Severity.HIGH
+                        elif score >= 4.0:
+                            sev = Severity.MEDIUM
+                        else:
+                            sev = Severity.LOW
+                    except (TypeError, ValueError):
+                        pass
+                locs = res.get("locations") or []
+                phys = (locs[0].get("physicalLocation") or {}) if locs else {}
+                uri = str((phys.get("artifactLocation") or {}).get("uri") or ".")
+                if uri.startswith("file://"):
+                    uri = uri[len("file://"):]
+                fpath = _strip_repo_prefix(uri, worktree_dir)
+                region = phys.get("region") or {}
+                line = int(region.get("startLine") or 1)
+                end_line = int(region.get("endLine") or line)
+                msg = str((res.get("message") or {}).get("text") or rid)
+                snippet = str((region.get("snippet") or {}).get("text") or msg)[:400]
+                cwes = re.findall(r"CWE-\d+", json.dumps(rule_meta.get("properties") or {}))
+                findings.append(RawFinding(
+                    rule_id=f"{self.tool_name}.{rid}",
+                    title=f"{self.tool_name}: {rid} - {msg[:120]}",
+                    description=msg,
+                    category=self.default_category,
+                    severity=sev,
+                    confidence=Confidence.HIGH,
+                    file_path=fpath,
+                    start_line=line,
+                    end_line=max(line, end_line),
+                    raw_snippet=snippet,
+                    cwe_ids=list(dict.fromkeys(cwes)),
+                    owasp_refs=list(self.default_owasp),
+                    technical_fix=str((rule_meta.get("help") or {}).get("text") or msg)[:600],
+                    validation_steps=f"Re-run `{self.binary_name or self.tool_name}` against `{fpath}`.",
+                ))
+        return findings
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        try:
+            sarif = _extract_json_blob(stdout, "{") or {}
+        except Exception:
+            return []
+        if not isinstance(sarif, dict):
+            return []
+        return self.parse_sarif(sarif, worktree_dir)
+
+
+class JsonLinesCliAdapter(_CliScannerBase):
+    """Reusable base for CLI tools outputting newline-delimited JSON objects."""
+
+    def parse_records(
+        self,
+        records: list[dict[str, Any]],
+        worktree_dir: Path,
+        context: dict[str, Any],
+    ) -> list[RawFinding]:
+        raise NotImplementedError
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        records: list[dict[str, Any]] = []
+        for line in (stdout or "").splitlines():
+            s = line.strip()
+            if not s or not s.startswith("{"):
+                continue
+            try:
+                obj = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                records.append(obj)
+        return self.parse_records(records, worktree_dir, context)
+
+
+class BuiltinAnalyzerBase(_CliScannerBase):
+    """Base for deterministic built-in Python static/posture analyzers."""
+
+    VERSION = "built-in-1.0.0"
+    binary_name = "builtin"
+    tier = "STANDARD"
+    mode = "static"
+
+    def analyze(self, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        raise NotImplementedError
+
+    def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
+        start = time.time()
+        if self.requires_verified_target and context.get("target_verified") is not True:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_APPLICABLE",
+                duration_ms=int((time.time() - start) * 1000),
+                raw_findings=[],
+                source_tool=self.tool_name,
+                fallback=False,
+                error_code="TARGET_NOT_VERIFIED",
+                error_message="Verified target ownership required before active testing.",
+            )
+        if not self.is_applicable(worktree_dir, context):
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_APPLICABLE",
+                duration_ms=int((time.time() - start) * 1000),
+                raw_findings=[],
+                source_tool=self.tool_name,
+                fallback=False,
+                error_code="APPLICABLE_FILES_ABSENT",
+            )
+        missing_env = [var for var in self.required_env if not str(os.environ.get(var) or "").strip()]
+        if missing_env:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version="unknown",
+                status="NOT_VERIFIED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code="CREDENTIALS_NOT_CONFIGURED",
+                error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+        try:
+            findings = self.analyze(worktree_dir, context)
+            for f in findings:
+                f.source_tool = self.tool_name
+                f.source_version = self.VERSION
+                f.raw_snippet = redact_evidence_text(f.raw_snippet)
+                f.description = redact_evidence_text(f.description)
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="COMPLETED",
+                duration_ms=int((time.time() - start) * 1000),
+                raw_findings=findings,
+                source_tool=self.tool_name,
+                fallback=False,
+            )
+        except Exception as exc:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="FAILED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code=type(exc).__name__,
+                error_message=redact_evidence_text(str(exc)),
+                source_tool=self.tool_name,
+                fallback=False,
+            )
 
 
 class TrivyAdapter(_CliScannerBase):
@@ -430,7 +680,7 @@ class HadolintAdapter(_CliScannerBase):
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         files = [
             _repo_rel(p, worktree_dir)
-            for p in _walk_repo_files(worktree_dir)
+            for p in _walk_repo_files(worktree_dir, context)
             if p.name == "Dockerfile" or p.name.startswith("Dockerfile.") or p.name.endswith(".Dockerfile")
         ]
         context["dockerfiles"] = files[:20]
@@ -575,7 +825,7 @@ class CheckovAdapter(_CliScannerBase):
     timeout_seconds = 180
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        for p in _walk_repo_files(worktree_dir):
+        for p in _walk_repo_files(worktree_dir, context):
             name = p.name.lower()
             if name.endswith((".tf", ".tfvars", ".dockerfile")) or name == "dockerfile" or "k8s" in name or "kubernetes" in str(p).lower():
                 return True
@@ -623,9 +873,9 @@ class CheckovAdapter(_CliScannerBase):
         return findings
 
 
-def _find_k8s_manifests(worktree_dir: Path) -> list[str]:
+def _find_k8s_manifests(worktree_dir: Path, context: dict[str, Any] | None = None) -> list[str]:
     manifests: list[str] = []
-    for p in _walk_repo_files(worktree_dir):
+    for p in _walk_repo_files(worktree_dir, context):
         if p.suffix.lower() not in (".yaml", ".yml"):
             continue
         try:
@@ -648,7 +898,7 @@ class KubescapeAdapter(_CliScannerBase):
     acceptable_exit_codes = (0, 1)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        manifests = _find_k8s_manifests(worktree_dir)
+        manifests = _find_k8s_manifests(worktree_dir, context)
         context["k8s_manifests"] = manifests
         return bool(manifests)
 
@@ -696,7 +946,7 @@ class KubeLinterAdapter(_CliScannerBase):
     acceptable_exit_codes = (0, 1)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        manifests = _find_k8s_manifests(worktree_dir)
+        manifests = _find_k8s_manifests(worktree_dir, context)
         context["k8s_manifests"] = manifests
         return bool(manifests)
 
@@ -746,7 +996,7 @@ class GosecAdapter(_CliScannerBase):
         return "Go" in detected_languages
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        return any(p.suffix == ".go" for p in _walk_repo_files(worktree_dir))
+        return any(p.suffix == ".go" for p in _walk_repo_files(worktree_dir, context))
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         target = "/repo/..." if in_docker else f"{worktree_dir}/..."
@@ -795,7 +1045,7 @@ class PipAuditAdapter(_CliScannerBase):
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         reqs = [
             _repo_rel(p, worktree_dir)
-            for p in _walk_repo_files(worktree_dir)
+            for p in _walk_repo_files(worktree_dir, context)
             if re.fullmatch(r"requirements.*\.txt", p.name.lower())
         ]
         context["requirements_files"] = reqs[:5]
@@ -846,7 +1096,7 @@ class SqlfluffAdapter(_CliScannerBase):
     timeout_seconds = 90
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        sql_files = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir) if p.suffix.lower() == ".sql"][:25]
+        sql_files = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir, context) if p.suffix.lower() == ".sql"][:25]
         context["sql_files"] = sql_files
         return bool(sql_files)
 

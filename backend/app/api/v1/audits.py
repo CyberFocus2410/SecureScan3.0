@@ -250,7 +250,7 @@ def start_audit(
         scopes=scopes,
         status="QUEUED",
         current_stage="QUEUED",
-        coverage_json={},
+        coverage_json={"intensity": payload.intensity},
         created_at=datetime.utcnow()
     )
     db.add(new_audit)

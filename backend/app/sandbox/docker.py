@@ -1,4 +1,5 @@
 """Docker/Podman hardened disposable container sandbox implementation (Architecture §5, ADR-002, WO-03)."""
+import os
 import re
 import shutil
 import subprocess
@@ -79,6 +80,9 @@ class DockerSandbox(SandboxEngine):
         cpus = overrides.get("cpus", 1.0)
         pids = overrides.get("pids", 64)
         network = overrides.get("network", "none")
+        tmpfs_size = str(overrides.get("tmpfs_size", "100m"))
+        tmpfs_exec = bool(overrides.get("tmpfs_exec", False))
+        tmpfs_mode = "exec" if tmpfs_exec else "noexec"
 
         worktree_abs = str(worktree_dir.resolve())
         cmd = [
@@ -90,13 +94,39 @@ class DockerSandbox(SandboxEngine):
             "--security-opt=no-new-privileges:true",
             "--user=1000:1000",
             "-v", f"{worktree_abs}:/repo:ro",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=100m",
+            "--tmpfs", f"/tmp:rw,{tmpfs_mode},nosuid,size={tmpfs_size}",
             "-e", "HOME=/tmp",
             "-w", "/repo",
             f"--memory={memory}",
             f"--cpus={cpus}",
             f"--pids-limit={pids}",
         ]
+        shm_size = overrides.get("shm_size")
+        if shm_size:
+            cmd.append(f"--shm-size={shm_size}")
+        for entry in overrides.get("extra_tmpfs") or ():
+            entry_str = str(entry).strip()
+            if re.fullmatch(r"/[a-zA-Z0-9._/-]+(?::[a-zA-Z0-9,=_-]+)?", entry_str):
+                mount_spec = entry_str if ":" in entry_str else f"{entry_str}:rw,noexec,nosuid,size=128m"
+                cmd.extend(["--tmpfs", mount_spec])
+        cache_volume = overrides.get("cache_volume")
+        if isinstance(cache_volume, dict):
+            vol_name = str(cache_volume.get("name", "")).strip()
+            vol_target = str(cache_volume.get("target", "")).strip()
+            vol_ro = "ro" if cache_volume.get("readonly", True) else "rw"
+            if re.fullmatch(r"[a-zA-Z0-9._-]+", vol_name) and re.fullmatch(r"/[a-zA-Z0-9._/-]+", vol_target):
+                cmd.extend(["-v", f"{vol_name}:{vol_target}:{vol_ro}"])
+        elif isinstance(cache_volume, str):
+            cv_str = cache_volume.strip()
+            if re.fullmatch(r"[a-zA-Z0-9._-]+:/[a-zA-Z0-9._/-]+(?::(?:ro|rw))?", cv_str):
+                if cv_str.count(":") == 1:
+                    cv_str = f"{cv_str}:ro"
+                cmd.extend(["-v", cv_str])
+        for env_name in overrides.get("env_passthrough") or ():
+            var = str(env_name).strip()
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
+                # Pass variable name only; value is inherited from subprocess env (AGENTS.md §7).
+                cmd.extend(["-e", var])
         if container_name:
             cmd.extend(["--name", container_name])
         if self.runtime:
@@ -144,6 +174,7 @@ class DockerSandbox(SandboxEngine):
             proc = subprocess.run(
                 container_cmd,
                 cwd=str(worktree_dir),
+                env=os.environ.copy(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

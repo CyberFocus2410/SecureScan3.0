@@ -368,7 +368,8 @@ export async function startAudit(
   commitSha?: string,
   targetId?: string,
   organizationId?: string,
-  projectId?: string
+  projectId?: string,
+  intensity: 'QUICK' | 'STANDARD' | 'DEEP' = 'STANDARD'
 ): Promise<{ audit_id: string; status: string }> {
   return secureRequest<{ audit_id: string; status: string }>('/audits', {
     method: 'POST',
@@ -379,6 +380,7 @@ export async function startAudit(
       target_id: targetId,
       organization_id: organizationId,
       project_id: projectId,
+      intensity,
     },
   });
 }
@@ -628,6 +630,37 @@ export async function listScopedRepositories(
     `/repositories?${q.toString()}`,
     { signal }
   );
+}
+
+export interface ToolCatalogItem {
+  roadmap_number: number;
+  id: string;
+  display_name: string;
+  category: string;
+  mode: string;
+  tier: string;
+  binary_name: string | null;
+  image: string | null;
+  required_env: string[];
+  requires_verified_target: boolean;
+  managed_by_core: boolean;
+  status: 'LIVE' | 'NOT_VERIFIED' | 'NOT_IMPLEMENTED';
+  reason: string;
+}
+
+export interface ToolCatalogResponse {
+  total: number;
+  counts: {
+    LIVE: number;
+    NOT_VERIFIED: number;
+    NOT_IMPLEMENTED: number;
+  };
+  categories: Record<string, { total: number; live: number; not_verified: number; not_implemented: number }>;
+  tools: ToolCatalogItem[];
+}
+
+export async function fetchToolCatalog(signal?: AbortSignal): Promise<ToolCatalogResponse> {
+  return secureRequest<ToolCatalogResponse>('/tools/catalog', { signal });
 }
 
 // Backwards-compatible aliases for existing pages

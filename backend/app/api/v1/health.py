@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.assessment_execution import execution_capabilities, UNAVAILABLE_MESSAGE
 from app.core.db import get_db
+from app.core.session import get_session_id
 
 router = APIRouter()
 
@@ -69,3 +70,11 @@ def get_health(db: Session = Depends(get_db)):
             },
         },
     )
+
+
+@router.get("/tools/catalog")
+def get_tools_catalog(_session_id: str = Depends(get_session_id)):
+    """Return live availability status across all 105 SecureScan 3.0 catalog tools."""
+    from app.scanners.tool_catalog import catalog_status
+
+    return catalog_status()
