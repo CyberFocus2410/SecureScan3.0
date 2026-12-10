@@ -122,4 +122,10 @@ RUN set -eux; \
     npm cache clean --force; \
     chmod -R a+rX /opt/eslint-sec
 
+# 6. Pre-initialize offline policy packs for Terrascan (never hit GitHub at scan runtime)
+RUN set -eux; \
+    mkdir -p /opt/terrascan; \
+    HOME=/opt/terrascan /usr/local/bin/terrascan init; \
+    chmod -R a+rX /opt/terrascan
+
 USER 1000:1000

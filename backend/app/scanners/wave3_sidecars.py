@@ -493,7 +493,7 @@ class KicsAdapter(_CliScannerBase):
     image = "securescan-iac-heavy:local"
     tier = "DEEP"
     category = "iac"
-    timeout_seconds = 180
+    timeout_seconds = 120
     acceptable_exit_codes = (0, 20, 30, 40, 50)
     docker_opts = {"tmpfs_size": "256m", "memory": "1024m"}
 
@@ -505,9 +505,16 @@ class KicsAdapter(_CliScannerBase):
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         if in_docker:
+            types = ["Kubernetes", "Terraform", "Dockerfile"]
+            files = _walk_repo_files(worktree_dir, context)
+            if any("docker-compose" in p.name.lower() or p.name.lower() == "compose.yaml" for p in files):
+                types.append("DockerCompose")
+            if any(".github/workflows" in p.as_posix().lower() for p in files):
+                types.append("CICD")
+            type_arg = ",".join(types)
             return [
                 "sh", "-c",
-                f"{cli_bin} scan -p /repo -q /opt/kics/assets/queries --report-formats json -o /tmp/kics --output-name results --silent --no-progress >/dev/null 2>&1 || true; "
+                f"mkdir -p /tmp/kics && ({cli_bin} scan -p /repo -q /opt/kics/assets/queries --type {type_arg} --disable-secrets --timeout 30 --report-formats json -o /tmp/kics --output-name results --silent --no-progress >/dev/null 2>&1 || true); "
                 "cat /tmp/kics/results.json 2>/dev/null || echo '{}'",
             ]
         return [cli_bin, "version"]

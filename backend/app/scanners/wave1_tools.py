@@ -1845,42 +1845,67 @@ class TerrascanAdapter(_CliScannerBase):
     acceptable_exit_codes = (0, 3, 4, 5)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
-        return any(
-            p.suffix.lower() == ".tf" or p.name == "Dockerfile"
-            for p in _walk_repo_files(worktree_dir, context)
-        ) or bool(_find_k8s_manifests(worktree_dir, context))
+        return any(p.name == "Dockerfile" for p in _walk_repo_files(worktree_dir, context)) or bool(
+            _find_k8s_manifests(worktree_dir, context)
+        )
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         target = "/repo" if in_docker else str(worktree_dir)
+        has_docker = any(p.name == "Dockerfile" for p in _walk_repo_files(worktree_dir, context))
+        has_k8s = bool(_find_k8s_manifests(worktree_dir, context))
+        if in_docker:
+            parts: list[str] = []
+            if has_k8s:
+                parts.append(
+                    f'(HOME=/opt/terrascan {cli_bin} scan -d "{target}" -p /opt/terrascan/.terrascan/pkg/policies/opa/rego -i k8s -o json 2>/dev/null || true)'
+                )
+            if has_docker:
+                parts.append(
+                    f'(HOME=/opt/terrascan {cli_bin} scan -d "{target}" -p /opt/terrascan/.terrascan/pkg/policies/opa/rego -i docker -o json 2>/dev/null || true)'
+                )
+            cmd = "; ".join(parts) if parts else f'HOME=/opt/terrascan {cli_bin} scan -d "{target}" -p /opt/terrascan/.terrascan/pkg/policies/opa/rego -o json'
+            return ["sh", "-c", cmd]
         return [cli_bin, "scan", "-d", target, "-o", "json"]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
-        try:
-            data = _extract_json_blob(stdout, "{") or {}
-        except Exception:
-            return findings
-        for v in ((data.get("results") or {}).get("violations") or []):
-            rid = str(v.get("rule_id") or v.get("rule_name") or "rule")
-            desc = str(v.get("description") or rid)
-            fpath = _strip_repo_prefix(v.get("file") or ".", worktree_dir)
-            line = max(1, int(v.get("line") or 1))
-            sev = _SEVERITY_MAP.get(str(v.get("severity") or "MEDIUM").lower(), Severity.MEDIUM)
-            findings.append(RawFinding(
-                rule_id=f"terrascan.{rid}",
-                title=f"Terrascan `{rid}`: {desc[:130]}",
-                description=desc,
-                category="iac",
-                severity=sev,
-                confidence=Confidence.CONFIRMED,
-                file_path=fpath,
-                start_line=line,
-                end_line=line,
-                raw_snippet=desc,
-                owasp_refs=["A02:2025"],
-                technical_fix=desc,
-                validation_steps=f"Re-run `terrascan scan -f {fpath}`.",
-            ))
+        dec = json.JSONDecoder()
+        blobs: list[dict[str, Any]] = []
+        pos = 0
+        text = stdout or ""
+        while pos < len(text):
+            idx = text.find("{", pos)
+            if idx < 0:
+                break
+            try:
+                obj, end = dec.raw_decode(text, idx)
+                if isinstance(obj, dict):
+                    blobs.append(obj)
+                pos = end
+            except json.JSONDecodeError:
+                pos = idx + 1
+        for data in blobs:
+            for v in ((data.get("results") or {}).get("violations") or []):
+                rid = str(v.get("rule_id") or v.get("rule_name") or "rule")
+                desc = str(v.get("description") or rid)
+                fpath = _strip_repo_prefix(v.get("file") or ".", worktree_dir)
+                line = max(1, int(v.get("line") or 1))
+                sev = _SEVERITY_MAP.get(str(v.get("severity") or "MEDIUM").lower(), Severity.MEDIUM)
+                findings.append(RawFinding(
+                    rule_id=f"terrascan.{rid}",
+                    title=f"Terrascan `{rid}`: {desc[:130]}",
+                    description=desc,
+                    category="iac",
+                    severity=sev,
+                    confidence=Confidence.CONFIRMED,
+                    file_path=fpath,
+                    start_line=line,
+                    end_line=line,
+                    raw_snippet=desc,
+                    owasp_refs=["A02:2025"],
+                    technical_fix=desc,
+                    validation_steps=f"Re-run `terrascan scan -f {fpath}`.",
+                ))
         return findings[:50]
 
 

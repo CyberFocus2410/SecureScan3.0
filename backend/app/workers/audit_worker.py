@@ -157,7 +157,6 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         denial = None
         if audit.organization_id is not None or audit.project_id is not None:
             from app.models.platform import OrganizationModel, ProjectModel
-            from app.models.models import TargetModel
 
             org = db.get(OrganizationModel, audit.organization_id) if audit.organization_id else None
             proj = db.get(ProjectModel, audit.project_id) if audit.project_id else None
