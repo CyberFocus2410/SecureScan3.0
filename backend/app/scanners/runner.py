@@ -106,6 +106,46 @@ def sandbox_tool_available(tool_name: str, image: str | None = None) -> bool:
     return _check_tool_in_image(binary, target_image, tool_name)
 
 
+def batch_check_tools_in_image(image: str, tool_names: list[str]) -> dict[str, bool]:
+    """Probe multiple binaries inside a container image in a single container invocation."""
+    if not is_docker_sandbox_active() or not tool_names:
+        return {}
+    binary = shutil.which("docker") or shutil.which("podman")
+    if not binary:
+        return {}
+    valid = [t for t in dict.fromkeys(tool_names) if re.fullmatch(r"[a-z0-9._-]+", t)]
+    if not valid:
+        return {}
+    if all((binary, image, t) in _TOOL_IMAGE_CACHE for t in valid):
+        return {t: True for t in valid}
+    probe_list = " ".join(valid)
+    try:
+        res = subprocess.run(
+            [
+                binary, "run", "--rm", "--entrypoint", "sh", image, "-c",
+                f'for t in {probe_list}; do command -v "$t" >/dev/null 2>&1 && echo "OK:$t" || echo "NO:$t"; done',
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=25,
+        )
+        if res.returncode != 0:
+            return {}
+        found: dict[str, bool] = {}
+        for line in (res.stdout or "").splitlines():
+            if line.startswith("OK:"):
+                t = line[3:].strip()
+                found[t] = True
+                _TOOL_IMAGE_CACHE.add((binary, image, t))
+            elif line.startswith("NO:"):
+                t = line[3:].strip()
+                found[t] = False
+        return found
+    except Exception:
+        return {}
+
+
 _IMAGE_INSPECT_CACHE: set[tuple[str, str]] = set()
 
 

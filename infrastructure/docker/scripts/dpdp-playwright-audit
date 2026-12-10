@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+import json
+import sys
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+
+TRACKER_DOMAINS = (
+    "google-analytics.com", "googletagmanager.com", "doubleclick.net",
+    "connect.facebook.net", "hotjar.com", "clarity.ms", "mixpanel.com",
+    "segment.io", "tiktok.com", "snapchat.com", "hubspot.com",
+)
+
+
+def main() -> int:
+    if "--version" in sys.argv:
+        print("dpdp-playwright-chromium 1.49.1")
+        return 0
+    url = sys.argv[-1]
+    target_host = (urlparse(url).hostname or "").lower()
+    third_party_requests = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        ctx = browser.new_context(ignore_https_errors=True)
+        page = ctx.new_page()
+
+        def on_req(req):
+            h = (urlparse(req.url).hostname or "").lower()
+            if h and h != target_host and any(h == td or h.endswith("." + td) for td in TRACKER_DOMAINS):
+                third_party_requests.append(h)
+
+        page.on("request", on_req)
+        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        page.wait_for_timeout(1500)
+        cookies = ctx.cookies()
+        pre_consent_cookies = [
+            {"name": c.get("name"), "domain": c.get("domain"), "secure": c.get("secure"), "httpOnly": c.get("httpOnly")}
+            for c in cookies
+        ]
+        html_low = page.content().lower()
+        has_accept = any(k in html_low for k in ("accept all", "accept cookies", "i agree"))
+        has_reject = any(k in html_low for k in ("reject all", "decline", "necessary only", "manage preferences"))
+        browser.close()
+
+    print(json.dumps({
+        "url": url,
+        "pre_consent_cookies": pre_consent_cookies,
+        "pre_consent_trackers": sorted(set(third_party_requests)),
+        "has_accept_banner": has_accept,
+        "has_reject_parity": has_reject,
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
