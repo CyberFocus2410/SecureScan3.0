@@ -21,7 +21,7 @@ from app.scanners.base import (
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
 from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
-from app.core.tools import find_cli_tool
+from app.core.tools import check_cli_tool, find_cli_tool
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +94,9 @@ class OsvScannerAdapter(CybersecurityEngineAdapter):
                 if exit_code in (124, -9):
                     external_status = "TIMEOUT"
                 elif exit_code == 128:
+                    resolved_ver = self.VERSION if in_docker else (check_cli_tool("osv-scanner")[1] or "unknown")
                     return ScannerExecutionResult(
-                        ScannerName.OSV_SCANNER, self.VERSION, "COMPLETED", duration,
+                        ScannerName.OSV_SCANNER, resolved_ver, "COMPLETED", duration,
                         raw_findings=[], external_status="COMPLETED", exit_code=0,
                     )
                 elif exit_code not in (0, 1):
@@ -106,8 +107,9 @@ class OsvScannerAdapter(CybersecurityEngineAdapter):
                         raise ValueError("OSV reported findings without usable evidence")
                     for finding in findings:
                         finding.source_tool = ScannerName.OSV_SCANNER.value
+                    resolved_ver = self.VERSION if in_docker else (check_cli_tool("osv-scanner")[1] or "unknown")
                     return ScannerExecutionResult(
-                        ScannerName.OSV_SCANNER, self.VERSION, "COMPLETED", duration,
+                        ScannerName.OSV_SCANNER, resolved_ver, "COMPLETED", duration,
                         raw_findings=findings, external_status="COMPLETED", exit_code=exit_code,
                     )
             except (TimeoutError, subprocess.TimeoutExpired):

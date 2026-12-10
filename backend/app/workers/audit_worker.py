@@ -48,7 +48,14 @@ from app.scanners.iac_config import IacConfigScanner
 from app.scanners.database_static import DatabaseStaticScanner
 from app.scanners.api_security import ApiSecurityScanner
 from app.scanners.ai_security import AiSecurityScanner
-from app.scanners.extended_tools import get_extended_dast_adapters, get_extended_static_adapters
+from app.scanners.extended_tools import build_repo_file_index
+from app.scanners.tool_catalog import (
+    get_credentialed_adapters,
+    get_dast_adapters,
+    get_enrichers,
+    get_static_adapters,
+    normalize_intensity,
+)
 from app.services.sbom import inspect_dependency_inventory, persist_sbom_components
 from app.services.normalization import normalize_and_persist_scan_results
 from app.services.security_controls import evaluate_security_controls
@@ -150,7 +157,6 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         denial = None
         if audit.organization_id is not None or audit.project_id is not None:
             from app.models.platform import OrganizationModel, ProjectModel
-            from app.models.models import TargetModel
 
             org = db.get(OrganizationModel, audit.organization_id) if audit.organization_id else None
             proj = db.get(ProjectModel, audit.project_id) if audit.project_id else None
@@ -241,6 +247,17 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             resolved_sha = audit.commit_sha or repo.last_commit_sha
 
         languages, frameworks = ([], []) if is_web_only else detect_languages_and_frameworks(target_dir)
+        scan_intensity = normalize_intensity((audit.coverage_json or {}).get("intensity"))
+        repo_file_index = [] if is_web_only else build_repo_file_index(target_dir)
+        target_verified = False
+        if audit.target_id:
+            try:
+                from app.services.targets import assert_target_can_be_scanned
+
+                assert_target_can_be_scanned(db, audit.target_id, requires_active_testing=True)
+                target_verified = True
+            except Exception:
+                target_verified = False
         repo.last_commit_sha = resolved_sha
         repo.detected_languages = languages
         repo.detected_frameworks = frameworks
@@ -283,7 +300,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             DatabaseStaticScanner(),
             ApiSecurityScanner(),
             AiSecurityScanner(),
-            *get_extended_static_adapters(),
+            *get_static_adapters(scan_intensity),
         ]
 
         scanner_results = []
@@ -301,6 +318,9 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     ctx = adapter.prepare(target_dir)
                     ctx["detected_languages"] = languages
                     ctx["detected_frameworks"] = frameworks
+                    ctx["file_index"] = repo_file_index
+                    ctx["intensity"] = scan_intensity
+                    ctx["target_verified"] = target_verified
                     result = adapter.execute(target_dir, ctx)
                     if (
                         not isinstance(result, ScannerExecutionResult)
@@ -461,10 +481,10 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     db.commit()
                     _record_component(db, audit_id, "dynamic", "COMPLETED", target_url=target_url)
 
-                    # Complementary live-web scanners (Strix httpx + nuclei + katana + testssl.sh) run concurrently
+                    # Complementary live-web scanners run concurrently up to the requested intensity tier
                     from app.scanners.httpx_probe import HttpxProbeAdapter
                     from app.scanners.nuclei import NucleiAdapter
-                    dast_adapters = [HttpxProbeAdapter(), NucleiAdapter(), *get_extended_dast_adapters()]
+                    dast_adapters = [HttpxProbeAdapter(), NucleiAdapter(), *get_dast_adapters(scan_intensity)]
                     sub_counts: dict[str, int] = {}
 
                     def _run_dast_tool(inst):
@@ -472,7 +492,15 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                             "httpx_probe" if isinstance(inst, HttpxProbeAdapter) else "nuclei"
                         )
                         try:
-                            r = inst.execute(target_dir, {"target_url": target_url})
+                            r = inst.execute(
+                                target_dir,
+                                {
+                                    "target_url": target_url,
+                                    "target_verified": target_verified,
+                                    "file_index": repo_file_index,
+                                    "intensity": scan_intensity,
+                                },
+                            )
                         except Exception as d_exc:
                             r = ScannerExecutionResult(
                                 inst.metadata().name,
@@ -557,9 +585,9 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 rt_findings = rt_res.get("findings") or []
                 for rf in rt_findings:
                     db.add(FindingModel(
-                        id=str(uuid.uuid4()),
+                        id=str(uuid4()),
                         audit_id=audit_id,
-                        fingerprint=str(getattr(rf, "fingerprint", None) or uuid.uuid4().hex[:16]),
+                        fingerprint=str(getattr(rf, "fingerprint", None) or uuid4().hex[:16]),
                         scanner_name="database_runtime",
                         scanner_version=DatabaseRuntimeScanner.VERSION,
                         rule_id=str(getattr(rf, "rule_id", "db-runtime")),
@@ -573,7 +601,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         end_line=1,
                     ))
                 db.add(ScannerRunModel(
-                    id=str(uuid.uuid4()),
+                    id=str(uuid4()),
                     audit_id=audit_id,
                     scanner="database_runtime",
                     version=DatabaseRuntimeScanner.VERSION,
@@ -583,7 +611,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 ))
             except Exception as exc:
                 db.add(ScannerRunModel(
-                    id=str(uuid.uuid4()),
+                    id=str(uuid4()),
                     audit_id=audit_id,
                     scanner="database_runtime",
                     version=DatabaseRuntimeScanner.VERSION,
@@ -592,6 +620,99 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     findings_count=0,
                     error_code=type(exc).__name__,
                 ))
+
+        # 3c. CREDENTIALED INTEGRATIONS & POST-SCAN ENRICHMENT (tier-gated)
+        credentialed_adapters = get_credentialed_adapters(scan_intensity)
+        if credentialed_adapters:
+            cred_ctx = {
+                "target_url": target_url,
+                "target_verified": target_verified,
+                "file_index": repo_file_index,
+                "intensity": scan_intensity,
+                "repo": repo,
+            }
+            for cred in credentialed_adapters:
+                c_name = getattr(cred, "tool_name", "credentialed")
+                try:
+                    c_res = cred.execute(target_dir, dict(cred_ctx))
+                except Exception as c_exc:
+                    c_res = ScannerExecutionResult(
+                        ScannerName.CUSTOM,
+                        getattr(cred, "VERSION", "unknown"),
+                        "FAILED",
+                        0,
+                        error_code=type(c_exc).__name__,
+                        source_tool=c_name,
+                    )
+                for rf in c_res.raw_findings:
+                    db.add(FindingModel(
+                        id=str(uuid4()),
+                        audit_id=audit_id,
+                        fingerprint=str(getattr(rf, "fingerprint", None) or uuid4().hex[:16]),
+                        scanner_name=c_name,
+                        scanner_version=c_res.version,
+                        rule_id=rf.rule_id,
+                        category=rf.category,
+                        severity=rf.severity.value if hasattr(rf.severity, "value") else str(rf.severity),
+                        confidence=rf.confidence.value if hasattr(rf.confidence, "value") else str(rf.confidence),
+                        title=rf.title[:255],
+                        description=rf.description,
+                        file_path=rf.file_path[:1024],
+                        start_line=rf.start_line,
+                        end_line=rf.end_line,
+                        redacted_snippet=rf.raw_snippet,
+                        technical_fix=rf.technical_fix,
+                    ))
+                db.add(ScannerRunModel(
+                    id=str(uuid4()),
+                    audit_id=audit_id,
+                    scanner=c_name,
+                    version=c_res.version,
+                    status=c_res.status,
+                    duration_ms=c_res.duration_ms,
+                    findings_count=len(c_res.raw_findings),
+                    error_code=c_res.error_code,
+                    provenance={
+                        "engine": c_name,
+                        "fallback": c_res.fallback,
+                        "validation": "RECORDED_EXECUTION" if c_res.status == "COMPLETED" else "NOT_VERIFIED",
+                    },
+                ))
+            db.commit()
+
+        enrichers = get_enrichers(scan_intensity)
+        if enrichers:
+            for enr in enrichers:
+                e_name = getattr(enr, "tool_name", "enrichment")
+                try:
+                    e_res = enr.enrich(db=db, audit_id=audit_id, target_dir=target_dir, context={"intensity": scan_intensity})
+                    e_status = str((e_res or {}).get("status") or "COMPLETED")
+                    e_count = int((e_res or {}).get("updated_count") or 0)
+                    db.add(ScannerRunModel(
+                        id=str(uuid4()),
+                        audit_id=audit_id,
+                        scanner=e_name,
+                        version=getattr(enr, "VERSION", "1.0.0"),
+                        status=e_status,
+                        duration_ms=int((e_res or {}).get("duration_ms") or 0),
+                        findings_count=e_count,
+                        error_code=(e_res or {}).get("error_code"),
+                        provenance={"engine": e_name, "mode": "enrichment"},
+                    ))
+                    db.commit()
+                except Exception as e_exc:
+                    db.rollback()
+                    db.add(ScannerRunModel(
+                        id=str(uuid4()),
+                        audit_id=audit_id,
+                        scanner=e_name,
+                        version=getattr(enr, "VERSION", "1.0.0"),
+                        status="FAILED",
+                        duration_ms=0,
+                        findings_count=0,
+                        error_code=type(e_exc).__name__,
+                    ))
+                    db.commit()
 
         # 4. CONTROLS EVALUATION & REMEDIATION Stage (M3)
         log_audit_event(

@@ -259,6 +259,9 @@ export interface OpenApiPaths {
   '/api/v1/targets/{target_id}/verify': {
     POST: true;
   };
+  '/api/v1/tools/catalog': {
+    GET: true;
+  };
 }
 
 export type OpenApiPath = keyof OpenApiPaths;
@@ -334,9 +337,10 @@ export interface AuditCoverage {
 
 export interface AuditCreate {
   commit_sha?: string | null;
+  intensity?: string;
   organization_id?: string | null;
   project_id?: string | null;
-  repository_id: string;
+  repository_id?: string | null;
   scopes?: Array<AuditScope>;
   target_id?: string | null;
 }

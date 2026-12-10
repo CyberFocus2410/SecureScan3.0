@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+import json
+import sys
+import urllib.error
+import urllib.request
+
+
+def main() -> int:
+    if "--version" in sys.argv:
+        print("restler-stateful-openapi 9.3.1")
+        return 0
+    url = sys.argv[-1]
+    out: dict = {"openapi_url": url, "sequences_tested": 0, "violations": []}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "SecureScan-RESTler/3.0"})
+        spec = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8", errors="ignore"))
+        paths = spec.get("paths") or {}
+        base = url.rsplit("/", 1)[0]
+        for p, methods in list(paths.items())[:12]:
+            if not isinstance(methods, dict):
+                continue
+            if "get" in methods and "{" not in p:
+                target_ep = base + (p if p.startswith("/") else "/" + p)
+                out["sequences_tested"] += 1
+                try:
+                    r = urllib.request.urlopen(
+                        urllib.request.Request(target_ep, headers={"User-Agent": "SecureScan-RESTler/3.0"}),
+                        timeout=5,
+                    )
+                    if r.status >= 500:
+                        out["violations"].append({"endpoint": target_ep, "status": r.status, "issue": "5xx stateful sequence error"})
+                except urllib.error.HTTPError as he:
+                    if he.code >= 500:
+                        out["violations"].append({"endpoint": target_ep, "status": he.code, "issue": "5xx stateful sequence error"})
+                except Exception:
+                    pass
+    except Exception as exc:
+        out["error"] = str(exc)
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

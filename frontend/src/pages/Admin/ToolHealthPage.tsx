@@ -1,12 +1,27 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { fetchToolHealth, ToolHealthResponse } from '../../services/api';
+import { fetchToolCatalog, fetchToolHealth, ToolCatalogResponse, ToolHealthResponse } from '../../services/api';
 
 export const ToolHealthPage: React.FC = () => {
   const [token, setToken] = React.useState('');
   const [data, setData] = React.useState<ToolHealthResponse>();
+  const [catalog, setCatalog] = React.useState<ToolCatalogResponse>();
+  const [catalogError, setCatalogError] = React.useState<string>();
+  const [categoryFilter, setCategoryFilter] = React.useState<string>('ALL');
   const [error, setError] = React.useState<string>();
   const [isFetching, setFetching] = React.useState(false);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    fetchToolCatalog(controller.signal)
+      .then((res) => setCatalog(res))
+      .catch((err) => {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setCatalogError(err instanceof Error ? err.message : 'Unable to load 105-tool catalog.');
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   async function loadDiagnostics(event: React.FormEvent) {
     event.preventDefault();
@@ -190,6 +205,110 @@ export const ToolHealthPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* 105-Tool Catalog Matrix */}
+      <div className="mt-8 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              SecureScan 3.0 Tool Catalog ({catalog ? `${catalog.counts.LIVE}/${catalog.total} Live` : 'Loading...'})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Live runtime inventory across sandbox containers, built-in analyzers, and credential-gated integrations.
+            </p>
+          </div>
+          {catalog && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold">
+                {catalog.counts.LIVE} Live
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-semibold">
+                {catalog.counts.NOT_VERIFIED} Not Verified
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-semibold">
+                {catalog.counts.NOT_IMPLEMENTED} Scheduled
+              </span>
+            </div>
+          )}
+        </div>
+
+        {catalogError && (
+          <div className="p-4 text-xs text-rose-600 dark:text-rose-400">{catalogError}</div>
+        )}
+
+        {catalog && (
+          <>
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('ALL')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  categoryFilter === 'ALL'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                All ({catalog.total})
+              </button>
+              {Object.entries(catalog.categories).map(([cat, stats]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
+                    categoryFilter === cat
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {cat} ({stats.live}/{stats.total})
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                  <tr>
+                    <th className="py-2.5 px-4 font-semibold">#</th>
+                    <th className="py-2.5 px-4 font-semibold">Tool</th>
+                    <th className="py-2.5 px-4 font-semibold">Category</th>
+                    <th className="py-2.5 px-4 font-semibold">Tier</th>
+                    <th className="py-2.5 px-4 font-semibold">Status</th>
+                    <th className="py-2.5 px-4 font-semibold">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {catalog.tools
+                    .filter((item) => categoryFilter === 'ALL' || item.category === categoryFilter)
+                    .map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-4 font-mono text-slate-400">{item.roadmap_number}</td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-white whitespace-nowrap">{item.display_name}</td>
+                        <td className="py-2.5 px-4 text-slate-600 dark:text-slate-400 whitespace-nowrap">{item.category}</td>
+                        <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500">{item.tier}</td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            item.status === 'LIVE'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                              : item.status === 'NOT_VERIFIED'
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+                          }`}>
+                            {item.status.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-500 text-[11px] max-w-md truncate" title={item.reason}>
+                          {item.reason}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 };

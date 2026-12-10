@@ -295,13 +295,16 @@ def materialize_platform_3_0_artifacts(
     agent_runs: list[tuple[str, str, str, dict[str, Any]]] = [
         ("A01-atlas", "atlas_indexing", "completed", {"nodes": counts["atlas_nodes"], "edges": counts["atlas_edges"], "mode": swarm_mode}),
         ("A05-evidence", "evidence_normalization", "completed", {"canonical_findings": counts["canonical_findings"], "total_findings": len(findings), "mode": swarm_mode}),
-        ("A07-sast-triage", "sast_playbook_triage", "completed", {"triaged_count": len(triage_items), "playbooks_matched": sorted(matched_playbooks.keys()), "top_items": triage_items[:5], "mode": swarm_mode}),
-        ("A09-dast-verifier", "live_dast_verification", "completed" if dast_info.get("executed") else "skipped", dast_info),
-        ("A13-dpdp-compliance", "dpdp_readiness_audit", "completed" if dpdp_info.get("evaluated") else "skipped", dpdp_info),
         ("A15-risk", "fair_risk_modeling", "completed", {"risk_scenarios": counts["risk_scenarios"], "critical": crit_count, "high": high_count}),
         ("A17-resolve", "remediation_proposals", "completed", {"proposals": counts["remediation_proposals"], "auto_patches": auto_patch_count}),
         ("A21-gateway", "release_gate_evaluation", "completed", {"decision": decision, "missing_engines": missing_engines}),
     ]
+    if dast_summary is not None or dpdp_summary is not None or target_url is not None:
+        agent_runs.extend([
+            ("A07-sast-triage", "sast_playbook_triage", "completed", {"triaged_count": len(triage_items), "playbooks_matched": sorted(matched_playbooks.keys()), "top_items": triage_items[:5], "mode": swarm_mode}),
+            ("A09-dast-verifier", "live_dast_verification", "completed" if dast_info.get("executed") else "skipped", dast_info),
+            ("A13-dpdp-compliance", "dpdp_readiness_audit", "completed" if dpdp_info.get("evaluated") else "skipped", dpdp_info),
+        ])
     for agent_id, task_type, task_status, summary in agent_runs:
         db.add(
             SwarmTaskModel(

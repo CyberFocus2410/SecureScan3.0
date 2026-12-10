@@ -1,5 +1,6 @@
 """Audit and Repository schemas."""
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, HttpUrl, ConfigDict
 from pydantic import computed_field
@@ -38,6 +39,7 @@ class AuditCreate(BaseModel):
     target_id: str | None = None
     organization_id: str | None = None
     project_id: str | None = None
+    intensity: Literal["QUICK", "STANDARD", "DEEP"] = "STANDARD"
 
     model_config = ConfigDict(extra="forbid")
 

@@ -1,0 +1,71 @@
+#!/opt/ai-venv/bin/python
+import json
+import os
+import sys
+from pathlib import Path
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
+from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+SKIP = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__"}
+EXTS = {".py", ".js", ".ts", ".json", ".yaml", ".yml", ".log", ".txt", ".csv", ".env", ".sql"}
+
+
+def build_engine():
+    cfg = {"nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]}
+    nlp = NlpEngineProvider(nlp_configuration=cfg).create_engine()
+    eng = AnalyzerEngine(nlp_engine=nlp, supported_languages=["en"])
+    eng.registry.add_recognizer(PatternRecognizer(
+        supported_entity="IN_PAN",
+        patterns=[Pattern("pan", r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", 0.85)],
+    ))
+    eng.registry.add_recognizer(PatternRecognizer(
+        supported_entity="IN_AADHAAR",
+        patterns=[Pattern("aadhaar", r"\b[2-9][0-9]{3}\s?[0-9]{4}\s?[0-9]{4}\b", 0.75)],
+    ))
+    eng.registry.add_recognizer(PatternRecognizer(
+        supported_entity="IN_IFSC",
+        patterns=[Pattern("ifsc", r"\b[A-Z]{4}0[A-Z0-9]{6}\b", 0.85)],
+    ))
+    return eng
+
+
+def main() -> int:
+    if "--version" in sys.argv:
+        print("presidio-analyzer-dpdp 2.2")
+        return 0
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else "/repo")
+    eng = build_engine()
+    entities = ["IN_PAN", "IN_AADHAAR", "IN_IFSC", "CREDIT_CARD", "IBAN_CODE", "US_SSN"]
+    findings = []
+    scanned = 0
+    for dp, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP and "test" not in d.lower()]
+        for fn in files:
+            p = Path(dp) / fn
+            if p.suffix.lower() not in EXTS or "test" in fn.lower() or fn.endswith(".lock"):
+                continue
+            scanned += 1
+            if scanned > 60:
+                break
+            try:
+                txt = p.read_text(encoding="utf-8", errors="ignore")[:8000]
+            except Exception:
+                continue
+            for res in eng.analyze(text=txt, entities=entities, language="en", score_threshold=0.7):
+                line = txt.count("\n", 0, res.start) + 1
+                findings.append({
+                    "file": str(p),
+                    "line": line,
+                    "entity_type": res.entity_type,
+                    "score": round(float(res.score), 2),
+                })
+                if len(findings) >= 40:
+                    break
+        if scanned > 60 or len(findings) >= 40:
+            break
+    print(json.dumps({"scanned_files": scanned, "findings": findings}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

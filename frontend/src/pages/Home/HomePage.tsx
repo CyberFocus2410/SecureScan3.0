@@ -218,7 +218,8 @@ export const HomePage: React.FC = () => {
         undefined,
         targetId,
         workspace?.activeOrgId || undefined,
-        workspace?.activeProjectId || undefined
+        workspace?.activeProjectId || undefined,
+        intensity
       );
       navigate(`/audits/${audit.audit_id}`);
     } catch (err: unknown) {
