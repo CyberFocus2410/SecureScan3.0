@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-11
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP01_ACCEPTED_LOCAL_INFRASTRUCTURE (wo/wp01-execution-infra @ 1f04b83) | WP-02 READY_TO_START (not started)
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP02_IMPLEMENTED_READY_FOR_REVIEW (wo/wp02-capability-completeness) | WP01_ACCEPTED_LOCAL_INFRASTRUCTURE (1f04b83)
 - Last green SHA: 672ad8f       Evidence digest: 2ceb9223aa03
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 994 |
-| Passed | 374 | 376 | 972 |
+| Collected | 396 | 398 | 1005 |
+| Passed | 374 | 376 | 983 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -94,3 +94,4 @@ Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), fr
 2026-12-11 | WP-01AR | Targeted Independent Closure on e8103e85a438de5f3de5ed871a3a5539182acceb: WP01_BLOCKED on 1 remaining Task 02 defect (egress_proxy accepts proxy URL alone without verifying --internal Docker network & permits bridge in production with DIRECT_ROUTE=0 bypass); Blocker #1, #2a, #3, Compose worker fail-closed, Redis TTL/auth, peer-safe cleanup, crash recovery & PG16 backup/restore verified; H-013 preserved | 51 passed (-W error) + live Docker/Compose/Redis/PG16 | docs/WP01AR_INDEPENDENT_CLOSURE.md
 2026-12-11 | WP-01B | Final Egress Policy Security Correction: DockerSandbox.inspect_network_internal() (--internal enforcement, production bridge/host rejection, unauthorized network override rejection), verify_scanner_egress_infrastructure() + probe_proxy_connectivity() (refuses proxy URL alone & unavailable proxy -> NOT_VERIFIED/NETWORK_POLICY_BLOCKED), honest dynamic capability gating, 8 new WP-01B tests (67 -W error passed + live --internal container proxy DIRECT_RC=101/PROXY_BODY=WP01B_PROXY_OK + offline gitleaks 8.21.2) | 972 passed / 22 deferred / 0 failed / 0 warnings | docs/WP01B_NETWORK_POLICY_REMEDIATION.md
 2026-12-11 | WP-01BR | Final Independent Closure on 1f04b838c55460abaa429ac3c00f34eb6ce0f65a: WP01_ACCEPTED_LOCAL_INFRASTRUCTURE | WP-02 READY_TO_START (not started); verified 11/11 manifest hashes, 8/8 WP-01B egress tests (-W error), live --internal proxy DIRECT_RC=101/ALLOWED=WP01BR_PROXY_OK/DISALLOWED_STATUS=403, actual offline Bandit/Semgrep/Gitleaks scan (9 findings persisted, 15/15 containers --network=none & labeled, receipt+ledger persisted, 0 orphans); network-dependent tools & Compose worker remain UNAVAILABLE without verified egress/microVM infra; H-013 preserved | 972 passed / 22 deferred / 0 failed / 0 warnings + live WP-01BR | docs/WP01BR_INDEPENDENT_CLOSURE.md
+2026-12-11 | WP-02 | Authoritative Tool Capability Registry & Assessment Completeness (wo/wp02-capability-completeness): 8-dimension capability model & 12-state CapabilityState (reconciled 105 tools -> 15 VERIFIED, 64 OPERATIONAL [79 honest LIVE], 13 BLOCKED, 10 CREDENTIALS_REQUIRED, 2 CONFIGURATION_REQUIRED, 1 READINESS_ONLY), AdapterContract + 12 AssessmentOutcome classifier, upgraded 8 readiness-only adapters & 4 credentialed connectors, versioned offline intel manager (offline_intel.py), normalized evidence bridge (evidence_bridge.py), 24-engine registry sync (0 active default engines preserved), ToolHealthPage multi-dimensional UI + OpenAPI TS contract sync, 11 new WP-02 tests + live 7-tool benchmark matrix + 10 deliverables; WP02_IMPLEMENTED_READY_FOR_REVIEW | 983 passed / 22 deferred / 0 failed / 0 warnings + FE build | docs/WP02_IMPLEMENTATION_REPORT.md

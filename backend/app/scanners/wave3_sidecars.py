@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 from app.core.safe_fetch import assert_safe_target_url
 from app.scanners.base import RawFinding
 from app.scanners.extended_tools import (
+    BuiltinAnalyzerBase,
     SarifCliAdapter,
     _CliScannerBase,
     _SEVERITY_MAP,
@@ -40,6 +42,14 @@ class CodeqlAdapter(SarifCliAdapter):
     timeout_seconds = 300
     acceptable_exit_codes = (0,)
     docker_opts = {"tmpfs_exec": True, "tmpfs_size": "512m", "memory": "2048m", "pids": 128}
+    supported_operations = ("semantic_sast", "sarif_analysis")
+    applicable_artifacts = ("*.py", "*.js", "*.ts", "*.jsx", "*.tsx")
+    output_schema = "sarif"
+    known_limitations = (
+        "Supports interpreted languages (Python, JavaScript/TypeScript) only; compiled repository builds "
+        "require WP-04 isolated build infrastructure. Requires a verified local CodeQL query pack "
+        "(CODEQL_QUERY_PACK_PATH).",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         files = _walk_repo_files(worktree_dir, context)
@@ -51,15 +61,57 @@ class CodeqlAdapter(SarifCliAdapter):
             return True
         return False
 
-    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        target = "/repo" if in_docker else str(worktree_dir)
-        return [cli_bin, "resolve", "languages", "--format=json"]
+    def execute(self, worktree_dir: Path, context: dict[str, Any]) -> Any:
+        from app.scanners.base import ScannerExecutionResult
+        from app.schemas.enums import ScannerName
 
-    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
-        # If full query packs are installed, parse SARIF; otherwise verify CodeQL extractor readiness cleanly.
-        if '"runs"' in (stdout or ""):
-            return super().parse_output(stdout, stderr, worktree_dir, context)
-        return []
+        pack_path = str(os.environ.get("CODEQL_QUERY_PACK_PATH") or context.get("codeql_query_pack_path") or "").strip()
+        if not pack_path or not Path(pack_path).exists():
+            if not self.is_applicable(worktree_dir, context):
+                return self._finalize_result(
+                    ScannerExecutionResult(
+                        scanner=ScannerName.CUSTOM,
+                        version=self.VERSION,
+                        status="NOT_APPLICABLE",
+                        duration_ms=0,
+                        raw_findings=[],
+                        source_tool=self.tool_name,
+                        fallback=False,
+                        error_code="APPLICABLE_FILES_ABSENT",
+                    )
+                )
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=0,
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="MISSING_QUERY_PACK",
+                    error_message=(
+                        "CodeQL CLI is installed, but no licensed local query pack is configured "
+                        "(set CODEQL_QUERY_PACK_PATH to a verified local query pack directory)."
+                    ),
+                )
+            )
+        context["codeql_query_pack_path"] = str(Path(pack_path).resolve())
+        return super().execute(worktree_dir, context)
+
+    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
+        lang = context.get("codeql_lang", "python")
+        src = "/repo" if in_docker else str(worktree_dir)
+        pack = "/intel/codeql-packs" if in_docker else str(context.get("codeql_query_pack_path") or "")
+        return [
+            "sh", "-c",
+            f'{cli_bin} database create /tmp/codeql-db --language="{lang}" --source-root="$1" '
+            '--no-run-unnecessary-builds --overwrite >/dev/null 2>&1 && '
+            f'{cli_bin} database analyze /tmp/codeql-db "$2" --format=sarif-latest '
+            '--output=/tmp/codeql.sarif --no-download >/dev/null 2>&1 && '
+            "cat /tmp/codeql.sarif",
+            "sh", src, pack,
+        ]
 
 
 class SpotBugsAdapter(SarifCliAdapter):
@@ -75,6 +127,10 @@ class SpotBugsAdapter(SarifCliAdapter):
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
     docker_opts = {"tmpfs_size": "256m", "memory": "1536m"}
+    supported_operations = ("jvm_bytecode_sast",)
+    applicable_artifacts = ("*.jar", "*.war", "*.class")
+    output_schema = "sarif"
+    known_limitations = ("Scans pre-built .jar/.war/.class bytecode artifacts only; never executes mvn/gradle builds.",)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         jars = [
@@ -88,18 +144,16 @@ class SpotBugsAdapter(SarifCliAdapter):
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         art = context["jvm_artifacts"][0]
         target = f"/repo/{art}" if in_docker else str(worktree_dir / art)
-        if in_docker:
-            return [
-                "sh", "-c",
-                f'{cli_bin} -textui -pluginList /opt/spotbugs/plugin/findsecbugs-plugin.jar -sarif=/tmp/sb.sarif "$1" >/dev/null 2>&1 || true; '
-                "cat /tmp/sb.sarif 2>/dev/null || echo '{}'",
-                "sh", target,
-            ]
-        return [cli_bin, "-version"]
+        return [
+            "sh", "-c",
+            f'{cli_bin} -textui -pluginList /opt/spotbugs/plugin/findsecbugs-plugin.jar -sarif=/tmp/sb.sarif "$1" >/dev/null 2>&1 || true; '
+            "cat /tmp/sb.sarif 2>/dev/null || echo '{}'",
+            "sh", target,
+        ]
 
 
 class JoernAdapter(_CliScannerBase):
-    """#12 Joern Code Property Graph (CPG) parser & sink analyzer."""
+    """#12 Joern Code Property Graph (CPG) parser (CPG generation only; query rules pending)."""
 
     VERSION = "4.0.706"
     tool_name = "joern"
@@ -111,6 +165,12 @@ class JoernAdapter(_CliScannerBase):
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
     docker_opts = {"tmpfs_size": "512m", "memory": "1536m", "pids": 128}
+    readiness_only = True
+    supported_operations = ("cpg_generation",)
+    known_limitations = (
+        "joern-parse generates a Code Property Graph binary only; automated CPG vulnerability query rules "
+        "and finding extraction are not yet implemented (READINESS_ONLY).",
+    )
 
     _EXTS = {".c", ".cpp", ".cc", ".h", ".java", ".js", ".py"}
 
@@ -124,12 +184,9 @@ class JoernAdapter(_CliScannerBase):
         target = f"/repo/{f0}" if in_docker else str(worktree_dir / f0)
         return [cli_bin, target, "-o", "/tmp/cpg.bin"]
 
-    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
-        return []
-
 
 class DependencyCheckAdapter(_CliScannerBase):
-    """#32 OWASP Dependency-Check CPE/NVD vulnerability analyzer."""
+    """#32 OWASP Dependency-Check CPE/NVD vulnerability analyzer (requires verified offline NVD snapshot)."""
 
     VERSION = "12.1.0"
     tool_name = "dependency-check"
@@ -141,6 +198,15 @@ class DependencyCheckAdapter(_CliScannerBase):
     timeout_seconds = 240
     acceptable_exit_codes = (0, 1)
     docker_opts = {"tmpfs_size": "512m", "memory": "1536m"}
+    offline_intel_dataset = "nvd_dc"
+    require_offline_intel = True
+    supported_operations = ("offline_cpe_cve_sca",)
+    applicable_artifacts = ("pom.xml", "build.gradle", "build.gradle.kts", "packages.config", "*.csproj", "*.jar")
+    output_schema = "json"
+    known_limitations = (
+        "Requires a verified offline NVD H2 vulnerability database snapshot (dataset: nvd_dc) mounted read-only; "
+        "fails closed with NOT_VERIFIED when snapshot is missing or corrupt.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         return any(
@@ -151,26 +217,30 @@ class DependencyCheckAdapter(_CliScannerBase):
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         target = "/repo" if in_docker else str(worktree_dir)
-        if in_docker:
-            return [
-                "sh", "-c",
-                f'{cli_bin} --scan "$1" --format JSON --out /tmp/dc.json --data /tmp/dc-data --noupdate --disableAssembly >/dev/null 2>&1 || true; '
-                "cat /tmp/dc.json 2>/dev/null || echo '{}'",
-                "sh", target,
-            ]
-        return [cli_bin, "--version"]
+        snapshot = context.get("offline_intel_snapshot")
+        data_dir = (
+            "/intel/nvd_dc"
+            if in_docker
+            else str(getattr(snapshot, "host_path", None) or "/intel/nvd_dc")
+        )
+        return [
+            "sh", "-c",
+            f'{cli_bin} --scan "$1" --format JSON --out /tmp/dc.json --data "$2" --noupdate --disableAssembly >/dev/null 2>&1 || true; '
+            "cat /tmp/dc.json 2>/dev/null || echo '{}'",
+            "sh", target, data_dir,
+        ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
-        try:
-            data = _extract_json_blob(stdout, "{") or {}
-        except Exception:
+        data = _extract_json_blob(stdout, "{") or {}
+        if not isinstance(data, dict):
             return findings
         for dep in data.get("dependencies", []) or []:
             fpath = _strip_repo_prefix(dep.get("filePath") or ".", worktree_dir)
             for v in dep.get("vulnerabilities", []) or []:
                 vid = str(v.get("name") or "CVE")
-                sev = _SEVERITY_MAP.get(str(v.get("severity") or "HIGH").lower(), Severity.HIGH)
+                raw_sev = str(v.get("severity") or "HIGH")
+                sev = _SEVERITY_MAP.get(raw_sev.lower(), Severity.HIGH)
                 desc = str(v.get("description") or vid)[:700]
                 findings.append(RawFinding(
                     rule_id=f"dependency-check.{vid}",
@@ -178,6 +248,7 @@ class DependencyCheckAdapter(_CliScannerBase):
                     description=desc,
                     category="sca",
                     severity=sev,
+                    native_severity=raw_sev,
                     confidence=Confidence.HIGH,
                     file_path=fpath,
                     start_line=1,
@@ -185,7 +256,7 @@ class DependencyCheckAdapter(_CliScannerBase):
                     raw_snippet=vid,
                     owasp_refs=["A06:2025"],
                     technical_fix=f"Upgrade `{dep.get('fileName')}` to remediate `{vid}`.",
-                    validation_steps="Re-run `dependency-check`.",
+                    validation_steps="Re-run `dependency-check` against updated lockfile/manifest.",
                 ))
         return findings[:40]
 
@@ -203,6 +274,9 @@ class ScancodeAdapter(_CliScannerBase):
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
     docker_opts = {"tmpfs_size": "256m", "memory": "1024m"}
+    supported_operations = ("license_detection", "copyright_inventory", "copyleft_policy_evaluation")
+    applicable_artifacts = ("LICENSE*", "COPYING*", "package.json", "pyproject.toml", "Cargo.toml")
+    output_schema = "json"
 
     _COPYLEFT = ("agpl", "gpl-2.0", "gpl-3.0", "sspl", "proprietary")
 
@@ -210,32 +284,34 @@ class ScancodeAdapter(_CliScannerBase):
         files = [
             _repo_rel(p, worktree_dir)
             for p in _walk_repo_files(worktree_dir, context)
-            if p.name.upper().startswith(("LICENSE", "COPYING")) or p.name in ("package.json", "pyproject.toml")
+            if p.name.upper().startswith(("LICENSE", "COPYING"))
+            or p.name in ("package.json", "pyproject.toml", "Cargo.toml")
         ][:10]
         context["scancode_targets"] = files
         return bool(files)
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        t0 = context["scancode_targets"][0]
-        target = f"/repo/{t0}" if in_docker else str(worktree_dir / t0)
-        if in_docker:
-            return [
-                "sh", "-c",
-                f'{cli_bin} -l --json-pp /tmp/sc.json "$1" >/dev/null 2>&1 || true; cat /tmp/sc.json 2>/dev/null || echo "{{}}"',
-                "sh", target,
-            ]
-        return [cli_bin, "--version"]
+        targets = [
+            f"/repo/{t}" if in_docker else str(worktree_dir / t)
+            for t in (context.get("scancode_targets") or [])[:10]
+        ]
+        return [
+            "sh", "-c",
+            f'{cli_bin} -l -c --json-pp /tmp/sc.json "$@" >/dev/null 2>&1 || true; cat /tmp/sc.json 2>/dev/null || echo "{{}}"',
+            "sh", *targets,
+        ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
-        try:
-            data = _extract_json_blob(stdout, "{") or {}
-        except Exception:
+        inventory: list[dict[str, Any]] = []
+        data = _extract_json_blob(stdout, "{") or {}
+        if not isinstance(data, dict):
             return findings
         for fobj in data.get("files", []) or []:
             fpath = _strip_repo_prefix(fobj.get("path") or ".", worktree_dir)
             for det in fobj.get("license_detections", []) or []:
                 expr = str(det.get("license_expression_spdx") or det.get("license_expression") or "")
+                inventory.append({"file": fpath, "spdx": expr})
                 if any(c in expr.lower() for c in self._COPYLEFT):
                     findings.append(RawFinding(
                         rule_id=f"scancode.copyleft-{re.sub(r'[^a-z0-9]+', '-', expr.lower()).strip('-')}",
@@ -243,6 +319,7 @@ class ScancodeAdapter(_CliScannerBase):
                         description=f"ScanCode license detection matched `{expr}` in `{fpath}`.",
                         category="supply_chain",
                         severity=Severity.MEDIUM,
+                        native_severity="MEDIUM",
                         confidence=Confidence.CONFIRMED,
                         file_path=fpath,
                         start_line=1,
@@ -252,6 +329,7 @@ class ScancodeAdapter(_CliScannerBase):
                         technical_fix=f"Verify distribution compatibility with `{expr}` license terms.",
                         validation_steps=f"Re-run `scancode -l {fpath}`.",
                     ))
+        context["scancode_license_inventory"] = inventory[:100]
         return findings[:30]
 
 
@@ -386,16 +464,15 @@ class PsalmAdapter(_CliScannerBase):
         return any(p.suffix.lower() == ".php" for p in _walk_repo_files(worktree_dir, context))
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        if in_docker:
-            cfg = (
-                '<psalm errorLevel="4"><projectFiles><directory name="/repo"/>'
-                '<ignoreFiles><directory name="/repo/vendor"/></ignoreFiles></projectFiles></psalm>'
-            )
-            return [
-                "sh", "-c",
-                f"printf '%s' '{cfg}' > /tmp/psalm.xml && {cli_bin} -c /tmp/psalm.xml --taint-analysis --output-format=json --no-cache",
-            ]
-        return [cli_bin, "--version"]
+        root = "/repo" if in_docker else str(worktree_dir)
+        cfg = (
+            f'<psalm errorLevel="4"><projectFiles><directory name="{root}"/>'
+            f'<ignoreFiles><directory name="{root}/vendor"/></ignoreFiles></projectFiles></psalm>'
+        )
+        return [
+            "sh", "-c",
+            f"printf '%s' '{cfg}' > /tmp/psalm.xml && {cli_bin} -c /tmp/psalm.xml --taint-analysis --output-format=json --no-cache",
+        ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
@@ -1048,18 +1125,25 @@ class PresidioPiiAdapter(_CliScannerBase):
         return findings[:40]
 
 
-class PromptfooAdapter(_CliScannerBase):
-    """#97 Promptfoo LLM evaluation & red-team configuration validator."""
+class PromptfooAdapter(BuiltinAnalyzerBase):
+    """#97 Promptfoo LLM evaluation & red-team configuration static/fixture auditor."""
 
     VERSION = "0.103.0"
     tool_name = "promptfoo"
     display_name = "Promptfoo Red-Team Validator"
-    binary_name = "promptfoo"
-    image = "securescan-ai:local"
     tier = "DEEP"
     category = "ai_security"
     timeout_seconds = 90
-    acceptable_exit_codes = (0, 1)
+    supported_operations = ("llm_eval_config_audit", "prompt_injection_fixture_check")
+    applicable_artifacts = ("promptfooconfig.yaml", "promptfooconfig.yml")
+    known_limitations = (
+        "Performs deterministic offline evaluation of promptfooconfig.yaml safety assertions, unsafe providers, "
+        "and prompt-injection surfaces; live external LLM provider red-teaming remains blocked unless "
+        "verified egress and provider credentials are configured.",
+    )
+
+    _SECRET_RE = re.compile(r"\b(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b")
+    _UNSAFE_PROVIDER_RE = re.compile(r"\b(exec:|file://.*\.py|file://.*\.js|javascript:)\b", re.IGNORECASE)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         cfgs = [
@@ -1067,11 +1151,101 @@ class PromptfooAdapter(_CliScannerBase):
             for p in _walk_repo_files(worktree_dir, context)
             if p.name.lower() in ("promptfooconfig.yaml", "promptfooconfig.yml")
         ]
-        context["promptfoo_cfgs"] = cfgs[:3]
+        context["promptfoo_cfgs"] = cfgs[:5]
         return bool(cfgs)
 
-    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--version"]
+    def analyze(self, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        import yaml
+
+        findings: list[RawFinding] = []
+        for rel in context.get("promptfoo_cfgs") or []:
+            text = (worktree_dir / rel).read_text(encoding="utf-8", errors="ignore")
+            try:
+                doc = yaml.safe_load(text) or {}
+            except Exception:
+                findings.append(RawFinding(
+                    rule_id="promptfoo.malformed-config",
+                    title=f"Malformed Promptfoo YAML Configuration (`{rel}`)",
+                    description=f"`{rel}` failed safe YAML parsing.",
+                    category="ai_security",
+                    severity=Severity.MEDIUM,
+                    native_severity="MEDIUM",
+                    confidence=Confidence.CONFIRMED,
+                    file_path=rel,
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet="Invalid YAML in promptfooconfig",
+                    owasp_refs=["LLM01:2025"],
+                    technical_fix="Fix YAML syntax in `promptfooconfig.yaml`.",
+                    validation_steps=f"Validate `{rel}` with `promptfoo validate`.",
+                ))
+                continue
+
+            if self._SECRET_RE.search(text):
+                findings.append(RawFinding(
+                    rule_id="promptfoo.hardcoded-provider-secret",
+                    title=f"Hardcoded Model API Credential in `{rel}`",
+                    description=f"`{rel}` contains an inline API credential instead of an environment reference.",
+                    category="ai_security",
+                    severity=Severity.CRITICAL,
+                    native_severity="CRITICAL",
+                    confidence=Confidence.CONFIRMED,
+                    file_path=rel,
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet="[REDACTED:api-key]",
+                    cwe_ids=["CWE-798"],
+                    owasp_refs=["LLM02:2025"],
+                    technical_fix="Replace inline API keys with environment variable references and rotate exposed keys.",
+                    validation_steps=f"Confirm no raw API keys remain in `{rel}`.",
+                ))
+
+            if self._UNSAFE_PROVIDER_RE.search(text):
+                findings.append(RawFinding(
+                    rule_id="promptfoo.unsafe-code-execution-provider",
+                    title=f"Arbitrary Local Script/Exec Provider Configured in `{rel}`",
+                    description=f"`{rel}` references a local `exec:` or script provider that can execute arbitrary code during evaluation.",
+                    category="ai_security",
+                    severity=Severity.HIGH,
+                    native_severity="HIGH",
+                    confidence=Confidence.HIGH,
+                    file_path=rel,
+                    start_line=1,
+                    end_line=1,
+                    raw_snippet="Unsafe local script/exec provider reference",
+                    cwe_ids=["CWE-94"],
+                    owasp_refs=["LLM07:2025"],
+                    technical_fix="Use sandboxed, declarative model providers instead of `exec:` or local script hooks.",
+                    validation_steps=f"Audit providers in `{rel}`.",
+                ))
+
+            tests = doc.get("tests") if isinstance(doc, dict) else None
+            if isinstance(tests, list) and tests:
+                missing_assert = [
+                    idx + 1 for idx, t in enumerate(tests)
+                    if isinstance(t, dict) and not (t.get("assert") or t.get("assertions"))
+                ]
+                if missing_assert:
+                    findings.append(RawFinding(
+                        rule_id="promptfoo.missing-safety-assertions",
+                        title=f"Promptfoo Evaluation Tests Missing Safety Assertions (`{rel}`)",
+                        description=(
+                            f"{len(missing_assert)} test case(s) in `{rel}` lack `assert` safety checks "
+                            f"(test indices: {missing_assert[:5]})."
+                        ),
+                        category="ai_security",
+                        severity=Severity.MEDIUM,
+                        native_severity="MEDIUM",
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet=f"Tests without assertions: {missing_assert[:5]}",
+                        owasp_refs=["LLM01:2025"],
+                        technical_fix="Add explicit safety `assert` blocks (e.g., `not-contains`, `llm-rubric`) to every Promptfoo test.",
+                        validation_steps=f"Verify all test cases in `{rel}` define safety assertions.",
+                    ))
+        return findings[:30]
 
 
 class ModelScanAdapter(_CliScannerBase):

@@ -116,6 +116,8 @@ class EngineSummaryItem(BaseModel):
     category: str
     state: str
     pinned_tools: list[str] = Field(default_factory=list)
+    tool_counts: dict[str, int] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class EnginesResponse(BaseModel):
@@ -368,6 +370,7 @@ def get_platform_engines(
             import logging
             logging.getLogger(__name__).warning("Failed to read tools.lock metadata: %s", exc)
 
+    runtime_summary = reg.summarize_runtime_capabilities()
     items = [
         EngineSummaryItem(
             engine_id=e.engine_id,
@@ -375,6 +378,12 @@ def get_platform_engines(
             category=e.category,
             state=e.state.value,
             pinned_tools=sorted(tools_by_engine.get(e.engine_id, [])),
+            tool_counts={
+                k: int(v)
+                for k, v in runtime_summary.get(e.engine_id, {}).items()
+                if isinstance(v, int)
+            },
+            limitations=list(e.limitations),
         )
         for e in entries
     ]

@@ -1148,6 +1148,9 @@ class TalismanAdapter(_CliScannerBase):
     category = "secrets"
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
+    supported_operations = ("secret_detection", "git_history_inspection")
+    applicable_artifacts = (".git",)
+    output_schema = "json"
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         return (worktree_dir / ".git").exists()
@@ -1159,12 +1162,21 @@ class TalismanAdapter(_CliScannerBase):
                 f"{cli_bin} --scan --reportdirectory=/tmp/talisman_rep >/dev/null 2>&1 || true; "
                 "cat /tmp/talisman_rep/report.json 2>/dev/null || echo '{}'",
             ]
-        return [cli_bin, "--version"]
+        return [
+            cli_bin,
+            "--scan",
+            "--reportdirectory",
+            str(worktree_dir / ".talisman_report"),
+        ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
+        raw_text = stdout
+        rep_file = worktree_dir / ".talisman_report" / "report.json"
+        if not raw_text.strip() and rep_file.is_file():
+            raw_text = rep_file.read_text(encoding="utf-8", errors="ignore")
         try:
-            data = _extract_json_blob(stdout, "{") or {}
+            data = _extract_json_blob(raw_text, "{") or {}
         except Exception:
             return findings
         for item in data.get("results", []) or []:
@@ -1178,6 +1190,7 @@ class TalismanAdapter(_CliScannerBase):
                     description=msg,
                     category="secrets",
                     severity=_SEVERITY_MAP.get(sev_str, Severity.MEDIUM),
+                    native_severity=sev_str,
                     confidence=Confidence.HIGH,
                     file_path=fpath,
                     start_line=1,
@@ -1593,29 +1606,28 @@ class GuardDogAdapter(_CliScannerBase):
         return findings
 
 
-class LicensePolicyAdapter(_CliScannerBase):
+class LicensePolicyAdapter(BuiltinAnalyzerBase):
     VERSION = "5.0.0"
     tool_name = "license-checker"
     display_name = "License Policy Compliance Checker"
-    binary_name = "pip-licenses"
-    tier = "STANDARD"
+    tier = "DEEP"
     category = "supply_chain"
     timeout_seconds = 60
-    acceptable_exit_codes = (0,)
+    supported_operations = ("license_inventory", "spdx_policy_evaluation")
+    applicable_artifacts = ("package.json", "package-lock.json", "pyproject.toml", "Cargo.toml", "LICENSE")
 
     _COPYLEFT_RE = re.compile(r"\b(AGPL|GPL-2|GPL-3|GPLv2|GPLv3|SSPL|CC-BY-NC|UNLICENSED)\b", re.IGNORECASE)
+    _TOML_LIC_RE = re.compile(r'^\s*license\s*=\s*(?:\{\s*text\s*=\s*)?["\']([^"\']+)["\']', re.MULTILINE)
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         return any(
-            p.name.lower() in ("package.json", "package-lock.json", "pyproject.toml", "cargo.toml")
+            p.name.lower() in ("package.json", "package-lock.json", "pyproject.toml", "cargo.toml", "license", "license.md", "license.txt")
             for p in _walk_repo_files(worktree_dir, context)
         )
 
-    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--version"]
-
-    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+    def analyze(self, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
+        inventory: list[dict[str, str]] = []
         has_root_license = any((worktree_dir / n).is_file() for n in ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"))
         if not has_root_license:
             findings.append(RawFinding(
@@ -1624,6 +1636,7 @@ class LicensePolicyAdapter(_CliScannerBase):
                 description="No top-level `LICENSE` file found; default copyright restricts downstream usage/compliance.",
                 category="supply_chain",
                 severity=Severity.LOW,
+                native_severity="LOW",
                 confidence=Confidence.CONFIRMED,
                 file_path="LICENSE",
                 start_line=1,
@@ -1634,13 +1647,33 @@ class LicensePolicyAdapter(_CliScannerBase):
                 validation_steps="Verify `LICENSE` file exists.",
             ))
         for p in _walk_repo_files(worktree_dir, context):
+            rel = _repo_rel(p, worktree_dir)
             if p.name == "package.json":
-                rel = _repo_rel(p, worktree_dir)
                 try:
                     data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
                 except Exception:
                     continue
-                lic = str(data.get("license") or "")
+                pkg_name = str(data.get("name") or rel)
+                lic = str(data.get("license") or "").strip()
+                inventory.append({"component": pkg_name, "file": rel, "license": lic or "UNDECLARED"})
+                if not lic:
+                    findings.append(RawFinding(
+                        rule_id="license-checker.undeclared-package-license",
+                        title=f"Undeclared License in `{rel}`",
+                        description=f"Package manifest `{rel}` does not declare an SPDX `license` field.",
+                        category="supply_chain",
+                        severity=Severity.LOW,
+                        native_severity="LOW",
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet=f'"name": "{pkg_name}" (missing license)',
+                        owasp_refs=["A06:2025"],
+                        technical_fix="Add an approved SPDX `license` identifier to `package.json`.",
+                        validation_steps="Verify `license` field in `package.json`.",
+                    ))
+                    continue
                 m = self._COPYLEFT_RE.search(lic)
                 if m:
                     findings.append(RawFinding(
@@ -1649,6 +1682,7 @@ class LicensePolicyAdapter(_CliScannerBase):
                         description=f"`{rel}` declares license `{lic}`, requiring legal/compliance review for proprietary distribution.",
                         category="supply_chain",
                         severity=Severity.MEDIUM,
+                        native_severity="MEDIUM",
                         confidence=Confidence.CONFIRMED,
                         file_path=rel,
                         start_line=1,
@@ -1658,18 +1692,76 @@ class LicensePolicyAdapter(_CliScannerBase):
                         technical_fix="Review copyleft/non-commercial obligations with legal counsel or replace with permissive SPDX alternative.",
                         validation_steps="Confirm approved SPDX license identifier.",
                     ))
+            elif p.name == "package-lock.json":
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                except Exception:
+                    continue
+                for pkg_key, pkg_meta in (data.get("packages") or {}).items():
+                    if not isinstance(pkg_meta, dict) or not pkg_key:
+                        continue
+                    lic = str(pkg_meta.get("license") or "").strip()
+                    if lic:
+                        inventory.append({"component": pkg_key, "file": rel, "license": lic})
+                    m = self._COPYLEFT_RE.search(lic)
+                    if m:
+                        findings.append(RawFinding(
+                            rule_id=f"license-checker.dependency-{m.group(1).lower()}",
+                            title=f"Dependency `{pkg_key}` Uses Restrictive License `{lic}`",
+                            description=f"Lockfile `{rel}` includes `{pkg_key}` under `{lic}`.",
+                            category="supply_chain",
+                            severity=Severity.MEDIUM,
+                            native_severity="MEDIUM",
+                            confidence=Confidence.CONFIRMED,
+                            file_path=rel,
+                            start_line=1,
+                            end_line=1,
+                            raw_snippet=f"{pkg_key}: {lic}",
+                            owasp_refs=["A06:2025"],
+                            technical_fix="Review copyleft obligations or replace dependency with a permissive alternative.",
+                            validation_steps="Verify dependency license inventory in `package-lock.json`.",
+                        ))
+            elif p.name.lower() in ("pyproject.toml", "cargo.toml"):
+                text = p.read_text(encoding="utf-8", errors="ignore")
+                tm = self._TOML_LIC_RE.search(text)
+                if tm:
+                    lic = tm.group(1).strip()
+                    inventory.append({"component": rel, "file": rel, "license": lic})
+                    cm = self._COPYLEFT_RE.search(lic)
+                    if cm:
+                        findings.append(RawFinding(
+                            rule_id=f"license-checker.restrictive-{cm.group(1).lower()}",
+                            title=f"Restrictive / Copyleft License `{lic}` Declared in `{rel}`",
+                            description=f"`{rel}` declares license `{lic}`, requiring legal/compliance review.",
+                            category="supply_chain",
+                            severity=Severity.MEDIUM,
+                            native_severity="MEDIUM",
+                            confidence=Confidence.CONFIRMED,
+                            file_path=rel,
+                            start_line=1,
+                            end_line=1,
+                            raw_snippet=f'license = "{lic}"',
+                            owasp_refs=["A06:2025"],
+                            technical_fix="Review copyleft obligations with legal counsel or select an approved SPDX license.",
+                            validation_steps=f"Verify `license` declaration in `{rel}`.",
+                        ))
+        context["license_inventory"] = inventory[:200]
         return findings[:30]
 
 
-class BomctlAdapter(_CliScannerBase):
+class BomctlAdapter(BuiltinAnalyzerBase):
     VERSION = "0.4.3"
     tool_name = "bomctl"
     display_name = "OpenSSF BOMCTL SBOM Validator"
-    binary_name = "bomctl"
     tier = "DEEP"
     category = "supply_chain"
     timeout_seconds = 90
-    acceptable_exit_codes = (0, 1)
+    supported_operations = ("sbom_validation", "sbom_inventory")
+    applicable_artifacts = ("*.cdx.json", "*.spdx.json", "bom.json", "sbom.json")
+    known_limitations = (
+        "Performs CycloneDX/SPDX SBOM schema, component PURL, and metadata validation only; "
+        "does NOT perform CVE vulnerability detection.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         sboms = [
@@ -1680,11 +1772,9 @@ class BomctlAdapter(_CliScannerBase):
         context["sbom_files"] = sboms[:5]
         return bool(sboms)
 
-    def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--version"]
-
-    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+    def analyze(self, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
+        validated_components = 0
         for rel in context.get("sbom_files") or []:
             try:
                 doc = json.loads((worktree_dir / rel).read_text(encoding="utf-8", errors="ignore"))
@@ -1692,9 +1782,10 @@ class BomctlAdapter(_CliScannerBase):
                 findings.append(RawFinding(
                     rule_id="bomctl.malformed-sbom-json",
                     title=f"Malformed SBOM Document (`{rel}`)",
-                    description=f"`{rel}` is not valid JSON and cannot be ingested by BOMCTL.",
+                    description=f"`{rel}` is not valid JSON and cannot be ingested as a CycloneDX or SPDX SBOM.",
                     category="supply_chain",
                     severity=Severity.MEDIUM,
+                    native_severity="MEDIUM",
                     confidence=Confidence.CONFIRMED,
                     file_path=rel,
                     start_line=1,
@@ -1702,16 +1793,17 @@ class BomctlAdapter(_CliScannerBase):
                     raw_snippet="Invalid JSON SBOM",
                     owasp_refs=["A08:2025"],
                     technical_fix="Regenerate CycloneDX 1.5+ or SPDX 2.3 SBOM using `syft`.",
-                    validation_steps=f"Validate `{rel}` with `bomctl`.",
+                    validation_steps=f"Validate `{rel}` schema.",
                 ))
                 continue
-            if not (doc.get("bomFormat") == "CycloneDX" or "spdxVersion" in doc):
+            if not isinstance(doc, dict) or not (doc.get("bomFormat") == "CycloneDX" or "spdxVersion" in doc):
                 findings.append(RawFinding(
                     rule_id="bomctl.unrecognized-sbom-schema",
                     title=f"SBOM Missing `bomFormat`/`spdxVersion` Header (`{rel}`)",
                     description=f"`{rel}` lacks standard CycloneDX or SPDX top-level format fields.",
                     category="supply_chain",
                     severity=Severity.LOW,
+                    native_severity="LOW",
                     confidence=Confidence.HIGH,
                     file_path=rel,
                     start_line=1,
@@ -1721,6 +1813,74 @@ class BomctlAdapter(_CliScannerBase):
                     technical_fix="Export compliant CycloneDX (`bomFormat: CycloneDX`) or SPDX (`spdxVersion`) JSON.",
                     validation_steps="Re-validate SBOM schema.",
                 ))
+                continue
+
+            if doc.get("bomFormat") == "CycloneDX":
+                if not doc.get("specVersion"):
+                    findings.append(RawFinding(
+                        rule_id="bomctl.missing-spec-version",
+                        title=f"CycloneDX SBOM Missing `specVersion` (`{rel}`)",
+                        description=f"CycloneDX document `{rel}` omits required `specVersion` field.",
+                        category="supply_chain",
+                        severity=Severity.LOW,
+                        native_severity="LOW",
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet="Missing specVersion",
+                        owasp_refs=["A08:2025"],
+                        technical_fix="Set `specVersion` (e.g. `1.6`) in CycloneDX SBOM.",
+                        validation_steps="Re-validate CycloneDX document.",
+                    ))
+                comps = doc.get("components") or []
+                validated_components += len(comps)
+                missing_purl = [
+                    str(c.get("name") or "unnamed")
+                    for c in comps
+                    if isinstance(c, dict) and not str(c.get("purl") or "").strip()
+                ]
+                if missing_purl:
+                    findings.append(RawFinding(
+                        rule_id="bomctl.components-missing-purl",
+                        title=f"SBOM Components Missing Package URL (`purl`) in `{rel}`",
+                        description=(
+                            f"{len(missing_purl)} component(s) in `{rel}` lack a `purl` identifier "
+                            f"(examples: {', '.join(missing_purl[:5])}), preventing reliable supply-chain matching."
+                        ),
+                        category="supply_chain",
+                        severity=Severity.LOW,
+                        native_severity="LOW",
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet=f"Missing purl: {', '.join(missing_purl[:5])}",
+                        owasp_refs=["A08:2025"],
+                        technical_fix="Populate standard `pkg:` PURLs for every SBOM component.",
+                        validation_steps="Verify all components include valid `purl` entries.",
+                    ))
+            else:
+                pkgs = doc.get("packages") or []
+                validated_components += len(pkgs)
+                if not doc.get("SPDXID") or not doc.get("documentNamespace"):
+                    findings.append(RawFinding(
+                        rule_id="bomctl.incomplete-spdx-header",
+                        title=f"SPDX SBOM Missing Required Metadata (`{rel}`)",
+                        description=f"SPDX document `{rel}` is missing `SPDXID` or `documentNamespace`.",
+                        category="supply_chain",
+                        severity=Severity.LOW,
+                        native_severity="LOW",
+                        confidence=Confidence.CONFIRMED,
+                        file_path=rel,
+                        start_line=1,
+                        end_line=1,
+                        raw_snippet="Missing SPDXID/documentNamespace",
+                        owasp_refs=["A08:2025"],
+                        technical_fix="Include `SPDXID` and `documentNamespace` per SPDX 2.3 specification.",
+                        validation_steps="Re-validate SPDX header fields.",
+                    ))
+        context["sbom_validated_components"] = validated_components
         return findings
 
 

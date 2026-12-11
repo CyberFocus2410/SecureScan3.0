@@ -116,6 +116,77 @@ class _CliScannerBase(BaseScannerAdapter):
     category: str = "security"
     display_name: str = ""
     docker_opts: dict[str, Any] = {}
+    readiness_only: bool = False
+    offline_intel_dataset: str | None = None
+    require_offline_intel: bool = False
+    supported_operations: tuple[str, ...] = ("static_analysis",)
+    input_requirements: tuple[str, ...] = ("source_repository",)
+    applicable_artifacts: tuple[str, ...] = ("source_files",)
+    output_schema: str = "json"
+    known_limitations: tuple[str, ...] = ()
+
+    def contract(self) -> Any:
+        from app.scanners.capabilities import (
+            AdapterContract,
+            OFFLINE_INTEL_DATASET_BY_TOOL,
+            resolve_engine_id,
+        )
+
+        dataset = self.offline_intel_dataset or OFFLINE_INTEL_DATASET_BY_TOOL.get(self.tool_name)
+        parser_available = type(self).parse_output is not _CliScannerBase.parse_output
+        backend = "docker_sidecar" if self.image else "docker_sandbox"
+        net_policy = "verified_egress_proxy" if self.allow_network else "none"
+        return AdapterContract(
+            tool_id=self.tool_name,
+            display_name=self.display_name or self.tool_name,
+            version=self.VERSION,
+            engine_id=resolve_engine_id(self.tool_name, self.category),
+            category=self.category,
+            mode=self.mode,
+            tier=self.tier,
+            supported_operations=self.supported_operations,
+            input_requirements=self.input_requirements,
+            applicable_languages=tuple(self.supported_languages or ("any",)),
+            applicable_artifacts=self.applicable_artifacts,
+            execution_backend=backend,
+            docker_image=self.image,
+            binary_name=self.binary_name,
+            timeout_seconds=self.timeout_seconds,
+            memory_limit=str((self.docker_opts or {}).get("memory") or "512m"),
+            network_policy=net_policy,
+            credential_requirements=self.required_env,
+            offline_intel_dataset=dataset,
+            output_schema=self.output_schema,
+            acceptable_exit_codes=self.acceptable_exit_codes,
+            parser_available=parser_available,
+            readiness_only=self.readiness_only,
+            known_limitations=self.known_limitations,
+        )
+
+    def _finalize_result(
+        self,
+        res: ScannerExecutionResult,
+        *,
+        evidence_metadata: dict[str, Any] | None = None,
+    ) -> ScannerExecutionResult:
+        from app.scanners.capabilities import classify_execution_outcome
+
+        outcome, canonical_state = classify_execution_outcome(
+            status=res.status,
+            error_code=res.error_code,
+            findings_count=len(res.raw_findings),
+            readiness_only=self.readiness_only,
+        )
+        res.outcome = outcome.value
+        res.canonical_evidence_state = canonical_state
+        meta = dict(res.evidence_metadata or {})
+        meta.setdefault("tool_id", self.tool_name)
+        meta.setdefault("tool_version", res.version)
+        meta.setdefault("network_policy", "verified_egress_proxy" if self.allow_network else "none")
+        if evidence_metadata:
+            meta.update(evidence_metadata)
+        res.evidence_metadata = meta
+        return res
 
     def metadata(self) -> ScannerMetadata:
         return ScannerMetadata(
@@ -153,47 +224,98 @@ class _CliScannerBase(BaseScannerAdapter):
         return []
 
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
+        from app.scanners.offline_intel import build_readonly_mount_spec, inspect_snapshot
+
         start = time.time()
+        evidence_meta: dict[str, Any] = {}
+
+        # Gate 0: readiness-only adapters must never emit findings or COMPLETED status
+        if self.readiness_only:
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="READINESS_ONLY",
+                    error_message=f"{self.display_name or self.tool_name} is readiness-only and cannot produce assessment findings.",
+                )
+            )
+
         # Gate 1: verified target requirement for active DAST/auth probes
         if self.requires_verified_target and context.get("target_verified") is not True:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="NOT_APPLICABLE",
-                duration_ms=int((time.time() - start) * 1000),
-                raw_findings=[],
-                source_tool=self.tool_name,
-                fallback=False,
-                error_code="TARGET_NOT_VERIFIED",
-                error_message="Verified target ownership required before active testing.",
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_APPLICABLE",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="TARGET_NOT_VERIFIED",
+                    error_message="Verified target ownership required before active testing.",
+                )
             )
 
         # Gate 2: applicability against repo files or live target URL
         if not self.is_applicable(worktree_dir, context):
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="NOT_APPLICABLE",
-                duration_ms=int((time.time() - start) * 1000),
-                raw_findings=[],
-                source_tool=self.tool_name,
-                fallback=False,
-                error_code="APPLICABLE_FILES_ABSENT",
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_APPLICABLE",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="APPLICABLE_FILES_ABSENT",
+                )
             )
 
         # Gate 3: required environment credentials
         missing_env = [var for var in self.required_env if not str(os.environ.get(var) or "").strip()]
         if missing_env:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version="unknown",
-                status="NOT_VERIFIED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code="CREDENTIALS_NOT_CONFIGURED",
-                error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version="unknown",
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="CREDENTIALS_NOT_CONFIGURED",
+                    error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
+                    source_tool=self.tool_name,
+                    fallback=False,
+                )
             )
+
+        # Gate 3b: offline vulnerability intelligence snapshot verification (when required)
+        effective_docker_opts = dict(self.docker_opts or {})
+        if self.require_offline_intel and self.offline_intel_dataset:
+            snapshot = inspect_snapshot(self.offline_intel_dataset)
+            evidence_meta["offline_intel_snapshot"] = snapshot.to_evidence_metadata()
+            if not snapshot.usable:
+                err_code = "INVALID_VULN_DB_SNAPSHOT" if snapshot.status == "CORRUPT" else "MISSING_VULN_DB_SNAPSHOT"
+                return self._finalize_result(
+                    ScannerExecutionResult(
+                        scanner=ScannerName.CUSTOM,
+                        version=self.VERSION,
+                        status="NOT_VERIFIED",
+                        duration_ms=int((time.time() - start) * 1000),
+                        error_code=err_code,
+                        error_message=snapshot.reason or f"Offline intelligence snapshot '{self.offline_intel_dataset}' unavailable.",
+                        source_tool=self.tool_name,
+                        fallback=False,
+                    ),
+                    evidence_metadata=evidence_meta,
+                )
+            context["offline_intel_snapshot"] = snapshot
+            ro_mount = build_readonly_mount_spec(snapshot)
+            if ro_mount and "cache_volume" not in effective_docker_opts:
+                effective_docker_opts["cache_volume"] = ro_mount
 
         # Gate 4: image and CLI binary availability
         docker_active = is_docker_sandbox_active()
@@ -208,15 +330,18 @@ class _CliScannerBase(BaseScannerAdapter):
             in_docker = docker_active and sandbox_tool_available(self.binary_name)
             cli_bin = None if in_docker else find_cli_tool(self.binary_name)
         if not cli_bin and not in_docker:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version="unknown",
-                status="NOT_VERIFIED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code="MISSING_CLI",
-                error_message=f"{self.binary_name} binary is unavailable in sandbox or host PATH.",
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version="unknown",
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="MISSING_CLI",
+                    error_message=f"{self.binary_name} binary is unavailable in sandbox or host PATH.",
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
             )
 
         # SSRF guard for any live target URL passed to network-capable adapters
@@ -234,73 +359,108 @@ class _CliScannerBase(BaseScannerAdapter):
                 allow_network=self.allow_network,
                 image=self.image if in_docker else None,
                 env_passthrough=self.env_passthrough or None,
-                docker_opts=self.docker_opts or None,
+                docker_opts=effective_docker_opts or None,
                 target_url=target_url or None,
             )
         except (ScannerNetworkPolicyError, SandboxUnavailableError) as exc:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="NOT_VERIFIED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code="NETWORK_POLICY_BLOCKED",
-                error_message=redact_evidence_text(str(exc)),
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="NETWORK_POLICY_BLOCKED",
+                    error_message=redact_evidence_text(str(exc)),
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
             )
         except Exception as exc:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="FAILED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code=type(exc).__name__,
-                error_message=redact_evidence_text(str(exc)),
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="FAILED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code=type(exc).__name__,
+                    error_message=redact_evidence_text(str(exc)),
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
             )
 
         if code in (124, -9):
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="TIMEOUT",
-                duration_ms=duration_ms,
-                exit_code=code,
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="TIMEOUT",
+                    duration_ms=duration_ms,
+                    exit_code=code,
+                    error_code="TIMEOUT",
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
             )
 
         if code not in self.acceptable_exit_codes:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="FAILED",
-                duration_ms=duration_ms,
-                exit_code=code,
-                stderr=redact_evidence_text(stderr),
-                error_code="CLI_EXIT_ERROR",
-                error_message=redact_evidence_text(stderr or f"{self.binary_name} exited with {code}"),
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="FAILED",
+                    duration_ms=duration_ms,
+                    exit_code=code,
+                    stderr=redact_evidence_text(stderr),
+                    error_code="CLI_EXIT_ERROR",
+                    error_message=redact_evidence_text(stderr or f"{self.binary_name} exited with {code}"),
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
             )
 
-        findings = self.parse_output(stdout, stderr, worktree_dir, context)
+        try:
+            findings = self.parse_output(stdout, stderr, worktree_dir, context)
+        except Exception as exc:
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="FAILED",
+                    duration_ms=duration_ms,
+                    exit_code=code,
+                    error_code="INVALID_OUTPUT",
+                    error_message=redact_evidence_text(f"Parser error for {self.tool_name}: {exc}"),
+                    source_tool=self.tool_name,
+                    fallback=False,
+                ),
+                evidence_metadata=evidence_meta,
+            )
+
         for f in findings:
             f.source_tool = self.tool_name
             f.source_version = self.VERSION
+            if not f.native_severity:
+                f.native_severity = f.severity.value
             f.raw_snippet = redact_evidence_text(f.raw_snippet)
             f.description = redact_evidence_text(f.description)
 
-        return ScannerExecutionResult(
-            scanner=ScannerName.CUSTOM,
-            version=self.VERSION,
-            status="COMPLETED",
-            duration_ms=duration_ms,
-            exit_code=code,
-            raw_findings=findings,
-            source_tool=self.tool_name,
-            fallback=False,
+        return self._finalize_result(
+            ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="COMPLETED",
+                duration_ms=duration_ms,
+                exit_code=code,
+                raw_findings=findings,
+                source_tool=self.tool_name,
+                fallback=False,
+            ),
+            evidence_metadata=evidence_meta,
         )
 
     def parse(self, result: ScannerExecutionResult, **kwargs) -> list[RawFinding]:
@@ -445,6 +605,35 @@ class BuiltinAnalyzerBase(_CliScannerBase):
     binary_name = "builtin"
     tier = "STANDARD"
     mode = "static"
+    output_schema = "builtin_findings"
+
+    def contract(self) -> Any:
+        from app.scanners.capabilities import AdapterContract, resolve_engine_id
+
+        return AdapterContract(
+            tool_id=self.tool_name,
+            display_name=self.display_name or self.tool_name,
+            version=self.VERSION,
+            engine_id=resolve_engine_id(self.tool_name, self.category),
+            category=self.category,
+            mode=self.mode,
+            tier=self.tier,
+            supported_operations=self.supported_operations,
+            input_requirements=self.input_requirements,
+            applicable_languages=tuple(self.supported_languages or ("any",)),
+            applicable_artifacts=self.applicable_artifacts,
+            execution_backend="builtin_python",
+            docker_image=None,
+            binary_name=None,
+            timeout_seconds=self.timeout_seconds,
+            network_policy="ssrf_guarded_http" if self.allow_network else "none",
+            credential_requirements=self.required_env,
+            output_schema=self.output_schema,
+            acceptable_exit_codes=(0,),
+            parser_available=True,
+            readiness_only=self.readiness_only,
+            known_limitations=self.known_limitations,
+        )
 
     def analyze(self, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         raise NotImplementedError
@@ -452,66 +641,78 @@ class BuiltinAnalyzerBase(_CliScannerBase):
     def execute(self, worktree_dir: Path, context: dict[str, Any]) -> ScannerExecutionResult:
         start = time.time()
         if self.requires_verified_target and context.get("target_verified") is not True:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="NOT_APPLICABLE",
-                duration_ms=int((time.time() - start) * 1000),
-                raw_findings=[],
-                source_tool=self.tool_name,
-                fallback=False,
-                error_code="TARGET_NOT_VERIFIED",
-                error_message="Verified target ownership required before active testing.",
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_APPLICABLE",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="TARGET_NOT_VERIFIED",
+                    error_message="Verified target ownership required before active testing.",
+                )
             )
         if not self.is_applicable(worktree_dir, context):
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="NOT_APPLICABLE",
-                duration_ms=int((time.time() - start) * 1000),
-                raw_findings=[],
-                source_tool=self.tool_name,
-                fallback=False,
-                error_code="APPLICABLE_FILES_ABSENT",
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_APPLICABLE",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="APPLICABLE_FILES_ABSENT",
+                )
             )
         missing_env = [var for var in self.required_env if not str(os.environ.get(var) or "").strip()]
         if missing_env:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version="unknown",
-                status="NOT_VERIFIED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code="CREDENTIALS_NOT_CONFIGURED",
-                error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version="unknown",
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="CREDENTIALS_NOT_CONFIGURED",
+                    error_message=f"Required environment variable(s) not configured: {', '.join(missing_env)}.",
+                    source_tool=self.tool_name,
+                    fallback=False,
+                )
             )
         try:
             findings = self.analyze(worktree_dir, context)
             for f in findings:
                 f.source_tool = self.tool_name
                 f.source_version = self.VERSION
+                if not f.native_severity:
+                    f.native_severity = f.severity.value
                 f.raw_snippet = redact_evidence_text(f.raw_snippet)
                 f.description = redact_evidence_text(f.description)
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="COMPLETED",
-                duration_ms=int((time.time() - start) * 1000),
-                raw_findings=findings,
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="COMPLETED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    raw_findings=findings,
+                    source_tool=self.tool_name,
+                    fallback=False,
+                )
             )
         except Exception as exc:
-            return ScannerExecutionResult(
-                scanner=ScannerName.CUSTOM,
-                version=self.VERSION,
-                status="FAILED",
-                duration_ms=int((time.time() - start) * 1000),
-                error_code=type(exc).__name__,
-                error_message=redact_evidence_text(str(exc)),
-                source_tool=self.tool_name,
-                fallback=False,
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="FAILED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code=type(exc).__name__,
+                    error_message=redact_evidence_text(str(exc)),
+                    source_tool=self.tool_name,
+                    fallback=False,
+                )
             )
 
 

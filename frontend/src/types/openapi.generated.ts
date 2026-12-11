@@ -469,9 +469,11 @@ export interface EffectiveDateStatus {
 export interface EngineSummaryItem {
   category: string;
   engine_id: string;
+  limitations?: Array<string>;
   name: string;
   pinned_tools?: Array<string>;
   state: string;
+  tool_counts?: Record<string, unknown>;
 }
 
 export interface EnginesResponse {
