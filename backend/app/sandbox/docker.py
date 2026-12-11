@@ -1,4 +1,5 @@
 """Docker/Podman hardened disposable container sandbox implementation (Architecture §5, ADR-002, WO-03)."""
+import json
 import os
 import re
 import shutil
@@ -11,6 +12,23 @@ from typing import Tuple, Optional, Dict, Any
 from app.core.config import is_production_environment, settings
 from app.core.limits import limits
 from app.sandbox.base import SandboxEngine
+
+_RESERVED_INSECURE_NETWORKS = frozenset({"bridge", "host", "default", "docker0"})
+_SAFE_NETWORK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_UNAUTHORIZED_NETWORK_OVERRIDE_KEYS = frozenset({
+    "extra_networks",
+    "networks",
+    "additional_networks",
+    "add_host",
+    "extra_hosts",
+    "network_mode",
+    "links",
+    "pid_mode",
+    "ipc_mode",
+    "uts_mode",
+    "privileged",
+    "cap_add",
+})
 
 ANSI_ESCAPE_REGEX = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
@@ -67,6 +85,56 @@ class DockerSandbox(SandboxEngine):
                 return False
         return False
 
+    def inspect_network_internal(self, network_name: str) -> tuple[bool, str]:
+        """
+        Inspect Docker/Podman network metadata and verify strict `--internal` isolation (`Internal=true`).
+        Fails closed if the network name is reserved, invalid, nonexistent, non-internal, or inspection fails.
+        """
+        net = str(network_name or "").strip().lower()
+        if (
+            not net
+            or net == "none"
+            or net in _RESERVED_INSECURE_NETWORKS
+            or "," in net
+            or ":" in net
+            or not _SAFE_NETWORK_NAME_RE.fullmatch(net)
+        ):
+            return False, f"Prohibited or invalid container network name '{network_name}'."
+
+        exe = self._binary or shutil.which("docker") or shutil.which("podman")
+        if not exe:
+            return False, "Container runtime binary is unavailable to verify network internal isolation."
+
+        try:
+            proc = subprocess.run(
+                [exe, "network", "inspect", net],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=5,
+            )
+        except Exception as exc:
+            return False, f"Container network inspection failed for '{net}': {type(exc).__name__}."
+
+        if proc.returncode != 0:
+            return False, f"Docker network '{net}' does not exist or could not be inspected (exit={proc.returncode})."
+
+        try:
+            parsed = json.loads(proc.stdout)
+        except Exception:
+            return False, f"Malformed network inspection output for '{net}'."
+
+        if not isinstance(parsed, list) or not parsed or not isinstance(parsed[0], dict):
+            return False, f"Unexpected empty network inspection response for '{net}'."
+
+        info = parsed[0]
+        driver = str(info.get("Driver") or "").strip().lower()
+        if driver in ("host", "null", "ipvlan", "macvlan"):
+            return False, f"Container network '{net}' uses prohibited driver '{driver}'."
+        if info.get("Internal") is not True:
+            return False, f"Container network '{net}' lacks '--internal' isolation (Internal={info.get('Internal')!r})."
+        return True, f"Docker internal network '{net}' verified (Internal=true)."
+
     def build_container_cmd(
         self,
         command_args: list[str],
@@ -77,18 +145,30 @@ class DockerSandbox(SandboxEngine):
     ) -> list[str]:
         target_image = image or self.default_image
         overrides = limits_override or {}
+        for bad_key in _UNAUTHORIZED_NETWORK_OVERRIDE_KEYS:
+            if overrides.get(bad_key) not in (None, False, "", [], ()):
+                raise ValueError(f"Unauthorized container network or privilege override '{bad_key}'.")
+
         memory = overrides.get("memory", "512m")
         cpus = overrides.get("cpus", 1.0)
         pids = overrides.get("pids", 64)
         network = str(overrides.get("network", "none") or "none").strip().lower()
-        allowed_networks = {"none"}
-        egress_net = (getattr(settings, "SCANNER_EGRESS_DOCKER_NETWORK", "") or "").strip().lower()
-        if egress_net and re.fullmatch(r"[a-z0-9._-]+", egress_net):
-            allowed_networks.add(egress_net)
-        if not is_production_environment():
-            allowed_networks.add("bridge")
-        if network not in allowed_networks:
-            raise ValueError(f"Prohibited sandbox container network mode '{network}'.")
+        if "," in network or ":" in network or any(ch.isspace() for ch in network):
+            raise ValueError(f"Prohibited sandbox container network specification '{network}'.")
+
+        enforce_internal = bool(overrides.get("enforce_egress_policy", False)) or is_production_environment()
+        if network != "none":
+            if network == "bridge":
+                if enforce_internal:
+                    raise ValueError(
+                        "Prohibited sandbox container network mode 'bridge': production/egress-policy requires '--network=none' or a verified '--internal' egress network."
+                    )
+            elif network in _RESERVED_INSECURE_NETWORKS:
+                raise ValueError(f"Prohibited sandbox container network mode '{network}'.")
+            else:
+                ok_net, net_reason = self.inspect_network_internal(network)
+                if not ok_net:
+                    raise ValueError(net_reason)
         tmpfs_size = str(overrides.get("tmpfs_size", "100m"))
         tmpfs_exec = bool(overrides.get("tmpfs_exec", False))
         tmpfs_mode = "exec" if tmpfs_exec else "noexec"

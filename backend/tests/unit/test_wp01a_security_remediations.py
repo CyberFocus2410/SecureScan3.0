@@ -234,21 +234,27 @@ def test_network_enabled_container_fails_closed_without_egress_proxy(monkeypatch
 
 
 def test_egress_proxy_policy_configures_isolated_network_and_proxy_env(monkeypatch, tmp_path: Path) -> None:
-    """When egress_proxy policy is configured, containers attach to egress net with proxy env and block override spoofing."""
+    """When verified internal network + egress_proxy policy are present, containers attach strictly to internal net with proxy env."""
     monkeypatch.setattr("app.core.assessment_execution.settings.EXECUTION_ENABLED", True)
     monkeypatch.setattr("app.core.assessment_execution.settings.ENVIRONMENT", "production")
     monkeypatch.setattr("app.scanners.runner.settings.ENVIRONMENT", "production")
     monkeypatch.setattr("app.scanners.runner.settings.SCANNER_NETWORK_POLICY_MODE", "egress_proxy")
     monkeypatch.setattr("app.scanners.runner.settings.SCANNER_EGRESS_PROXY_URL", "http://egress-proxy:3128")
     monkeypatch.setattr("app.scanners.runner.settings.SCANNER_EGRESS_DOCKER_NETWORK", "securescan-egress")
+    monkeypatch.setattr("app.scanners.runner.assert_safe_target_url", lambda u: u)
     monkeypatch.setattr(
-        "app.scanners.runner.assert_safe_target_url",
-        lambda u: u,
+        "app.sandbox.docker.DockerSandbox.inspect_network_internal",
+        lambda self, net: (net == "securescan-egress", "verified internal"),
+    )
+    monkeypatch.setattr(
+        "app.scanners.runner.probe_proxy_connectivity",
+        lambda *_args, **_kwargs: (True, "verified reachable"),
     )
 
     net_mode, env_map = resolve_scanner_network_policy(True, target_url="https://example.com")
     assert net_mode == "securescan-egress"
     assert env_map["HTTPS_PROXY"] == "http://egress-proxy:3128"
+    assert env_map["NO_PROXY"] == ""
 
     captured: dict = {}
 
@@ -260,11 +266,18 @@ def test_egress_proxy_policy_configures_isolated_network_and_proxy_env(monkeypat
     monkeypatch.setattr("app.scanners.runner.get_sandbox_engine", lambda: StubDocker())
     ctx = ExecutionContext(job_id="audit-77", worker_id="worker-9", lease_id="lease-77", attempt=1)
     with bind_execution_context(ctx):
+        with pytest.raises(ScannerNetworkPolicyError):
+            execute_sandboxed_command(
+                ["nuclei"],
+                tmp_path,
+                allow_network=True,
+                limits_override={"network": "host"},
+            )
         execute_sandboxed_command(
             ["nuclei"],
             tmp_path,
             allow_network=True,
-            limits_override={"network": "host", "job_id": "forged-job"},
+            limits_override={"job_id": "forged-job"},
         )
     assert captured["limits"]["network"] == "securescan-egress"
     assert captured["limits"]["job_id"] == "audit-77"

@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-11
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP-01AR BLOCKED (single Task 02 egress-proxy defect on wo/wp01-execution-infra; WP-02 NOT started)
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP-01B READY_FOR_CLOSURE (on wo/wp01-execution-infra; WP-02 NOT started)
 - Last green SHA: 672ad8f       Evidence digest: 2ceb9223aa03
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 986 |
-| Passed | 374 | 376 | 964 |
+| Collected | 396 | 398 | 994 |
+| Passed | 374 | 376 | 972 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -92,3 +92,4 @@ Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), fr
 2026-12-11 | WP-01R | Independent Execution Infrastructure & Production Readiness Review on 3f4f50ad24b43e89d9f4c70a1177bcfb173edbff: WP01_BLOCKED (3 blockers: bwrap user-ns failure in Compose worker, DAST/DB SSRF follow_redirects=True + static --network=bridge, missing securescan.job_id container labels / peer container kill / stuck SCANNING recovery); H-013 preserved as CONFIGURATION_REQUIRED | 946 passed / 22 deferred / 0 failed / 0 warnings | docs/WP01R_INDEPENDENT_REVIEW.md
 2026-12-11 | WP-01A | Consolidated Execution Infrastructure Security Remediation (on wo/wp01-execution-infra atop 5e9f1d8): functional Bubblewrap probe & worker SANDBOX_BACKEND=auto, fail-closed API readiness without local Docker fallback, Redis --requirepass auth & shutdown heartbeat clear, safe_fetch_response redirect/DNS-pinning across crawler/DAST/DB/HTTPX/DPDP/threat-intel, static --network=none + egress_proxy fail-closed scanner policy, ExecutionContext container ownership across ThreadPoolExecutor, peer-safe orphan cleanup & crashed IMPORTING/SCANNING recovery + fencing, production host subprocess blocks, containerized PG16 backup/restore drill | 964 passed / 22 deferred / 0 failed / 0 warnings (+136 -W error + live Docker/Redis/PG16 + FE build) | e8103e85a438de5f3de5ed871a3a5539182acceb
 2026-12-11 | WP-01AR | Targeted Independent Closure on e8103e85a438de5f3de5ed871a3a5539182acceb: WP01_BLOCKED on 1 remaining Task 02 defect (egress_proxy accepts proxy URL alone without verifying --internal Docker network & permits bridge in production with DIRECT_ROUTE=0 bypass); Blocker #1, #2a, #3, Compose worker fail-closed, Redis TTL/auth, peer-safe cleanup, crash recovery & PG16 backup/restore verified; H-013 preserved | 51 passed (-W error) + live Docker/Compose/Redis/PG16 | docs/WP01AR_INDEPENDENT_CLOSURE.md
+2026-12-11 | WP-01B | Final Egress Policy Security Correction: DockerSandbox.inspect_network_internal() (--internal enforcement, production bridge/host rejection, unauthorized network override rejection), verify_scanner_egress_infrastructure() + probe_proxy_connectivity() (refuses proxy URL alone & unavailable proxy -> NOT_VERIFIED/NETWORK_POLICY_BLOCKED), honest dynamic capability gating, 8 new WP-01B tests (67 -W error passed + live --internal container proxy DIRECT_RC=101/PROXY_BODY=WP01B_PROXY_OK + offline gitleaks 8.21.2) | 972 passed / 22 deferred / 0 failed / 0 warnings | docs/WP01B_NETWORK_POLICY_REMEDIATION.md

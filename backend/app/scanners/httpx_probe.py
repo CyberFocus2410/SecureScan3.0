@@ -18,6 +18,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
+from app.sandbox.base import SandboxUnavailableError, ScannerNetworkPolicyError
 from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.schemas.enums import Confidence, ScannerName, Severity
 from app.schemas.finding import FindingCreate, FindingRemediation
@@ -101,6 +102,17 @@ class HttpxProbeAdapter(BaseScannerAdapter):
                         source_tool="httpx_probe",
                         fallback=False,
                     )
+            except (ScannerNetworkPolicyError, SandboxUnavailableError) as exc:
+                return ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="NETWORK_POLICY_BLOCKED",
+                    error_message=redact_evidence_text(str(exc)),
+                    source_tool="httpx_probe",
+                    fallback=False,
+                )
             except Exception as exc:
                 logger.warning("httpx CLI probe failed (%s); falling back to Python httpx", exc)
 

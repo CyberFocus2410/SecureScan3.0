@@ -200,7 +200,22 @@ def validate_production_settings(cfg: Settings | None = None) -> list[str]:
     net_mode = (getattr(c, "SCANNER_NETWORK_POLICY_MODE", "deny") or "deny").strip().lower()
     if net_mode not in ("deny", "egress_proxy"):
         violations.append(f"Unsupported SCANNER_NETWORK_POLICY_MODE='{net_mode}'.")
-    elif net_mode == "egress_proxy" and not (getattr(c, "SCANNER_EGRESS_PROXY_URL", None) or "").strip():
-        violations.append("SCANNER_EGRESS_PROXY_URL is required when SCANNER_NETWORK_POLICY_MODE='egress_proxy'.")
+    elif net_mode == "egress_proxy":
+        proxy_raw = (getattr(c, "SCANNER_EGRESS_PROXY_URL", None) or "").strip()
+        if not proxy_raw:
+            violations.append("SCANNER_EGRESS_PROXY_URL is required when SCANNER_NETWORK_POLICY_MODE='egress_proxy'.")
+        else:
+            from urllib.parse import urlparse
+            parsed_proxy = urlparse(proxy_raw)
+            p_host = (parsed_proxy.hostname or "").strip().lower()
+            if parsed_proxy.scheme.lower() not in ("http", "https") or not p_host:
+                violations.append("SCANNER_EGRESS_PROXY_URL must use http(s):// with a valid hostname.")
+            elif p_host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or p_host.endswith(".localhost"):
+                violations.append("SCANNER_EGRESS_PROXY_URL cannot use a loopback host in production.")
+        egress_net = (getattr(c, "SCANNER_EGRESS_DOCKER_NETWORK", "") or "").strip().lower()
+        if not egress_net or egress_net in ("bridge", "host", "none", "default", "docker0"):
+            violations.append(
+                f"SCANNER_EGRESS_DOCKER_NETWORK='{egress_net}' is forbidden in production; specify a dedicated '--internal' Docker network."
+            )
     return violations
 

@@ -53,19 +53,33 @@ def execution_capabilities(*, require_local_sandbox: bool = False) -> dict[str, 
 
     if require_local_sandbox or role == "worker" or not _is_production() or role != "api":
         isolated_ok = local_ok
+        dynamic_ok = False
+        if isolated_ok and settings.DAST_ENABLED:
+            from app.scanners.runner import verify_scanner_egress_infrastructure
+
+            egress_ok, _, _ = verify_scanner_egress_infrastructure()
+            dynamic_ok = egress_ok
     else:
         # Separated production API must strictly trust only active isolated worker beacons,
         # never falling back to local Docker availability on the API host (WP-01A Task 07).
-        from app.workers.worker_beacon import has_verified_isolated_worker
+        from app.workers.worker_beacon import has_verified_isolated_worker, list_worker_heartbeats
 
         isolated_ok, _ = has_verified_isolated_worker()
+        dynamic_ok = False
+        if isolated_ok and settings.DAST_ENABLED:
+            dynamic_ok = any(
+                hb.get("isolation_verified") is True
+                and isinstance(hb.get("capabilities"), dict)
+                and hb["capabilities"].get("dynamic") == "AVAILABLE"
+                for hb in list_worker_heartbeats()
+            )
 
     if not isolated_ok:
         return {"static": "UNAVAILABLE", "dynamic": "UNAVAILABLE", "runtime_database": "UNAVAILABLE"}
 
     return {
         "static": "AVAILABLE",
-        "dynamic": "AVAILABLE" if settings.DAST_ENABLED else "UNAVAILABLE",
+        "dynamic": "AVAILABLE" if dynamic_ok else "UNAVAILABLE",
         "runtime_database": "AVAILABLE" if getattr(settings, "RUNTIME_DB_ENABLED", False) else "UNAVAILABLE",
     }
 
