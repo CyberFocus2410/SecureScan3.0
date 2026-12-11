@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 from app.core.tools import find_cli_tool
 from app.evidence.schemas import redact_evidence_text
 from app.scanners.base import (
@@ -104,11 +104,18 @@ class HttpxProbeAdapter(BaseScannerAdapter):
             except Exception as exc:
                 logger.warning("httpx CLI probe failed (%s); falling back to Python httpx", exc)
 
-        # Safe passive read-only Python httpx probe
+        # Safe passive read-only Python outbound probe via trusted DNS-pinned transport
         try:
-            with httpx.Client(timeout=8.0, follow_redirects=False) as client:
-                resp = client.get(target_url)
-            findings = self._analyze_headers(target_url, dict(resp.headers))
+            assert_safe_target_url(target_url)
+            _, _, resp_headers, _ = safe_fetch_response(
+                target_url,
+                timeout=8.0,
+                max_redirects=0,
+                return_redirect=True,
+                max_response_bytes=524_288,
+                reject_compressed=False,
+            )
+            findings = self._analyze_headers(target_url, dict(resp_headers))
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
                 version=httpx.__version__,

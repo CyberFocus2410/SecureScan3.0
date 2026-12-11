@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Tuple, Optional, Dict, Any
 
+from app.core.config import is_production_environment, settings
 from app.core.limits import limits
 from app.sandbox.base import SandboxEngine
 
@@ -80,12 +81,33 @@ class DockerSandbox(SandboxEngine):
         cpus = overrides.get("cpus", 1.0)
         pids = overrides.get("pids", 64)
         network = str(overrides.get("network", "none") or "none").strip().lower()
-        if network not in ("none", "bridge"):
+        allowed_networks = {"none"}
+        egress_net = (getattr(settings, "SCANNER_EGRESS_DOCKER_NETWORK", "") or "").strip().lower()
+        if egress_net and re.fullmatch(r"[a-z0-9._-]+", egress_net):
+            allowed_networks.add(egress_net)
+        if not is_production_environment():
+            allowed_networks.add("bridge")
+        if network not in allowed_networks:
             raise ValueError(f"Prohibited sandbox container network mode '{network}'.")
         tmpfs_size = str(overrides.get("tmpfs_size", "100m"))
         tmpfs_exec = bool(overrides.get("tmpfs_exec", False))
         tmpfs_mode = "exec" if tmpfs_exec else "noexec"
-        job_id = str(overrides.get("job_id") or "").strip()
+
+        from app.execution.context import get_current_execution_context
+
+        active_ctx = get_current_execution_context()
+        if active_ctx is not None:
+            active_ctx.validate()
+            job_id = active_ctx.job_id
+            worker_id = active_ctx.worker_id
+            lease_id = active_ctx.lease_id
+            attempt_val = str(active_ctx.attempt)
+        else:
+            job_id = str(overrides.get("job_id") or "").strip()
+            worker_id = str(overrides.get("worker_id") or "").strip()
+            lease_id = str(overrides.get("lease_id") or "").strip()
+            raw_attempt = overrides.get("attempt")
+            attempt_val = str(raw_attempt).strip() if raw_attempt is not None else ""
 
         worktree_abs = str(worktree_dir.resolve())
         cmd = [
@@ -106,8 +128,14 @@ class DockerSandbox(SandboxEngine):
             f"--pids-limit={pids}",
             "--ulimit", "nofile=1024:1024",
         ]
-        if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", job_id):
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", job_id):
             cmd.extend(["--label", f"securescan.job_id={job_id}"])
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", worker_id):
+            cmd.extend(["--label", f"securescan.worker_id={worker_id}"])
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", lease_id):
+            cmd.extend(["--label", f"securescan.lease_id={lease_id}"])
+        if re.fullmatch(r"[0-9]{1,8}", attempt_val):
+            cmd.extend(["--label", f"securescan.attempt={attempt_val}"])
         shm_size = overrides.get("shm_size")
         if shm_size:
             cmd.append(f"--shm-size={shm_size}")
@@ -133,6 +161,10 @@ class DockerSandbox(SandboxEngine):
             var = str(env_name).strip()
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
                 # Pass variable name only; value is inherited from subprocess env (AGENTS.md §7).
+                cmd.extend(["-e", var])
+        for env_name in sorted((overrides.get("env_values") or {}).keys()):
+            var = str(env_name).strip()
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var) and f"{var}" not in (overrides.get("env_passthrough") or ()):
                 cmd.extend(["-e", var])
         if container_name:
             cmd.extend(["--name", container_name])
@@ -175,10 +207,100 @@ class DockerSandbox(SandboxEngine):
         except Exception:
             return []
 
-    def cleanup_orphaned_containers(self) -> list[str]:
-        """Force-remove any stale SecureScan-managed containers left by prior worker crashes."""
+    def list_managed_containers_with_metadata(self) -> list[dict[str, str]]:
+        """List managed SecureScan containers with authoritative job/worker/lease labels."""
+        if not self._binary:
+            return []
+        fmt = (
+            "{{.Names}}|{{.Label \"securescan.job_id\"}}|{{.Label \"securescan.worker_id\"}}"
+            "|{{.Label \"securescan.lease_id\"}}|{{.Label \"securescan.attempt\"}}|{{.State}}"
+        )
+        try:
+            proc = subprocess.run(
+                [self._binary, "ps", "-a", "--filter", "label=securescan.managed=true", "--format", fmt],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode != 0:
+                return []
+            items: list[dict[str, str]] = []
+            for raw_line in proc.stdout.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                parts = (line.split("|") + ["", "", "", "", "", ""])[:6]
+                items.append({
+                    "name": parts[0].strip(),
+                    "job_id": parts[1].strip(),
+                    "worker_id": parts[2].strip(),
+                    "lease_id": parts[3].strip(),
+                    "attempt": parts[4].strip(),
+                    "state": parts[5].strip().lower(),
+                })
+            return items
+        except Exception:
+            return []
+
+    def cleanup_job_containers(
+        self,
+        job_id: str,
+        *,
+        worker_id: str | None = None,
+        lease_id: str | None = None,
+        attempt: int | None = None,
+    ) -> list[str]:
+        """Remove managed containers owned by a specific job (and optionally worker/lease/attempt)."""
+        clean_job = str(job_id or "").strip()
+        if not clean_job or not self._binary:
+            return []
         removed: list[str] = []
+        meta_rows = self.list_managed_containers_with_metadata()
+        for row in meta_rows:
+            if row["job_id"] != clean_job:
+                continue
+            if worker_id and row["worker_id"] and row["worker_id"] != worker_id:
+                continue
+            if lease_id and row["lease_id"] and row["lease_id"] != lease_id:
+                continue
+            if attempt is not None and row["attempt"] and row["attempt"] != str(attempt):
+                continue
+            if self.cleanup_container(row["name"]):
+                removed.append(row["name"])
+        return removed
+
+    def cleanup_orphaned_containers(
+        self,
+        *,
+        active_leases: dict[str, str] | None = None,
+        own_worker_id: str | None = None,
+    ) -> list[str]:
+        """
+        Force-remove stale or orphaned SecureScan-managed containers while preserving
+        active workloads belonging to peer workers holding valid leases.
+        """
+        removed: list[str] = []
+        meta_rows = self.list_managed_containers_with_metadata()
+        meta_by_name = {row["name"]: row for row in meta_rows if row.get("name")}
         for cname in self.list_managed_containers():
+            info = meta_by_name.get(cname)
+            if info is not None:
+                c_job = info["job_id"]
+                c_worker = info["worker_id"]
+                c_lease = info["lease_id"]
+                c_state = info["state"]
+                if active_leases is not None:
+                    active_lease_id = active_leases.get(c_job)
+                    if active_lease_id:
+                        if not c_lease or c_lease == active_lease_id:
+                            # Never terminate another or valid active leased workload during housekeeping.
+                            if c_state == "running" and (not own_worker_id or c_worker != own_worker_id):
+                                continue
+                            if c_lease == active_lease_id and c_state == "running":
+                                continue
+                if not c_job and c_state == "running" and c_worker and own_worker_id and c_worker != own_worker_id:
+                    continue
             if self.cleanup_container(cname):
                 removed.append(cname)
         return removed
@@ -202,12 +324,18 @@ class DockerSandbox(SandboxEngine):
             container_name=cname,
         )
         start_time = time.time()
+        child_env = os.environ.copy()
+        extra_env = (limits_override or {}).get("env_values") or {}
+        if isinstance(extra_env, dict):
+            for k, v in extra_env.items():
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)) and v is not None:
+                    child_env[str(k)] = str(v)
 
         try:
             proc = subprocess.run(
                 container_cmd,
                 cwd=str(worktree_dir),
-                env=os.environ.copy(),
+                env=child_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

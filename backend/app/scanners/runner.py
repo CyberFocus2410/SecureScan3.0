@@ -8,10 +8,13 @@ import time
 from pathlib import Path
 from typing import List, Tuple, Optional
 
-from app.core.config import settings
+from app.core.config import is_production_environment, settings
 from app.core.limits import limits
 from app.core.errors import SecureScanException, ErrorCode
+from app.core.safe_fetch import assert_safe_target_url
+from app.execution.context import ExecutionContext, ExecutionContextError, get_current_execution_context
 from app.sandbox import get_sandbox_engine, SandboxUnavailableError
+from app.sandbox.base import ExecutionOwnershipError, ScannerNetworkPolicyError
 
 # ANSI terminal escape sequence cleaner
 ANSI_ESCAPE_REGEX = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
@@ -176,6 +179,45 @@ def image_available(image: str) -> bool:
         return False
 
 
+def resolve_scanner_network_policy(
+    allow_network: bool,
+    *,
+    target_url: str | None = None,
+) -> tuple[str, dict[str, str]]:
+    """
+    Resolve container network mode and proxy environment from centralized security policy.
+    Static workloads remain `--network=none`. Network-enabled workloads fail closed unless
+    an explicit enforceable egress proxy policy is active.
+    """
+    if not allow_network:
+        return "none", {}
+
+    mode = (getattr(settings, "SCANNER_NETWORK_POLICY_MODE", "deny") or "deny").strip().lower()
+    if mode != "egress_proxy":
+        raise ScannerNetworkPolicyError(
+            "Network-enabled container execution denied: enforceable egress proxy policy is unavailable "
+            f"(SCANNER_NETWORK_POLICY_MODE={mode!r})."
+        )
+
+    proxy_url = (getattr(settings, "SCANNER_EGRESS_PROXY_URL", None) or "").strip()
+    if not proxy_url or not (proxy_url.startswith("http://") or proxy_url.startswith("https://")):
+        raise ScannerNetworkPolicyError(
+            "Network-enabled container execution denied: valid SCANNER_EGRESS_PROXY_URL is required."
+        )
+
+    if target_url:
+        assert_safe_target_url(target_url)
+
+    docker_net = (getattr(settings, "SCANNER_EGRESS_DOCKER_NETWORK", "securescan-egress") or "securescan-egress").strip()
+    proxy_env = {
+        "HTTP_PROXY": proxy_url,
+        "HTTPS_PROXY": proxy_url,
+        "ALL_PROXY": proxy_url,
+        "NO_PROXY": "localhost,127.0.0.1",
+    }
+    return docker_net, proxy_env
+
+
 def execute_sandboxed_command(
     cmd: list[str],
     worktree_dir: Path,
@@ -186,6 +228,8 @@ def execute_sandboxed_command(
     env_passthrough: list[str] | tuple[str, ...] | None = None,
     limits_override: dict | None = None,
     docker_opts: dict | None = None,
+    execution_context: ExecutionContext | None = None,
+    target_url: str | None = None,
 ) -> Tuple[int, str, str, int]:
     """
     Execute scanner command through active sandbox engine (Docker, Bubblewrap, or SubprocessDev).
@@ -193,6 +237,21 @@ def execute_sandboxed_command(
     Returns (returncode, stdout, stderr, duration_ms).
     """
     require_static_execution()
+    bound_ctx = get_current_execution_context()
+    effective_ctx = execution_context or bound_ctx
+    if effective_ctx is not None:
+        try:
+            effective_ctx.validate()
+        except ExecutionContextError as exc:
+            raise ExecutionOwnershipError(str(exc)) from exc
+    elif is_production_environment():
+        role = (getattr(settings, "SECURESCAN_PROCESS_ROLE", "") or "").strip().lower()
+        if role == "worker":
+            raise ExecutionOwnershipError(
+                "Production worker execution rejected: missing authoritative ExecutionContext."
+            )
+
+    net_mode, proxy_env = resolve_scanner_network_policy(allow_network, target_url=target_url)
     engine = get_sandbox_engine()
     if engine.name == "docker":
         merged_limits: dict = {}
@@ -200,8 +259,14 @@ def execute_sandboxed_command(
             merged_limits.update(docker_opts)
         if limits_override:
             merged_limits.update(limits_override)
-        if allow_network:
-            merged_limits["network"] = "bridge"
+        # Never allow caller-controlled overrides to escalate container networking or forge ownership.
+        merged_limits["network"] = net_mode
+        if proxy_env:
+            existing_vals = dict(merged_limits.get("env_values") or {})
+            existing_vals.update(proxy_env)
+            merged_limits["env_values"] = existing_vals
+        if effective_ctx is not None:
+            merged_limits.update(effective_ctx.to_limits_metadata())
         if env_passthrough:
             merged_limits["env_passthrough"] = list(env_passthrough)
         return engine.execute(

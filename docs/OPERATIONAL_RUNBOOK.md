@@ -1,4 +1,4 @@
-# SecureScan 3.0 — Operational Runbook (WP-01)
+# SecureScan 3.0 — Operational Runbook (WP-01A Updated)
 
 ## 1. Telemetry & Endpoints
 
@@ -15,9 +15,9 @@
    - Check `/api/v1/admin/operations`: verify `workers.count >= 1`, `isolation_verified: true`, and `production_config_violations == []`.
    - Confirm `EXECUTION_ENABLED=true` and `SANDBOX_ALLOW_HOSTED_SUBPROCESS=false` across both `api` and `worker`.
    - Start/restart worker supervisor: `python -m app.workers.supervisor`.
-2. **Stuck Jobs or Orphaned Containers After Worker Crash**
-   - `WorkerSupervisor.reconcile_startup()` automatically reaps expired leases (`LeaseManager.reap_stale_leases()`) and force-removes leftover `securescan.managed=true` containers (`docker rm -f`) on restart.
-   - Manual cleanup if required: `docker ps -a --filter label=securescan.managed=true` then remove stopped/stale containers.
+2. **Stuck Jobs, Crashed `IMPORTING`/`SCANNING` Audits, or Orphaned Containers After Worker Crash**
+   - `WorkerSupervisor.reconcile_startup()` reaps expired leases (`LeaseManager.reap_stale_leases()`), invokes `recover_abandoned_assessments()` (re-queueing `IMPORTING`/`SCANNING`/`NORMALIZING` audits within `max_retries`, failing exhausted retries with `execution_receipt.json`, and preserving `CANCELLED` audits), and runs peer-safe `cleanup_orphaned_containers(active_leases=..., own_worker_id=...)` so active peer containers are never terminated.
+   - Manual cleanup if required: `docker ps -a --filter label=securescan.managed=true` then remove only containers whose `securescan.job_id`/`securescan.lease_id` has no live lease.
 3. **Cooperative Cancellation of In-Progress Audit**
    - Queued jobs: `POST /api/v1/audits/{audit_id}/cancel` cancels immediately (`FAILED` / `CANCELLED`).
    - Running jobs: `POST /api/v1/audits/{audit_id}/cancel?cooperative=true` flags `cancel_requested=True` in DB + Redis + `ExecutionScheduler`; worker aborts cleanly between stages, removes tagged job containers, purges the tenant worktree, and leaves status `FAILED` (`current_stage="CANCELLED"`).

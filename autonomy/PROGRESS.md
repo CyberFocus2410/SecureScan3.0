@@ -2,14 +2,14 @@
 
 ## Run header
 - Run started: 2026-12-06       Last updated: 2026-12-11
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP-01R BLOCKED (on wo/wp01-execution-infra)
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP-01A READY_FOR_INDEPENDENT_CLOSURE (on wo/wp01-execution-infra)
 - Last green SHA: 672ad8f       Evidence digest: 2ceb9223aa03
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 968 |
-| Passed | 374 | 376 | 946 |
+| Collected | 396 | 398 | 986 |
+| Passed | 374 | 376 | 964 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
@@ -90,3 +90,4 @@ Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), fr
 2026-12-08 | 02.6-MPA | Multi-Provider Auth (Google, GitHub, Enterprise SSO, Keycloak), migration 018, account linking/unlinking, redesigned LoginPage, 29 Playwright E2E | 29 e2e + 0 warnings + gitleaks/pip-audit/npm-audit clean | feat/multi-provider-auth
 2026-12-11 | WP-01 | Production Execution Infrastructure & Operational Reliability: fail-closed prod gates, separated api/worker supervisor + Redis beacon, tenant-scoped storage paths, lease/cancel/receipt/teardown lifecycle, Postgres 16 + SQLite migrations (001-018), backup/restore CLI, Compose + sidecar build script, 18 WP-01 tests + 9 deliverables | 946 passed / 22 deferred / 0 failed / 0 warnings | 3f4f50ad24b43e89d9f4c70a1177bcfb173edbff (wo/wp01-execution-infra)
 2026-12-11 | WP-01R | Independent Execution Infrastructure & Production Readiness Review on 3f4f50ad24b43e89d9f4c70a1177bcfb173edbff: WP01_BLOCKED (3 blockers: bwrap user-ns failure in Compose worker, DAST/DB SSRF follow_redirects=True + static --network=bridge, missing securescan.job_id container labels / peer container kill / stuck SCANNING recovery); H-013 preserved as CONFIGURATION_REQUIRED | 946 passed / 22 deferred / 0 failed / 0 warnings | docs/WP01R_INDEPENDENT_REVIEW.md
+2026-12-11 | WP-01A | Consolidated Execution Infrastructure Security Remediation (on wo/wp01-execution-infra atop 5e9f1d8): functional Bubblewrap probe & worker SANDBOX_BACKEND=auto, fail-closed API readiness without local Docker fallback, Redis --requirepass auth & shutdown heartbeat clear, safe_fetch_response redirect/DNS-pinning across crawler/DAST/DB/HTTPX/DPDP/threat-intel, static --network=none + egress_proxy fail-closed scanner policy, ExecutionContext container ownership across ThreadPoolExecutor, peer-safe orphan cleanup & crashed IMPORTING/SCANNING recovery + fencing, production host subprocess blocks, containerized PG16 backup/restore drill | 964 passed / 22 deferred / 0 failed / 0 warnings (+136 -W error + live Docker/Redis/PG16 + FE build) | docs/WP01A_SECURITY_REMEDIATION.md

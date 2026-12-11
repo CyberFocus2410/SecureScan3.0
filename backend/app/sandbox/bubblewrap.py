@@ -39,16 +39,40 @@ class BubblewrapSandbox(SandboxEngine):
         return "bubblewrap"
 
     def is_available(self) -> bool:
+        """Verify actual user-namespace creation, read-only rootfs, and tmpfs scratch execution."""
         if self._bwrap:
             try:
-                res = subprocess.run([self._bwrap, "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-                return res.returncode == 0
+                probe_cmd = [
+                    self._bwrap,
+                    "--unshare-net",
+                    "--unshare-pid",
+                    "--unshare-ipc",
+                    "--unshare-uts",
+                    "--die-with-parent",
+                    "--new-session",
+                    "--ro-bind", "/", "/",
+                    "--tmpfs", "/tmp",
+                    "--proc", "/proc",
+                    "--dev", "/dev",
+                    "/bin/sh",
+                    "-c",
+                    "if touch /wp01a_ro_probe 2>/dev/null; then rm -f /wp01a_ro_probe; exit 9; fi; touch /tmp/wp01a_tmp_probe && rm -f /tmp/wp01a_tmp_probe",
+                ]
+                res = subprocess.run(probe_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                if res.returncode == 0:
+                    return True
             except Exception:
                 pass
         if self._nsjail:
             try:
-                res = subprocess.run([self._nsjail, "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
-                return res.returncode == 0
+                res = subprocess.run(
+                    [self._nsjail, "--mode", "o", "--quiet", "--", "/bin/true"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                if res.returncode == 0:
+                    return True
             except Exception:
                 pass
         return False

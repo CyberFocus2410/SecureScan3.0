@@ -21,7 +21,8 @@ from app.scanners.base import (
     ScannerExecutionResult
 )
 from app.scanners.cyber_adapter import CybersecurityEngineAdapter, DEFAULT_FAILURE_SEMANTICS
-from app.scanners.runner import execute_sandboxed_command, sandbox_tool_available
+from app.core.config import is_production_environment
+from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.core.tools import find_cli_tool
 
 
@@ -202,28 +203,42 @@ class TruffleHogAdapter(CybersecurityEngineAdapter):
         if not git_dir.exists():
             return findings
 
-        try:
-            # Query commit patch history safely
+        git_safe_flags = [
+            "git",
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false",
+            "-c", "diff.external=",
+            "-c", "protocol.file.allow=never",
+        ]
+
+        def _run_git_log(extra_args: list[str]) -> str:
+            cmd = [*git_safe_flags, *extra_args]
+            if is_production_environment():
+                if not is_docker_sandbox_active():
+                    return ""
+                exit_code, stdout, _, _ = execute_sandboxed_command(
+                    cmd,
+                    worktree_dir,
+                    timeout_seconds=10,
+                    allow_network=False,
+                )
+                return stdout if exit_code == 0 else ""
             proc = subprocess.run(
-                ["git", "log", "-p", "-n", "30", "--no-merges", "--no-color", "--diff-filter=D"],
+                cmd,
                 cwd=str(worktree_dir),
                 capture_output=True,
                 text=True,
                 timeout=10,
-                check=False
+                check=False,
             )
-            patch_text = proc.stdout
+            return proc.stdout
+
+        try:
+            # Query commit patch history safely without invoking git hooks or fsmonitor
+            patch_text = _run_git_log(["log", "-p", "-n", "30", "--no-merges", "--no-color", "--diff-filter=D"])
             if not patch_text:
                 # Also check all diffs if no file deletions
-                proc_all = subprocess.run(
-                    ["git", "log", "-p", "-n", "20", "--no-merges", "--no-color"],
-                    cwd=str(worktree_dir),
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False
-                )
-                patch_text = proc_all.stdout
+                patch_text = _run_git_log(["log", "-p", "-n", "20", "--no-merges", "--no-color"])
 
             current_file = "git/history"
             current_commit = "unknown"

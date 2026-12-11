@@ -16,6 +16,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
+from app.sandbox.base import SandboxUnavailableError, ScannerNetworkPolicyError
 from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.schemas.enums import Confidence, ScannerName, Severity
 from app.schemas.finding import FindingCreate, FindingRemediation
@@ -117,7 +118,18 @@ class NucleiAdapter(BaseScannerAdapter):
         ]
         try:
             code, stdout, stderr, duration_ms = execute_sandboxed_command(
-                cmd, worktree_dir, timeout_seconds=180, allow_network=True
+                cmd, worktree_dir, timeout_seconds=180, allow_network=True, target_url=target_url
+            )
+        except (ScannerNetworkPolicyError, SandboxUnavailableError) as exc:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_VERIFIED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code="NETWORK_POLICY_BLOCKED",
+                error_message=redact_evidence_text(str(exc)),
+                source_tool="nuclei",
+                fallback=False,
             )
         except Exception as exc:
             return ScannerExecutionResult(

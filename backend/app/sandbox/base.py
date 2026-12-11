@@ -16,6 +16,18 @@ class SandboxUnavailableError(SecureScanException):
         )
 
 
+class ScannerNetworkPolicyError(SandboxUnavailableError):
+    """Raised when network-enabled execution lacks an enforceable egress policy."""
+    def __init__(self, message: str = "Network-enabled scanner execution denied: no enforceable egress policy is configured."):
+        super().__init__(message=message)
+
+
+class ExecutionOwnershipError(SandboxUnavailableError):
+    """Raised when authoritative execution ownership metadata is missing or forged."""
+    def __init__(self, message: str = "Execution rejected: authoritative job/worker ownership metadata is missing or invalid."):
+        super().__init__(message=message)
+
+
 class SandboxEngine(ABC):
     """
     Abstract contract for sandbox execution engines.

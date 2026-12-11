@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.errors import TargetNotVerifiedError, OutOfScopeError, SSRFBlockedError
-from app.core.safe_fetch import is_safe_url, assert_safe_target_url
+from app.core.safe_fetch import is_safe_url, assert_safe_target_url, safe_fetch_bytes
 from app.core.security import redact_text
 from app.models.models import TargetModel
 from app.schemas.enums import Severity, Confidence
@@ -150,20 +150,25 @@ class DatabaseRuntimeScanner:
         results = []
 
         base = base_url.rstrip("/")
+        target_host = urllib.parse.urlparse(base).hostname or ""
         for path, ui_name in DB_ADMIN_UI_PATHS:
             probe_url = f"{base}{path}"
             detected = False
 
             try:
-                # Anti-SSRF check on each sub-URL
-                is_safe, _ = is_safe_url(probe_url)
-                if is_safe:
-                    with httpx.Client(timeout=3.0, follow_redirects=True) as client:
-                        resp = client.get(probe_url, headers={"User-Agent": "SecureScan-Runtime-Auditor/2.0"})
-                        if resp.status_code == 200:
-                            body_lower = resp.text.lower()
-                            if ui_name.lower() in body_lower or any(m in body_lower for m in ["login", "database", "admin"]):
-                                detected = True
+                status_code, raw_body, _ = safe_fetch_bytes(
+                    probe_url,
+                    allowed_hosts=[target_host] if target_host else None,
+                    timeout=3.0,
+                    headers={"User-Agent": "SecureScan-Runtime-Auditor/2.0"},
+                    max_response_bytes=262_144,
+                    max_redirects=0,
+                    reject_compressed=False,
+                )
+                if status_code == 200:
+                    body_lower = raw_body.decode("utf-8", errors="ignore").lower()
+                    if ui_name.lower() in body_lower or any(m in body_lower for m in ["login", "database", "admin"]):
+                        detected = True
             except Exception:
                 detected = False
 
@@ -198,16 +203,23 @@ class DatabaseRuntimeScanner:
         probe_paths = ["/rest/v1/", "/api/users", "/api/v1/users"]
 
         base = base_url.rstrip("/")
+        target_host = urllib.parse.urlparse(base).hostname or ""
         for path in probe_paths:
             probe_url = f"{base}{path}"
             try:
-                is_safe, _ = is_safe_url(probe_url)
-                if is_safe:
-                    with httpx.Client(timeout=3.0) as client:
-                        resp = client.get(probe_url, headers={"User-Agent": "SecureScan-Runtime-Auditor/2.0", "Range": "0-0"})
-                        if resp.status_code == 200 and "application/json" in resp.headers.get("content-type", ""):
-                            json_data = resp.json()
-                            if isinstance(json_data, list) and len(json_data) > 0 and isinstance(json_data[0], dict):
+                status_code, raw_body, resp_headers = safe_fetch_bytes(
+                    probe_url,
+                    allowed_hosts=[target_host] if target_host else None,
+                    timeout=3.0,
+                    headers={"User-Agent": "SecureScan-Runtime-Auditor/2.0", "Range": "0-0"},
+                    max_response_bytes=262_144,
+                    max_redirects=0,
+                    reject_compressed=False,
+                )
+                lower_headers = {k.lower(): v for k, v in resp_headers.items()}
+                if status_code == 200 and "application/json" in lower_headers.get("content-type", ""):
+                    json_data = json.loads(raw_body.decode("utf-8", errors="ignore"))
+                    if isinstance(json_data, list) and len(json_data) > 0 and isinstance(json_data[0], dict):
                                 keys = list(json_data[0].keys())
                                 # Zero data extraction assertion: record field keys only, discard row values
                                 self.zero_data_extraction_proven = True

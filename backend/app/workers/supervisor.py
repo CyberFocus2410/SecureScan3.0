@@ -16,7 +16,7 @@ from app.core.config import settings, validate_production_settings
 from app.execution.leases import LeaseManager
 from app.execution.scheduler import ExecutionScheduler
 from app.sandbox.docker import DockerSandbox
-from app.workers.worker_beacon import publish_worker_heartbeat
+from app.workers.worker_beacon import clear_worker_heartbeat, publish_worker_heartbeat
 
 logger = logging.getLogger("securescan.supervisor")
 
@@ -78,20 +78,47 @@ class WorkerSupervisor:
         }
 
     def reconcile_startup(self) -> dict[str, Any]:
-        """Reap expired execution leases and clean up leftover managed containers."""
+        """Reap expired execution leases, recover abandoned audits, and clean only truly orphaned containers."""
         reaped = self.lease_manager.reap_stale_leases()
-        removed = self.sandbox.cleanup_orphaned_containers()
-        if reaped or removed:
+        active_leases = self.lease_manager.active_lease_map()
+        removed = self.sandbox.cleanup_orphaned_containers(
+            active_leases=active_leases,
+            own_worker_id=self.worker_id,
+        )
+        recovered: dict[str, Any] = {"requeued": [], "failed": [], "cancelled": []}
+        try:
+            from app.db.session import SessionLocal
+            from app.workers.audit_worker import recover_abandoned_assessments
+
+            db = SessionLocal()
+            try:
+                recovered = recover_abandoned_assessments(
+                    db,
+                    scheduler=self.scheduler,
+                    lease_manager=self.lease_manager,
+                    sandbox=self.sandbox,
+                )
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.debug("Skipped DB abandoned-assessment reconciliation on startup: %s", exc)
+        if reaped or removed or any(recovered.values()):
             logger.info(
-                "Supervisor startup reconcile complete: reaped_leases=%d removed_containers=%d",
+                "Supervisor startup reconcile complete: reaped_leases=%d removed_containers=%d recovered=%s",
                 len(reaped),
                 len(removed),
+                recovered,
             )
-        return {"reaped_leases": reaped, "removed_containers": removed}
+        return {"reaped_leases": reaped, "removed_containers": removed, "recovered_assessments": recovered}
 
     def run_once_housekeeping(self, *, active_jobs: int = 0) -> dict[str, Any]:
-        """Reap stale leases and publish an updated Redis worker heartbeat."""
+        """Reap stale leases, purge dead unleased containers, and publish Redis worker heartbeat."""
         reaped = self.lease_manager.reap_stale_leases()
+        if reaped:
+            self.sandbox.cleanup_orphaned_containers(
+                active_leases=self.lease_manager.active_lease_map(),
+                own_worker_id=self.worker_id,
+            )
         hb_ok = self.publish_heartbeat(active_jobs=active_jobs)
         return {"reaped_leases": reaped, "heartbeat_published": hb_ok}
 
@@ -129,10 +156,11 @@ class WorkerSupervisor:
         return t
 
     def shutdown(self) -> None:
-        """Signal background loops to stop and release managed containers cleanly."""
+        """Signal background loops to stop, clear Redis heartbeat immediately, and clean owned containers."""
         self._stop_event.set()
         if self._heartbeat_thread and self._heartbeat_thread.is_alive():
             self._heartbeat_thread.join(timeout=2.0)
+        clear_worker_heartbeat(self.worker_id)
 
     def serve(self) -> None:
         """Run isolated assessment supervisor and RQ worker loop."""
@@ -179,7 +207,10 @@ class WorkerSupervisor:
             Worker([queue], connection=conn, name=f"securescan-{self.worker_id}").work()
         finally:
             self.shutdown()
-            self.sandbox.cleanup_orphaned_containers()
+            self.sandbox.cleanup_orphaned_containers(
+                active_leases=self.lease_manager.active_lease_map(),
+                own_worker_id=self.worker_id,
+            )
 
 
 def main() -> None:

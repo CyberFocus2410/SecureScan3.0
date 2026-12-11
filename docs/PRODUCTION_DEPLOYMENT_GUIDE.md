@@ -1,4 +1,4 @@
-# SecureScan 3.0 — Production Deployment Guide (WP-01)
+# SecureScan 3.0 — Production Deployment Guide (WP-01A Updated)
 
 ## 1. Local Development vs. Production Topology
 
@@ -10,7 +10,8 @@
 | `SANDBOX_ALLOW_HOSTED_SUBPROCESS` | `false` | `false` (mandatory; fail-closed if `true`) |
 | `SANDBOX_BACKEND` | `auto` (Docker Desktop / Linux Docker) | `auto` / `docker` (on isolated worker VM) or `bubblewrap` (Linux worker host) |
 | `DATABASE_URL` | `sqlite:///./securescan_dev.db` | `postgresql://securescan:<pw>@postgres:5432/securescan` |
-| `REDIS_URL` | `redis://localhost:6379/0` | Private/TLS Redis with AOF (`--appendonly yes --appendfsync everysec`) |
+| `REDIS_URL` | `redis://localhost:6379/0` | Authenticated Redis (`redis://:<REDIS_PASSWORD>@redis:6379/0` with `--requirepass` & AOF enabled) |
+| `SCANNER_NETWORK_POLICY_MODE` | `deny` | `deny` (static `--network=none`) or `egress_proxy` with `SCANNER_EGRESS_PROXY_URL` & `SCANNER_EGRESS_DOCKER_NETWORK` |
 | TLS Termination | Local HTTP (`127.0.0.1`) | Reverse proxy (Nginx/Caddy/ALB) terminating TLS 1.2+ and forwarding `X-Forwarded-Proto: https` |
 
 > [!IMPORTANT]

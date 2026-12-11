@@ -6,9 +6,7 @@ import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin, urlparse
 
-import httpx
-
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 
 logger = logging.getLogger(__name__)
 
@@ -63,34 +61,35 @@ class LiveSiteDpdpAuditor:
                 "script_urls": list(getattr(page, "script_urls", None) or []),
             })
 
-        # Fetch root + common privacy/cookie routes if not already crawled
+        # Fetch root + common privacy/cookie routes via DNS-pinned outbound transport
         seen_urls = {p["url"].rstrip("/") for p in pages if p.get("url")}
         candidate_urls = [target_url] + [urljoin(target_url.rstrip("/") + "/", path.lstrip("/")) for path in _PRIVACY_PATH_CANDIDATES]
 
-        try:
-            with httpx.Client(timeout=4.0, follow_redirects=False) as client:
-                for url in candidate_urls:
-                    norm_url = url.rstrip("/")
-                    if norm_url in seen_urls:
-                        continue
-                    try:
-                        assert_safe_target_url(url)
-                        resp = client.get(
-                            url,
-                            headers={"User-Agent": "SecureScan-DPDP-Auditor/3.0"},
-                        )
-                        if resp.status_code < 400:
-                            seen_urls.add(norm_url)
-                            pages.append({
-                                "url": url,
-                                "headers": dict(resp.headers),
-                                "text": resp.text[:250_000],
-                                "script_urls": [],
-                            })
-                    except Exception as exc:
-                        logger.debug("Live DPDP probe skipped %s: %s", url, exc)
-        except Exception as exc:
-            logger.warning("Live DPDP HTTP client failed for %s: %s", target_url, exc)
+        for url in candidate_urls:
+            norm_url = url.rstrip("/")
+            if norm_url in seen_urls:
+                continue
+            try:
+                status_code, body_bytes, resp_headers, _ = safe_fetch_response(
+                    url,
+                    allowed_hosts=[target_host] if target_host else None,
+                    timeout=4.0,
+                    headers={"User-Agent": "SecureScan-DPDP-Auditor/3.0"},
+                    max_response_bytes=524_288,
+                    max_redirects=0,
+                    return_redirect=True,
+                    reject_compressed=False,
+                )
+                if status_code < 400:
+                    seen_urls.add(norm_url)
+                    pages.append({
+                        "url": url,
+                        "headers": dict(resp_headers),
+                        "text": body_bytes.decode("utf-8", errors="ignore")[:250_000],
+                        "script_urls": [],
+                    })
+            except Exception as exc:
+                logger.debug("Live DPDP probe skipped %s: %s", url, exc)
 
         # Follow any explicit privacy-policy <a href="..."> discovered on crawled pages
         privacy_href_re = re.compile(r'href=["\']([^"\']*privacy[^"\']*)["\']', re.IGNORECASE)
@@ -100,25 +99,28 @@ class LiveSiteDpdpAuditor:
                 full_url = urljoin(p["url"], match)
                 if (urlparse(full_url).hostname or "").lower() == target_host and full_url.rstrip("/") not in seen_urls:
                     extra_privacy_urls.append(full_url)
-        if extra_privacy_urls:
+        for p_url in extra_privacy_urls[:2]:
             try:
-                with httpx.Client(timeout=4.0, follow_redirects=False) as client:
-                    for p_url in extra_privacy_urls[:2]:
-                        try:
-                            assert_safe_target_url(p_url)
-                            resp = client.get(p_url, headers={"User-Agent": "SecureScan-DPDP-Auditor/3.0"})
-                            if resp.status_code < 400:
-                                seen_urls.add(p_url.rstrip("/"))
-                                pages.append({
-                                    "url": p_url,
-                                    "headers": dict(resp.headers),
-                                    "text": resp.text[:250_000],
-                                    "script_urls": [],
-                                })
-                        except Exception as exc:
-                            logger.debug("Privacy link fetch failed %s: %s", p_url, exc)
+                status_code, body_bytes, resp_headers, _ = safe_fetch_response(
+                    p_url,
+                    allowed_hosts=[target_host] if target_host else None,
+                    timeout=4.0,
+                    headers={"User-Agent": "SecureScan-DPDP-Auditor/3.0"},
+                    max_response_bytes=524_288,
+                    max_redirects=0,
+                    return_redirect=True,
+                    reject_compressed=False,
+                )
+                if status_code < 400:
+                    seen_urls.add(p_url.rstrip("/"))
+                    pages.append({
+                        "url": p_url,
+                        "headers": dict(resp_headers),
+                        "text": body_bytes.decode("utf-8", errors="ignore")[:250_000],
+                        "script_urls": [],
+                    })
             except Exception as exc:
-                logger.warning("Live DPDP follow-up HTTP client failed: %s", exc)
+                logger.debug("Privacy link fetch failed %s: %s", p_url, exc)
 
         hsts_present = False
         set_cookie_headers: List[str] = []

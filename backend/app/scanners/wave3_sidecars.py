@@ -322,7 +322,7 @@ class BundlerAuditAdapter(_CliScannerBase):
     image = "securescan-lang:local"
     tier = "STANDARD"
     category = "sca"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
 

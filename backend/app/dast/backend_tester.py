@@ -2,12 +2,11 @@
 import logging
 import re
 import uuid
-from typing import Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse
 
-import httpx
-
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 from app.core.security import redact_text
 from app.schemas.enums import Severity, Confidence
 from app.scanners.base import RawFinding
@@ -33,6 +32,43 @@ SENSITIVE_PATHS = [
 ]
 
 
+@dataclass
+class _SafeProbeResponse:
+    status_code: int
+    text: str
+    headers: Dict[str, str]
+
+
+class _PinnedSafeClient:
+    """Thin read-only probe client enforcing DNS pinning, no redirects, and trust_env=False."""
+
+    def __init__(self, *, allowed_hosts: List[str], timeout: float, headers: Dict[str, str]):
+        self.allowed_hosts = allowed_hosts
+        self.timeout = timeout
+        self.headers = headers
+
+    def get(self, url: str) -> _SafeProbeResponse:
+        return self.request("GET", url)
+
+    def request(self, method: str, url: str) -> _SafeProbeResponse:
+        status, body, resp_headers, _ = safe_fetch_response(
+            url,
+            method=method,
+            allowed_hosts=self.allowed_hosts,
+            timeout=self.timeout,
+            headers=self.headers,
+            max_response_bytes=262_144,
+            max_redirects=0,
+            return_redirect=True,
+            reject_compressed=False,
+        )
+        return _SafeProbeResponse(
+            status_code=int(status),
+            text=body.decode("utf-8", errors="ignore"),
+            headers={k.lower(): v for k, v in resp_headers.items()},
+        )
+
+
 class BackendExposureTester:
     """
     Executes safe, non-destructive backend and runtime exposure checks on owner-verified web targets.
@@ -46,6 +82,7 @@ class BackendExposureTester:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         assert_safe_target_url(self.base_url)
+        self._target_host = (urlparse(self.base_url).hostname or "").strip().lower()
 
     def probe_all(self, candidate_urls: Optional[List[str]] = None) -> List[RawFinding]:
         findings: List[RawFinding] = []
@@ -55,28 +92,32 @@ class BackendExposureTester:
             "User-Agent": "SecureScan-DAST-Agent/2.0 (Security Audit; +https://securescanbox.xyz)"
         }
 
-        with httpx.Client(timeout=self.timeout, follow_redirects=False, headers=headers) as client:
-            # 1. Probe Sensitive Path Exposures
-            findings.extend(self._probe_sensitive_paths(client))
+        client = _PinnedSafeClient(
+            allowed_hosts=[self._target_host] if self._target_host else [],
+            timeout=self.timeout,
+            headers=headers,
+        )
+        # 1. Probe Sensitive Path Exposures
+        findings.extend(self._probe_sensitive_paths(client))
 
-            # 2. Probe HTTP Methods (TRACE / OPTIONS)
-            findings.extend(self._probe_http_methods(client))
+        # 2. Probe HTTP Methods (TRACE / OPTIONS)
+        findings.extend(self._probe_http_methods(client))
 
-            # 3. Probe Error & Stack-Trace Leakage
-            findings.extend(self._probe_error_leakage(client, candidate_urls))
+        # 3. Probe Error & Stack-Trace Leakage
+        findings.extend(self._probe_error_leakage(client, candidate_urls))
 
-            # 4. Safe Harmless Canary Reflected XSS
-            findings.extend(self._probe_harmless_reflected_xss(client, candidate_urls))
+        # 4. Safe Harmless Canary Reflected XSS
+        findings.extend(self._probe_harmless_reflected_xss(client, candidate_urls))
 
-            # 5. Safe Harmless Boolean Differential SQLi Probe
-            findings.extend(self._probe_harmless_sqli_differential(client, candidate_urls))
+        # 5. Safe Harmless Boolean Differential SQLi Probe
+        findings.extend(self._probe_harmless_sqli_differential(client, candidate_urls))
 
-            # 6. Rate Limiting Check
-            findings.extend(self._probe_rate_limiting(client))
+        # 6. Rate Limiting Check
+        findings.extend(self._probe_rate_limiting(client))
 
         return findings
 
-    def _probe_sensitive_paths(self, client: httpx.Client) -> List[RawFinding]:
+    def _probe_sensitive_paths(self, client: Any) -> List[RawFinding]:
         findings: List[RawFinding] = []
         for path, desc, rule_id, sev, cwe, indicators in SENSITIVE_PATHS:
             target_path_url = f"{self.base_url}{path}"
@@ -126,7 +167,7 @@ class BackendExposureTester:
 
         return findings
 
-    def _probe_http_methods(self, client: httpx.Client) -> List[RawFinding]:
+    def _probe_http_methods(self, client: Any) -> List[RawFinding]:
         findings: List[RawFinding] = []
         try:
             resp = client.request("TRACE", self.base_url)
@@ -169,7 +210,7 @@ class BackendExposureTester:
 
         return findings
 
-    def _probe_error_leakage(self, client: httpx.Client, candidate_urls: List[str]) -> List[RawFinding]:
+    def _probe_error_leakage(self, client: Any, candidate_urls: List[str]) -> List[RawFinding]:
         findings: List[RawFinding] = []
         tested_urls = candidate_urls[:3]
 
@@ -202,7 +243,7 @@ class BackendExposureTester:
 
         return findings
 
-    def _probe_harmless_reflected_xss(self, client: httpx.Client, candidate_urls: List[str]) -> List[RawFinding]:
+    def _probe_harmless_reflected_xss(self, client: Any, candidate_urls: List[str]) -> List[RawFinding]:
         """Sends a harmless canary tag to detect reflection without triggering exploitation."""
         findings: List[RawFinding] = []
         canary_id = uuid.uuid4().hex[:8]
@@ -238,7 +279,7 @@ class BackendExposureTester:
 
         return findings
 
-    def _probe_harmless_sqli_differential(self, client: httpx.Client, candidate_urls: List[str]) -> List[RawFinding]:
+    def _probe_harmless_sqli_differential(self, client: Any, candidate_urls: List[str]) -> List[RawFinding]:
         """
         Safe boolean differential check using harmless logic:
         Compares responses for '?id=1' vs '?id=1 AND 1=1' vs '?id=1 AND 1=2' or single quote error.
@@ -285,7 +326,7 @@ class BackendExposureTester:
 
         return findings
 
-    def _probe_rate_limiting(self, client: httpx.Client) -> List[RawFinding]:
+    def _probe_rate_limiting(self, client: Any) -> List[RawFinding]:
         findings: List[RawFinding] = []
         rate_limit_headers = ["x-ratelimit-limit", "ratelimit-limit", "retry-after"]
         has_rate_limit = False

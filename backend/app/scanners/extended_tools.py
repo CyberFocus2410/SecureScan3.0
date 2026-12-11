@@ -19,6 +19,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
+from app.sandbox.base import SandboxUnavailableError, ScannerNetworkPolicyError
 from app.scanners.runner import (
     execute_sandboxed_command,
     image_available,
@@ -234,6 +235,18 @@ class _CliScannerBase(BaseScannerAdapter):
                 image=self.image if in_docker else None,
                 env_passthrough=self.env_passthrough or None,
                 docker_opts=self.docker_opts or None,
+                target_url=target_url or None,
+            )
+        except (ScannerNetworkPolicyError, SandboxUnavailableError) as exc:
+            return ScannerExecutionResult(
+                scanner=ScannerName.CUSTOM,
+                version=self.VERSION,
+                status="NOT_VERIFIED",
+                duration_ms=int((time.time() - start) * 1000),
+                error_code="NETWORK_POLICY_BLOCKED",
+                error_message=redact_evidence_text(str(exc)),
+                source_tool=self.tool_name,
+                fallback=False,
             )
         except Exception as exc:
             return ScannerExecutionResult(
@@ -507,7 +520,7 @@ class TrivyAdapter(_CliScannerBase):
     tool_name = "trivy"
     binary_name = "trivy"
     rules_version = "trivy-fs-v1"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 180
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
@@ -627,7 +640,7 @@ class GrypeAdapter(_CliScannerBase):
     tool_name = "grype"
     binary_name = "grype"
     rules_version = "grype-v1"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
 
@@ -1039,7 +1052,7 @@ class PipAuditAdapter(_CliScannerBase):
     binary_name = "pip-audit"
     rules_version = "pypa-osv-v1"
     supported_languages = ["Python"]
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:

@@ -1,10 +1,13 @@
 """Background audit worker and pipeline state machine orchestrator."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
+import contextvars
 import hashlib
 import inspect
 import json
 import logging
 import os
+import socket
 import subprocess
 from uuid import uuid4
 import shutil
@@ -187,39 +190,53 @@ def _is_cancel_requested(db: Session, audit_id: str) -> bool:
     return False
 
 
-def _cleanup_job_containers(audit_id: str) -> list[str]:
-    """Force-remove any managed containers tagged with securescan.job_id=<audit_id>."""
+def _cleanup_job_containers(
+    audit_id: str,
+    *,
+    worker_id: str | None = None,
+    lease_id: str | None = None,
+    attempt: int | None = None,
+) -> list[str]:
+    """Force-remove managed containers owned by `audit_id` (optionally scoped to worker/lease/attempt)."""
     from app.sandbox.docker import DockerSandbox
 
     sb = DockerSandbox(default_image=settings.SANDBOX_IMAGE)
-    exe = sb._binary
-    if not exe:
-        return []
-    removed: list[str] = []
-    try:
-        proc = subprocess.run(
-            [exe, "ps", "-a", "--filter", f"label=securescan.job_id={audit_id}", "--format", "{{.Names}}"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=5,
-        )
-        if proc.returncode == 0:
-            for cname in (ln.strip() for ln in proc.stdout.splitlines() if ln.strip()):
-                if sb.cleanup_container(cname):
-                    removed.append(cname)
-    except Exception:
-        return removed
-    return removed
+    return sb.cleanup_job_containers(
+        audit_id,
+        worker_id=worker_id,
+        lease_id=lease_id,
+        attempt=attempt,
+    )
 
 
-def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> None:
+class _StaleLeaseFencedError(RuntimeError):
+    """Raised when the current worker's lease expired or was superseded by another worker."""
+
+
+def _assert_valid_lease_fence(db: Session, audit_id: str, lease_mgr, sched_job, lease) -> None:
+    """Abort execution cleanly before persisting if cancelled or fenced by a newer lease."""
+    if _is_cancel_requested(db, audit_id):
+        raise _AuditCancelledError("Audit cancellation requested.")
+    if lease_mgr is not None and sched_job is not None and lease is not None:
+        if not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id):
+            raise _StaleLeaseFencedError(
+                f"Lease '{lease.lease_id}' expired or was superseded for job '{sched_job.job_id}'."
+            )
+
+
+def execute_scan_pipeline(
+    audit_id: str,
+    worktree_dir: Path | None = None,
+    *,
+    worker_id: str | None = None,
+) -> None:
     """
     Executes full M2 scan pipeline:
     QUEUED -> IMPORTING -> SCANNING -> NORMALIZING
     Applies Gitleaks, Semgrep, OSV-Scanner, and Bandit.
     """
-    from app.execution.leases import LeaseManager
+    from app.execution.context import bind_execution_context, derive_job_execution_context
+    from app.execution.leases import LeaseConflictError, LeaseManager
     from app.execution.receipts import ExecutionReceipt, TeardownLedger, sha256_tree_digest
     from app.execution.scheduler import ExecutionScheduler, JobState
 
@@ -233,11 +250,14 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
     lease_mgr = None
     sched_job = None
     lease = None
+    resolved_worker_id = (worker_id or "").strip() or f"worker-{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:6]}"
+    ctx_stack = ExitStack()
     inputs_digest = ""
     outputs_summary: list[str] = []
     start_ts = datetime.utcnow()
     final_job_state = JobState.FAILED
     error_note: str | None = None
+    fenced_out = False
     try:
         audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
         if not audit:
@@ -305,21 +325,29 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         if not claimed:
             return
 
+        scheduler = ExecutionScheduler(settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db", redis_url=settings.REDIS_URL)
+        lease_mgr = LeaseManager(scheduler)
+        sched_job = scheduler.enqueue(
+            tenant_id=audit_tenant_id,
+            engine_id="audit_pipeline",
+            idempotency_key=f"audit:{audit_id}",
+        )
+        if sched_job.cancel_requested or sched_job.state == JobState.CANCELLED:
+            raise _AuditCancelledError("Execution job was cancelled prior to lease acquisition.")
         try:
-            scheduler = ExecutionScheduler(settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db", redis_url=settings.REDIS_URL)
-            lease_mgr = LeaseManager(scheduler)
-            sched_job = scheduler.enqueue(
-                tenant_id=audit_tenant_id,
-                engine_id="audit_pipeline",
-                idempotency_key=f"audit:{audit_id}",
-            )
-            lease = lease_mgr.acquire_lease(sched_job.job_id, worker_id=f"worker-{os.getpid()}", ttl_seconds=600.0)
-            scheduler.transition(sched_job.job_id, new_state=JobState.RUNNING, lease_id=lease.lease_id)
-        except Exception:
-            scheduler = None
-            lease_mgr = None
-            sched_job = None
-            lease = None
+            lease = lease_mgr.acquire_lease(sched_job.job_id, worker_id=resolved_worker_id, ttl_seconds=600.0)
+        except LeaseConflictError as lc_exc:
+            raise _StaleLeaseFencedError(f"Duplicate or conflicting lease for audit '{audit_id}': {lc_exc}") from lc_exc
+        scheduler.transition(sched_job.job_id, new_state=JobState.RUNNING, lease_id=lease.lease_id)
+        exec_ctx = derive_job_execution_context(
+            job_id=audit_id,
+            worker_id=lease.worker_id,
+            lease_id=lease.lease_id,
+            attempt=lease.attempt,
+            organization_id=audit_org_id,
+            project_id=audit_proj_id,
+        )
+        ctx_stack.enter_context(bind_execution_context(exec_ctx))
 
         is_uploaded = repo.canonical_url.startswith("upload://")
         is_web_only = repo.canonical_url.startswith("web://")
@@ -471,16 +499,31 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     )
             except (TimeoutError, TimeoutExpired):
                 result = ScannerExecutionResult(meta.name, "unknown", "TIMEOUT", 0, error_code="TOOL_TIMEOUT")
-            except SandboxUnavailableError:
-                result = ScannerExecutionResult(meta.name, "unknown", "UNAVAILABLE", 0, error_code="SANDBOX_UNAVAILABLE")
             except Exception as exc:
-                result = ScannerExecutionResult(
-                    meta.name, "unknown", "FAILED", 0, error_code=type(exc).__name__
-                )
+                from app.sandbox.base import ScannerNetworkPolicyError
+
+                if isinstance(exc, ScannerNetworkPolicyError):
+                    result = ScannerExecutionResult(
+                        meta.name,
+                        "unknown",
+                        "NOT_VERIFIED",
+                        0,
+                        error_code="NETWORK_POLICY_BLOCKED",
+                        error_message=redact_text(str(exc)),
+                    )
+                elif isinstance(exc, SandboxUnavailableError):
+                    result = ScannerExecutionResult(meta.name, "unknown", "UNAVAILABLE", 0, error_code="SANDBOX_UNAVAILABLE")
+                else:
+                    result = ScannerExecutionResult(
+                        meta.name, "unknown", "FAILED", 0, error_code=type(exc).__name__
+                    )
             return meta, component, applicability, result
 
         with ThreadPoolExecutor(max_workers=4) as executor:
-            futures = [executor.submit(_run_adapter_task, adapter) for adapter in adapters]
+            futures = [
+                executor.submit(contextvars.copy_context().run, _run_adapter_task, adapter)
+                for adapter in adapters
+            ]
             for fut in as_completed(futures):
                 meta, component, applicability, result = fut.result()
                 actual_tool = result.source_tool or getattr(result.scanner, "value", result.scanner)
@@ -511,8 +554,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         rem.cancel()
                     raise _AuditCancelledError("Audit cancelled during scanner execution.")
 
-        if _is_cancel_requested(db, audit_id) or (lease_mgr and sched_job and lease and not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id)):
-            raise _AuditCancelledError("Audit cancelled before normalization.")
+        _assert_valid_lease_fence(db, audit_id, lease_mgr, sched_job, lease)
         if lease_mgr and lease:
             try:
                 lease = lease_mgr.renew_lease(lease, ttl_seconds=600.0)
@@ -662,7 +704,10 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                         return t_name, r
 
                     with ThreadPoolExecutor(max_workers=4) as dast_pool:
-                        for dast_name, res in dast_pool.map(_run_dast_tool, dast_adapters):
+                        for dast_name, res in dast_pool.map(
+                            lambda inst: contextvars.copy_context().run(_run_dast_tool, inst),
+                            dast_adapters,
+                        ):
                             sub_counts[dast_name] = len(res.raw_findings)
                             for rf in res.raw_findings:
                                 db.add(FindingModel(
@@ -958,8 +1003,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         except Exception as exc:
             logging.getLogger("securescan.worker").warning("Platform synthesis failed: %s", exc)
             db.rollback()
-        if _is_cancel_requested(db, audit_id) or (lease_mgr and sched_job and lease and not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id)):
-            raise _AuditCancelledError("Audit cancelled before finalizing.")
+        _assert_valid_lease_fence(db, audit_id, lease_mgr, sched_job, lease)
 
         audit.status = "COMPLETED" if coverage["complete"] else "PARTIAL"
         audit.current_stage = "COMPLETED"
@@ -970,7 +1014,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         if scheduler and sched_job and lease:
             try:
                 scheduler.transition(sched_job.job_id, new_state=JobState.COMPLETED, lease_id=lease.lease_id)
-            except Exception:
+            except PermissionError:
                 pass
 
         log_audit_event(
@@ -980,6 +1024,13 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             state="DONE",
             message="Assessment finished." if coverage["complete"] else "Assessment finished with incomplete mandatory coverage."
         )
+
+    except _StaleLeaseFencedError as exc:
+        db.rollback()
+        fenced_out = True
+        final_job_state = JobState.TIMED_OUT
+        error_note = redact_text(str(exc))[:500]
+        logging.getLogger("securescan.worker").warning("Execution fenced for audit %s: %s", audit_id, error_note)
 
     except _AuditCancelledError as exc:
         db.rollback()
@@ -1029,9 +1080,16 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             message=f"Pipeline failed ({type(exc).__name__})."
         )
     finally:
+        ctx_stack.close()
         if claimed:
-            _cleanup_job_containers(audit_id)
-            if not worktree_dir and target_dir is not None:
+            if lease is not None:
+                _cleanup_job_containers(
+                    audit_id,
+                    worker_id=lease.worker_id,
+                    lease_id=lease.lease_id,
+                    attempt=lease.attempt,
+                )
+            if not worktree_dir and target_dir is not None and not fenced_out and lease is not None:
                 purge_worktree(target_dir)
             try:
                 ev_dir = evidence_audit_dir(audit_id, organization_id=audit_org_id, project_id=audit_proj_id)
@@ -1048,12 +1106,19 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     sandbox_backend=active_isolation_backend() or "unavailable",
                     created_at=datetime.utcnow().isoformat() + "Z",
                 )
-                (ev_dir / "execution_receipt.json").write_text(
+                receipt_path = ev_dir / (
+                    f"execution_receipt_fenced_{lease.lease_id[:8]}.json" if (fenced_out and lease) else "execution_receipt.json"
+                )
+                receipt_path.write_text(
                     json.dumps(
                         {
                             "job_id": receipt.job_id,
                             "audit_id": audit_id,
                             "tenant_id": receipt.tenant_id,
+                            "worker_id": lease.worker_id if lease else resolved_worker_id,
+                            "lease_id": lease.lease_id if lease else None,
+                            "attempt": lease.attempt if lease else 1,
+                            "fenced": fenced_out,
                             "engine_id": receipt.engine_id,
                             "tool_version": receipt.tool_version,
                             "inputs_digest": receipt.inputs_digest,
@@ -1070,7 +1135,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     ),
                     encoding="utf-8",
                 )
-                if target_dir is not None:
+                if target_dir is not None and not fenced_out:
                     TeardownLedger(ev_dir / "teardown_ledger.jsonl").append(
                         job_id=receipt.job_id,
                         tenant_id=audit_tenant_id,
@@ -1081,6 +1146,160 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             except Exception:
                 pass
         db.close()
+
+
+def recover_abandoned_assessments(
+    db: Session,
+    *,
+    scheduler=None,
+    lease_manager=None,
+    sandbox=None,
+    stale_after_seconds: int = 900,
+    max_retries: int = 2,
+) -> dict[str, list[str]]:
+    """
+    Reconcile abandoned IMPORTING / SCANNING / NORMALIZING audits after worker crash or lease expiry.
+    - Never restarts cancelled audits.
+    - Never interrupts audits with a valid unexpired lease on an active worker.
+    - Re-queues bounded retries (`<= max_retries`), transitions exhausted jobs to FAILED, and writes receipts.
+    """
+    from app.execution.leases import LeaseManager
+    from app.execution.scheduler import ExecutionScheduler, JobState
+    from app.sandbox.docker import DockerSandbox
+
+    sched = scheduler or ExecutionScheduler(settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db", redis_url=settings.REDIS_URL)
+    leases = lease_manager or LeaseManager(sched)
+    sb = sandbox or DockerSandbox(default_image=settings.SANDBOX_IMAGE)
+
+    reaped_items = leases.reap_stale_leases_detailed()
+    active_leases = leases.active_lease_map()
+    reaped_by_audit: dict[str, dict] = {}
+    for item in reaped_items:
+        ikey = str(item.get("idempotency_key") or "")
+        if ":audit:" in ikey:
+            aid = ikey.split(":audit:", 1)[1].strip()
+            if aid:
+                reaped_by_audit[aid] = item
+
+    summary: dict[str, list[str]] = {"requeued": [], "failed": [], "cancelled": []}
+    now = datetime.utcnow()
+    stale_cutoff = now - timedelta(seconds=max(1, int(stale_after_seconds)))
+
+    in_flight = (
+        db.query(AuditModel)
+        .filter(AuditModel.status.in_(["IMPORTING", "SCANNING", "NORMALIZING"]))
+        .all()
+    )
+    for audit in in_flight:
+        audit_id = audit.id
+        if audit_id in active_leases:
+            # Valid unexpired worker lease exists; do not disturb peer worker execution.
+            continue
+
+        tenant_key = str(audit.organization_id or audit.session_id)
+        scoped_ikey = f"{tenant_key}:audit:{audit_id}"
+        with sched._conn() as conn:
+            job_row = conn.execute(
+                "SELECT * FROM execution_jobs WHERE idempotency_key = ?",
+                (scoped_ikey,),
+            ).fetchone()
+
+        reaped_info = reaped_by_audit.get(audit_id)
+        cancel_requested = (
+            audit.current_stage == "CANCELLED"
+            or bool((audit.coverage_json or {}).get("cancel_requested"))
+            or (job_row is not None and bool(job_row["cancel_requested"]))
+        )
+
+        # If neither reaped nor past staleness threshold nor cancelled, keep untouched.
+        audit_ts = getattr(audit, "started_at", None) or audit.created_at
+        is_stale_unleased = audit_ts is not None and audit_ts <= stale_cutoff
+        if not reaped_info and not cancel_requested and not is_stale_unleased and job_row is None:
+            continue
+        if job_row is not None and job_row["state"] in (JobState.LEASED.value, JobState.RUNNING.value) and not cancel_requested and not reaped_info:
+            continue
+
+        if reaped_info:
+            sb.cleanup_job_containers(
+                audit_id,
+                worker_id=reaped_info.get("previous_worker_id"),
+                lease_id=reaped_info.get("previous_lease_id"),
+            )
+        else:
+            sb.cleanup_job_containers(audit_id)
+
+        if cancel_requested:
+            audit.status = "FAILED"
+            audit.current_stage = "CANCELLED"
+            audit.completed_at = now
+            db.commit()
+            if job_row is not None:
+                sched.transition(job_row["job_id"], new_state=JobState.CANCELLED, error_message="cancelled_during_recovery")
+            log_audit_event(db, audit_id, "CANCELLED", "FAILED", "Recovered abandoned cancelled assessment cleanly.")
+            summary["cancelled"].append(audit_id)
+            continue
+
+        cov = dict(audit.coverage_json or {})
+        recovery_attempts = int(cov.get("recovery_attempts") or 0)
+        scheduler_can_retry = job_row is not None and job_row["state"] == JobState.QUEUED.value
+        scheduler_exhausted = job_row is not None and job_row["state"] in (JobState.TIMED_OUT.value, JobState.FAILED.value)
+
+        if scheduler_can_retry or (job_row is None and recovery_attempts < max_retries and not scheduler_exhausted):
+            cov["recovery_attempts"] = recovery_attempts + 1
+            cov["last_recovered_at"] = now.isoformat() + "Z"
+            audit.status = "QUEUED"
+            audit.current_stage = "QUEUED"
+            audit.coverage_json = cov
+            db.commit()
+            log_audit_event(
+                db,
+                audit_id,
+                "QUEUED",
+                "RECOVERED",
+                f"Abandoned in-flight assessment re-queued for retry (recovery_attempt={cov['recovery_attempts']}).",
+            )
+            summary["requeued"].append(audit_id)
+        else:
+            cov["recovery_failed_reason"] = "lease_retries_exhausted"
+            audit.status = "FAILED"
+            audit.current_stage = "FAILED"
+            audit.completed_at = now
+            audit.coverage_json = cov
+            db.commit()
+            if job_row is not None:
+                sched.transition(job_row["job_id"], new_state=JobState.FAILED, error_message="recovery_retries_exhausted")
+            try:
+                ev_dir = evidence_audit_dir(audit_id, organization_id=audit.organization_id, project_id=audit.project_id)
+                ev_dir.mkdir(parents=True, exist_ok=True)
+                (ev_dir / "execution_receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "job_id": job_row["job_id"] if job_row else audit_id,
+                            "audit_id": audit_id,
+                            "tenant_id": tenant_key,
+                            "engine_id": "audit_pipeline",
+                            "state": JobState.FAILED.value,
+                            "error": "recovery_retries_exhausted",
+                            "recovery": True,
+                            "created_at": now.isoformat() + "Z",
+                        },
+                        indent=2,
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+            log_audit_event(
+                db,
+                audit_id,
+                "FAILED",
+                "FAILED",
+                "Abandoned in-flight assessment terminated cleanly after exhausting recovery retries.",
+            )
+            summary["failed"].append(audit_id)
+
+    return summary
 
 
 def execute_import_pipeline(audit_id: str) -> None:

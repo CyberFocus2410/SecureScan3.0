@@ -1198,7 +1198,7 @@ class NpmAuditAdapter(_CliScannerBase):
     binary_name = "npm"
     tier = "STANDARD"
     category = "sca"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
 
@@ -1272,7 +1272,7 @@ class YarnAuditAdapter(_CliScannerBase):
     binary_name = "yarn"
     tier = "DEEP"
     category = "sca"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = tuple(range(0, 32))
 
@@ -1343,7 +1343,7 @@ class CargoAuditAdapter(_CliScannerBase):
     binary_name = "cargo-audit"
     tier = "STANDARD"
     category = "sca"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
 
@@ -1394,7 +1394,7 @@ class GovulncheckAdapter(_CliScannerBase):
     binary_name = "govulncheck"
     tier = "STANDARD"
     category = "sca"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 180
     acceptable_exit_codes = (0, 3)
     docker_opts = {"tmpfs_size": "256m", "memory": "1024m"}
@@ -1537,7 +1537,7 @@ class GuardDogAdapter(_CliScannerBase):
     binary_name = "guarddog"
     tier = "STANDARD"
     category = "supply_chain"
-    allow_network = True
+    allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
 
@@ -2024,7 +2024,7 @@ class PinactAdapter(_CliScannerBase):
     binary_name = "pinact"
     tier = "QUICK"
     category = "cicd"
-    allow_network = True
+    allow_network = False
     env_passthrough = ("GITHUB_TOKEN",)
     timeout_seconds = 60
     acceptable_exit_codes = (0, 1)

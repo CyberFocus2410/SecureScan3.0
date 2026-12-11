@@ -1,4 +1,4 @@
-# SecureScan 3.0 — Backup and Recovery Guide (WP-01)
+# SecureScan 3.0 — Backup and Recovery Guide (WP-01A Updated)
 
 ## 1. Persistent Data Scope
 
@@ -22,7 +22,7 @@ python scripts/backup_restore.py backup \
   --evidence-dir ./tmp/evidence \
   --reports-dir ./tmp/reports
 
-# PostgreSQL production backup (requires pg_dump on PATH):
+# PostgreSQL production backup (uses host pg_dump or automatic postgres:16.6-alpine container fallback):
 python scripts/backup_restore.py backup \
   --dir /var/backups/securescan/$(date +%Y%m%d-%H%M%S) \
   --database-url "$DATABASE_URL" \
@@ -48,4 +48,10 @@ python scripts/backup_restore.py restore \
   --reports-dir /var/securescan/reports
 ```
 
-`restore` verifies every SHA-256 checksum in `backup_manifest.json`, rejects symlinks/path traversal inside tar archives, restores PostgreSQL (`pg_restore --clean --if-exists`) or SQLite (`sqlite3.backup`), and extracts evidence + reports into their exact tenant-scoped directories. After restore, run `alembic -c alembic.ini current` and verify `GET /api/v1/health`.
+`restore` verifies every SHA-256 checksum in `backup_manifest.json`, rejects symlinks/path traversal inside tar archives, restores PostgreSQL via host `pg_restore` or containerized `postgres:16.6-alpine` `pg_restore --clean --if-exists --no-owner` (passing credentials via `PGPASSWORD` env, never CLI args), or restores SQLite (`sqlite3.backup`), and extracts evidence + reports into their exact tenant-scoped directories. After restore, run `alembic -c alembic.ini current` and verify `GET /api/v1/health`.
+
+## 4. Verified Disposable Restoration Drill (WP-01A)
+
+Executed live against two disposable `postgres:16.6-alpine` containers (`pg-src` migrated `001`–`018` + seeded tenant/project/audit + SHA-256 evidence/report files -> backed up via `scripts/backup_restore.py backup` -> restored cleanly into separate `pg-dst` via `scripts/backup_restore.py restore`):
+- Restored `audits` row count verified (`1/1` intact with foreign-key parent chain).
+- Restored evidence and report SHA-256 digests matched source digests identically (`12b3f7b6...` and `35d17fe5...`).

@@ -89,7 +89,7 @@ class OsvScannerAdapter(CybersecurityEngineAdapter):
                 exit_code, stdout, _, duration = execute_sandboxed_command(
                     ["osv-scanner" if in_docker else cli_bin, "--format", "json", "-r", "/repo" if in_docker else str(worktree_dir)],
                     worktree_dir,
-                    allow_network=True,
+                    allow_network=False,
                 )
                 if exit_code in (124, -9):
                     external_status = "TIMEOUT"

@@ -62,6 +62,21 @@ def has_verified_isolated_worker() -> tuple[bool, str | None]:
     return False, None
 
 
+def clear_worker_heartbeat(worker_id: str) -> bool:
+    """Delete a worker's readiness key immediately on clean shutdown."""
+    wid = str(worker_id or "").strip()
+    if not wid:
+        return False
+    try:
+        from redis import Redis
+
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5) as conn:
+            conn.delete(f"{HEARTBEAT_KEY_PREFIX}{wid}")
+        return True
+    except Exception:
+        return False
+
+
 def get_queue_depth() -> int | None:
     """Return current RQ queued job count or None when Redis is unreachable."""
     try:

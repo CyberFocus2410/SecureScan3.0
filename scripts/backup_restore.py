@@ -12,6 +12,62 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+from urllib.parse import unquote, urlparse
+
+DEFAULT_PG_IMAGE = "postgres:16.6-alpine"
+
+
+def _run_containerized_pg_tool(
+    tool: str,
+    *,
+    database_url: str,
+    work_dir: Path,
+    tool_args: list[str],
+    pg_image: str = DEFAULT_PG_IMAGE,
+    docker_network: str | None = None,
+) -> None:
+    docker_bin = shutil.which("docker")
+    if not docker_bin:
+        raise RuntimeError(f"{tool} CLI is unavailable and Docker is not installed for containerized PostgreSQL fallback.")
+    norm_url = database_url.replace("postgresql+psycopg2://", "postgresql://", 1).replace("postgresql+psycopg://", "postgresql://", 1)
+    parsed = urlparse(norm_url)
+    pg_user = unquote(parsed.username or "postgres")
+    pg_pass = unquote(parsed.password or "")
+    pg_db = (parsed.path or "/postgres").lstrip("/") or "postgres"
+    pg_port = str(parsed.port or 5432)
+    pg_host = parsed.hostname or "localhost"
+    container_host = "host.docker.internal" if pg_host in ("127.0.0.1", "localhost", "::1") and not docker_network else pg_host
+
+    cmd = [
+        docker_bin,
+        "run",
+        "--rm",
+        "--user=999:999",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "-e", "PGHOST",
+        "-e", "PGPORT",
+        "-e", "PGUSER",
+        "-e", "PGDATABASE",
+        "-e", "PGPASSWORD",
+    ]
+    if docker_network:
+        cmd.extend(["--network", docker_network])
+    elif container_host == "host.docker.internal":
+        cmd.extend(["--add-host=host.docker.internal:host-gateway"])
+    cmd.extend(["-v", f"{work_dir.resolve()}:/backup:rw", pg_image, tool, *tool_args])
+
+    env = os.environ.copy()
+    env.update({
+        "PGHOST": container_host,
+        "PGPORT": pg_port,
+        "PGUSER": pg_user,
+        "PGDATABASE": pg_db,
+        "PGPASSWORD": pg_pass,
+    })
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Containerized {tool} failed with exit {proc.returncode}: {proc.stderr.strip()[:400]}")
 
 
 def _sha256_file(path: Path) -> str:
@@ -83,12 +139,19 @@ def backup(
             "file": dump_path.name,
             "sha256": _sha256_file(dump_path),
         }
-    elif database_url.startswith("postgresql://") or database_url.startswith("postgres://"):
+    elif database_url.startswith("postgresql") or database_url.startswith("postgres://"):
         pg_dump = shutil.which("pg_dump")
-        if not pg_dump:
-            raise RuntimeError("pg_dump CLI is required to back up PostgreSQL databases.")
         dump_path = output_dir / "database.pgdump"
-        subprocess.run([pg_dump, "--format=custom", "--file", str(dump_path), database_url], check=True)
+        if pg_dump:
+            norm_url = database_url.replace("postgresql+psycopg2://", "postgresql://", 1).replace("postgresql+psycopg://", "postgresql://", 1)
+            subprocess.run([pg_dump, "--format=custom", "--file", str(dump_path), norm_url], check=True)
+        else:
+            _run_containerized_pg_tool(
+                "pg_dump",
+                database_url=database_url,
+                work_dir=output_dir,
+                tool_args=["--format=custom", "--file", f"/backup/{dump_path.name}"],
+            )
         artifacts["database"] = {
             "kind": "postgresql",
             "file": dump_path.name,
@@ -140,9 +203,17 @@ def restore(
             src.close()
     elif db_meta["kind"] == "postgresql":
         pg_restore = shutil.which("pg_restore")
-        if not pg_restore:
-            raise RuntimeError("pg_restore CLI is required to restore PostgreSQL backups.")
-        subprocess.run([pg_restore, "--clean", "--if-exists", "--dbname", database_url, str(db_file)], check=True)
+        if pg_restore:
+            norm_url = database_url.replace("postgresql+psycopg2://", "postgresql://", 1).replace("postgresql+psycopg://", "postgresql://", 1)
+            subprocess.run([pg_restore, "--clean", "--if-exists", "--no-owner", "--dbname", norm_url, str(db_file)], check=True)
+        else:
+            db_name = (urlparse(database_url.replace("postgresql+psycopg2://", "postgresql://", 1)).path or "/postgres").lstrip("/") or "postgres"
+            _run_containerized_pg_tool(
+                "pg_restore",
+                database_url=database_url,
+                work_dir=backup_dir,
+                tool_args=["--clean", "--if-exists", "--no-owner", "--dbname", db_name, f"/backup/{db_file.name}"],
+            )
     else:
         raise ValueError(f"Unsupported backup database kind: {db_meta['kind']}")
 

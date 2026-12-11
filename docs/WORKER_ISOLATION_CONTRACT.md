@@ -1,4 +1,4 @@
-# SecureScan 3.0 — Worker Isolation Contract (WP-01)
+# SecureScan 3.0 — Worker Isolation Contract (WP-01A Updated)
 
 This contract defines the security boundaries enforced around all customer repository processing and scanner execution.
 
@@ -14,15 +14,16 @@ This contract defines the security boundaries enforced around all customer repos
    - Customer worktree mounted strictly read-only (`-v <worktree>:/repo:ro`).
    - Scratch space strictly volatile tmpfs (`--tmpfs /tmp:rw,noexec,nosuid,size=<tmpfs_size>`, `noexec` default).
    - No Docker socket, host filesystem paths, or control-plane secrets mounted inside scanner containers.
-   - `BubblewrapSandbox` adds `--ro-bind`, `--tmpfs /tmp`, `--unshare-net`, `--unshare-pid`, `--unshare-ipc`, `--unshare-uts`, `--die-with-parent`, `--new-session`.
-4. **Resource Bounds & Cleanup:**
+   - `BubblewrapSandbox.is_available()` runs a bounded functional namespace/mount test (`bwrap --unshare-net --unshare-pid --ro-bind / / ... -- true`), never trusting `bwrap --version` alone. In unprivileged containers with `cap_drop: ["ALL"]` and `no-new-privileges:true`, functional probing returns `False` so Bubblewrap reports unavailable rather than false readiness.
+4. **Resource Bounds, Authoritative Ownership & Peer-Safe Cleanup:**
    - `--memory` (default `512m`), `--cpus` (default `1.0`), `--pids-limit` (default `64`), `--ulimit nofile=1024:1024`, `--rm`.
-   - Labels `securescan.managed=true` and `securescan.job_id=<audit_id>` attached to every container for startup orphan cleanup (`WorkerSupervisor.reconcile_startup`) and `finally:` job cleanup (`_cleanup_job_containers`).
+   - `ExecutionContext` propagates `securescan.managed=true`, `securescan.job_id`, `securescan.worker_id`, `securescan.lease_id`, and `securescan.attempt` across worker threads (`ThreadPoolExecutor` + `copy_context()`) into every managed container.
+   - `cleanup_job_containers()` and `cleanup_orphaned_containers(active_leases=..., own_worker_id=...)` scope container termination by job/worker/lease metadata so startup or job cleanup never terminates active peer workers' containers.
    - Execution timeout (`limits.SCANNER_TOOL_TIMEOUT_SECONDS`) kills and removes timed-out containers via `docker rm -f`.
 5. **Network Restrictions:**
-   - Static scans default strictly to `--network=none`.
-   - Only `"none"` and `"bridge"` network modes are permitted by `build_container_cmd()` (`host`/`container` modes raise `ValueError`).
-   - DAST/live-website execution remains disabled unless `DAST_ENABLED=true`, target ownership is verified in DB (`assert_target_can_be_scanned`), and SSRF guards (`safe_fetch.py`) block loopback/RFC1918/link-local/metadata IP ranges in production.
+   - Static scans (`osv-scanner`, `trivy`, `grype`, `pip-audit`, `npm-audit`, `yarn-audit`, `cargo-audit`, `govulncheck`, `guarddog`, `pinact`, `bundler-audit`, SAST, secrets, IaC) remain strictly `--network=none` (`allow_network = False`).
+   - Network-enabled adapters (`allow_network = True`) fail closed with `ScannerNetworkPolicyError` -> `NOT_VERIFIED` (`NETWORK_POLICY_BLOCKED`) unless `SCANNER_NETWORK_POLICY_MODE=egress_proxy` with a valid `SCANNER_EGRESS_PROXY_URL` and isolated `SCANNER_EGRESS_DOCKER_NETWORK` (`securescan-egress`). Unrestricted `"bridge"` networking is refused in production and never accepted at the scanner execution boundary.
+   - Application HTTP clients (`safe_fetch_response`, `ScopedCrawler`, `DastPipeline`, `DatabaseRuntimeScanner`, `BackendExposureTester`, `LiveSiteDpdpAuditor`, `HttpxProbeAdapter`, `_safe_http_probe`, `EpssKevAttackEnricher`) disable implicit proxy inheritance (`trust_env=False`), use DNS destination pinning, revalidate every redirect hop (blocking loopback/RFC1918/link-local/metadata), and gate optional threat-intel egress on `THREAT_INTEL_EGRESS_ENABLED=false` by default.
 6. **Repository Ingestion Without Code Execution:**
    - Git clones use `--depth=1`, `--no-recurse-submodules`, `-c core.hooksPath=/dev/null`, `-c core.symlinks=false`, `-c http.followRedirects=false`, `-c credential.helper=`, `-c protocol.allow=never`, `-c protocol.https.allow=always`, `-c filter.lfs.required=false`.
    - Zip uploads block `..`, drive letters, null bytes, symlinks (`0o120000`), FIFOs/devices, compression ratio > 100x (`> 1MB`), file count > `MAX_FILE_COUNT`, single file > `MAX_SINGLE_FILE_BYTES`, and total repo > `MAX_REPO_SIZE_BYTES`.

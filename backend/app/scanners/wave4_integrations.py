@@ -6,14 +6,14 @@ import os
 import re
 import time
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.config import settings
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_bytes
 from app.models.models import AuditModel, FindingModel, SbomComponentModel
 from app.scanners.base import RawFinding
 from app.scanners.extended_tools import (
@@ -661,41 +661,59 @@ class EpssKevAttackEnricher:
 
     @staticmethod
     def _fetch_epss(cves: list[str]) -> dict[str, dict[str, float]]:
-        if not cves:
+        if not cves or not settings.THREAT_INTEL_EGRESS_ENABLED:
             return {}
         out: dict[str, dict[str, float]] = {}
         batch = sorted(set(cves))[:30]
         url = "https://api.first.org/data/v1/epss?cve=" + ",".join(urllib.parse.quote(c) for c in batch)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SecureScan-ThreatIntel/3.0"})
-            with urllib.request.urlopen(req, timeout=6.0) as resp:
-                payload = json.loads(resp.read(65536).decode("utf-8", errors="ignore"))
-                for row in payload.get("data", []) or []:
-                    cid = str(row.get("cve") or "").upper()
-                    if cid:
-                        out[cid] = {
-                            "epss": float(row.get("epss") or 0.0),
-                            "percentile": float(row.get("percentile") or 0.0),
-                        }
+            body, _, _ = safe_fetch_bytes(
+                url,
+                allowed_schemes=("https",),
+                allowed_hosts=("api.first.org",),
+                timeout=6.0,
+                headers={"User-Agent": "SecureScan-ThreatIntel/3.0"},
+                max_response_bytes=65536,
+                max_redirects=0,
+                reject_compressed=False,
+            )
+            payload = json.loads(body.decode("utf-8", errors="ignore"))
+            for row in payload.get("data", []) or []:
+                cid = str(row.get("cve") or "").upper()
+                if cid:
+                    out[cid] = {
+                        "epss": float(row.get("epss") or 0.0),
+                        "percentile": float(row.get("percentile") or 0.0),
+                    }
         except Exception:
             pass
         return out
 
     @staticmethod
     def _fetch_cisa_kev() -> set[str]:
+        if not settings.THREAT_INTEL_EGRESS_ENABLED:
+            return set(_KEV_CACHE["cves"])
         now = time.time()
         if _KEV_CACHE["cves"] and (now - float(_KEV_CACHE["fetched_at"])) < 3600:
             return set(_KEV_CACHE["cves"])
         url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SecureScan-ThreatIntel/3.0"})
-            with urllib.request.urlopen(req, timeout=7.0) as resp:
-                data = json.loads(resp.read(2_500_000).decode("utf-8", errors="ignore"))
-                kev_set = {str(v.get("cveID") or "").upper() for v in (data.get("vulnerabilities") or []) if v.get("cveID")}
-                if kev_set:
-                    _KEV_CACHE["cves"] = kev_set
-                    _KEV_CACHE["fetched_at"] = now
-                    return kev_set
+            body, _, _ = safe_fetch_bytes(
+                url,
+                allowed_schemes=("https",),
+                allowed_hosts=("www.cisa.gov",),
+                timeout=7.0,
+                headers={"User-Agent": "SecureScan-ThreatIntel/3.0"},
+                max_response_bytes=2_500_000,
+                max_redirects=0,
+                reject_compressed=False,
+            )
+            data = json.loads(body.decode("utf-8", errors="ignore"))
+            kev_set = {str(v.get("cveID") or "").upper() for v in (data.get("vulnerabilities") or []) if v.get("cveID")}
+            if kev_set:
+                _KEV_CACHE["cves"] = kev_set
+                _KEV_CACHE["fetched_at"] = now
+                return kev_set
         except Exception:
             pass
         return set(_KEV_CACHE["cves"])

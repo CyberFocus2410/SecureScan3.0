@@ -54,14 +54,11 @@ def execution_capabilities(*, require_local_sandbox: bool = False) -> dict[str, 
     if require_local_sandbox or role == "worker" or not _is_production() or role != "api":
         isolated_ok = local_ok
     else:
-        # Control-plane API in separated production mode must NOT require Docker socket on API host;
-        # instead verify either local sandbox OR an active isolated worker beacon in Redis.
-        if local_ok:
-            isolated_ok = True
-        else:
-            from app.workers.worker_beacon import has_verified_isolated_worker
+        # Separated production API must strictly trust only active isolated worker beacons,
+        # never falling back to local Docker availability on the API host (WP-01A Task 07).
+        from app.workers.worker_beacon import has_verified_isolated_worker
 
-            isolated_ok, _ = has_verified_isolated_worker()
+        isolated_ok, _ = has_verified_isolated_worker()
 
     if not isolated_ok:
         return {"static": "UNAVAILABLE", "dynamic": "UNAVAILABLE", "runtime_database": "UNAVAILABLE"}
@@ -79,16 +76,15 @@ def active_isolation_backend() -> str | None:
         return None
     if _is_production() and getattr(settings, "SANDBOX_ALLOW_HOSTED_SUBPROCESS", False):
         return None
-    ok, backend = _local_isolation_available()
-    if ok:
-        return backend
     role = (getattr(settings, "SECURESCAN_PROCESS_ROLE", "all") or "all").strip().lower()
     if _is_production() and role == "api":
         from app.workers.worker_beacon import has_verified_isolated_worker
 
         w_ok, w_backend = has_verified_isolated_worker()
-        if w_ok:
-            return w_backend
+        return w_backend if w_ok else None
+    ok, backend = _local_isolation_available()
+    if ok:
+        return backend
     return None
 
 
