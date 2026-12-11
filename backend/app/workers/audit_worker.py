@@ -59,6 +59,7 @@ from app.scanners.api_security import ApiSecurityScanner
 from app.scanners.ai_security import AiSecurityScanner
 from app.scanners.extended_tools import build_repo_file_index
 from app.scanners.tool_catalog import (
+    compute_intensity_coverage_summary,
     get_credentialed_adapters,
     get_dast_adapters,
     get_enrichers,
@@ -575,6 +576,17 @@ def execute_scan_pipeline(
             audit_id=audit_id,
             scanner_results=scanner_results
         )
+
+        # Record explicit intensity coverage & omitted higher-tier tools (WP-02A MAJOR-01)
+        executed_tool_ids = [
+            str(r.source_tool or getattr(r.scanner, "value", r.scanner))
+            for r in scanner_results
+        ]
+        audit.coverage_json = {
+            **(audit.coverage_json or {}),
+            "intensity_coverage": compute_intensity_coverage_summary(scan_intensity, executed_tool_ids),
+        }
+        db.commit()
 
         log_audit_event(
             db,

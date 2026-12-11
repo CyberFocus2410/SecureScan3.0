@@ -161,29 +161,137 @@ OFFLINE_INTEL_DATASET_BY_TOOL: dict[str, str] = {
     "govulncheck": "go_vulndb",
 }
 
-# Tools explicitly verified by controlled positive/negative benchmark fixtures in WP-02.
-BENCHMARK_VERIFIED_TOOLS: frozenset[str] = frozenset({
-    "semgrep",
-    "bandit",
-    "custom",
-    "gitleaks",
-    "trufflehog",
-    "talisman",
-    "license-checker",
-    "bomctl",
-    "scancode",
-    "psalm",
-    "promptfoo",
-    "hadolint",
-    "checkov",
-    "iac_config",
-    "db_static",
-    "api_security",
-    "ai_security",
-    "syft",
-    "ruff-security",
-    "detect-secrets",
-})
+@dataclass(frozen=True)
+class ToolVerificationRecord:
+    """Traceable operational benchmark verification record (WP-02A BLOCKER-04)."""
+
+    tool_id: str
+    tool_version: str
+    adapter_version: str
+    supported_operation: str
+    fixture_id: str
+    expected_result: str
+    actual_result: str
+    verified_at: str
+    execution_environment: str
+    evidence_ref: str
+
+    def to_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+
+# Traceable WP-02A benchmark verification ledger — ONLY tools with passing,
+# independently reproducible positive + negative benchmark evidence are VERIFIED.
+VERIFIED_TOOL_RECORDS: dict[str, ToolVerificationRecord] = {
+    "bandit": ToolVerificationRecord(
+        tool_id="bandit",
+        tool_version="1.8.0",
+        adapter_version="core-managed",
+        supported_operation="python_ast_sast",
+        fixture_id="wp02_bench_py_pos_neg",
+        expected_result="TP>=1 on shell=True/md5, TN=0 on clean.py",
+        actual_result="TP=3 findings, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="docker:securescan-012b-static:local (--network=none)",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#bandit",
+    ),
+    "custom": ToolVerificationRecord(
+        tool_id="custom",
+        tool_version="1.0.0",
+        adapter_version="core-managed",
+        supported_operation="deterministic_pattern_sast",
+        fixture_id="wp02_bench_py_pos_neg",
+        expected_result="TP>=1 on vuln.py, TN=0 on clean.py",
+        actual_result="TP=1 finding, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="builtin_python",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#custom",
+    ),
+    "license-checker": ToolVerificationRecord(
+        tool_id="license-checker",
+        tool_version="5.0.0",
+        adapter_version="5.0.0",
+        supported_operation="license_inventory_spdx_policy",
+        fixture_id="wp02_bench_lic_pos_neg",
+        expected_result="TP>=1 on AGPL-3.0, TN=0 on MIT+LICENSE",
+        actual_result="TP=1 finding, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="builtin_python",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#license-checker",
+    ),
+    "bomctl": ToolVerificationRecord(
+        tool_id="bomctl",
+        tool_version="0.4.3",
+        adapter_version="0.4.3",
+        supported_operation="sbom_schema_purl_validation",
+        fixture_id="wp02_bench_sbom_pos_neg",
+        expected_result="TP>=1 on missing purl, TN=0 on valid CycloneDX",
+        actual_result="TP=1 finding, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="builtin_python",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#bomctl",
+    ),
+    "promptfoo": ToolVerificationRecord(
+        tool_id="promptfoo",
+        tool_version="0.103.0",
+        adapter_version="0.103.0",
+        supported_operation="llm_eval_config_audit",
+        fixture_id="wp02_bench_pf_pos_neg",
+        expected_result="TP>=1 on exec provider/missing assert, TN=0 on safe config",
+        actual_result="TP=2 findings, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="builtin_python",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#promptfoo",
+    ),
+    "psalm": ToolVerificationRecord(
+        tool_id="psalm",
+        tool_version="7.35.0",
+        adapter_version="7.35.0",
+        supported_operation="php_taint_sast",
+        fixture_id="wp02_bench_php_pos_neg",
+        expected_result="TP>=1 TaintedHtml on vuln.php, TN=0 on clean.php",
+        actual_result="TP=1 TaintedHtml finding, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="docker:securescan-lang:local (--network=none)",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#psalm",
+    ),
+    "scancode": ToolVerificationRecord(
+        tool_id="scancode",
+        tool_version="32.3.0",
+        adapter_version="32.3.0",
+        supported_operation="license_copyright_detection",
+        fixture_id="wp02_bench_lic_pos_neg",
+        expected_result="TP>=1 on AGPL-3.0, TN=0 on MIT",
+        actual_result="TP=1 AGPL-3.0 finding, TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="docker:securescan-sast-heavy:local (--network=none)",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#scancode",
+    ),
+    "talisman": ToolVerificationRecord(
+        tool_id="talisman",
+        tool_version="1.37.0",
+        adapter_version="1.37.0",
+        supported_operation="git_history_secret_detection",
+        fixture_id="wp02a_talisman_git_pos_neg",
+        expected_result="TP>=1 on committed synthetic private key, TN=0 on clean repo",
+        actual_result="TP>=1 secret finding (redacted), TN=0 findings",
+        verified_at="2026-12-11T14:00:00Z",
+        execution_environment="docker:securescan-012b-static:local (--network=none)",
+        evidence_ref="docs/WP02A_BENCHMARK_RESULTS.md#talisman",
+    ),
+}
+
+BENCHMARK_VERIFIED_TOOLS: frozenset[str] = frozenset(VERIFIED_TOOL_RECORDS.keys())
+
+
+def get_valid_verification_record(tool_id: str, current_version: str) -> ToolVerificationRecord | None:
+    """Return verification record ONLY if tool_id is recorded AND adapter version matches."""
+    rec = VERIFIED_TOOL_RECORDS.get(tool_id)
+    if rec is None:
+        return None
+    if current_version and rec.adapter_version != current_version:
+        return None
+    return rec
 
 # Tools verified against deterministic synthetic fixtures (credential/connector/network-gated).
 FIXTURE_VERIFIED_TOOLS: frozenset[str] = frozenset({

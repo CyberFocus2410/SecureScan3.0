@@ -51,4 +51,10 @@ RUN set -eux; \
     ln -sf /opt/scancode-venv/bin/scancode /usr/local/bin/scancode; \
     chmod -R a+rX /opt/codeql /opt/scancode-venv
 
+# Runtime shared library required by ScanCode typecode-libmagic (WP-02A BLOCKER-02)
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libmagic1; \
+    rm -rf /var/lib/apt/lists/*
+
 USER 1000:1000

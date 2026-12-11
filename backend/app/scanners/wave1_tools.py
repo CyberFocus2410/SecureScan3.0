@@ -1159,26 +1159,38 @@ class TalismanAdapter(_CliScannerBase):
         if in_docker:
             return [
                 "sh", "-c",
-                f"{cli_bin} --scan --reportdirectory=/tmp/talisman_rep >/dev/null 2>&1 || true; "
-                "cat /tmp/talisman_rep/report.json 2>/dev/null || echo '{}'",
+                f"HOME=/tmp git config --global --add safe.directory /repo >/dev/null 2>&1; "
+                f"HOME=/tmp {cli_bin} --scan --reportDirectory /tmp/talisman_rep >/dev/null; rc=$?; "
+                "if [ -f /tmp/talisman_rep/talisman_reports/data/report.json ]; then "
+                "cat /tmp/talisman_rep/talisman_reports/data/report.json; "
+                "elif [ -f /tmp/talisman_rep/report.json ]; then "
+                "cat /tmp/talisman_rep/report.json; "
+                "else exit 2; fi; exit $rc",
             ]
         return [
             cli_bin,
             "--scan",
-            "--reportdirectory",
+            "--reportDirectory",
             str(worktree_dir / ".talisman_report"),
         ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
         raw_text = stdout
-        rep_file = worktree_dir / ".talisman_report" / "report.json"
-        if not raw_text.strip() and rep_file.is_file():
-            raw_text = rep_file.read_text(encoding="utf-8", errors="ignore")
-        try:
-            data = _extract_json_blob(raw_text, "{") or {}
-        except Exception:
-            return findings
+        rep_candidates = [
+            worktree_dir / ".talisman_report" / "talisman_reports" / "data" / "report.json",
+            worktree_dir / ".talisman_report" / "report.json",
+        ]
+        if not raw_text.strip():
+            for cand in rep_candidates:
+                if cand.is_file():
+                    raw_text = cand.read_text(encoding="utf-8", errors="ignore")
+                    break
+        if not raw_text.strip():
+            raise ValueError("Talisman produced empty output; expected JSON report.")
+        data = _extract_json_blob(raw_text, "{")
+        if not isinstance(data, dict) or "results" not in data:
+            raise ValueError("Talisman output is not a valid report.json object with 'results'.")
         for item in data.get("results", []) or []:
             fpath = _strip_repo_prefix(item.get("filename") or ".", worktree_dir)
             for fail in item.get("failure_list", []) or []:
@@ -1359,6 +1371,12 @@ class CargoAuditAdapter(_CliScannerBase):
     allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
+    offline_intel_dataset = "rustsec"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline RustSec CVE scanning requires a verified local rustsec advisory snapshot; "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         locks = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir, context) if p.name == "Cargo.lock"]
@@ -1411,6 +1429,12 @@ class GovulncheckAdapter(_CliScannerBase):
     timeout_seconds = 180
     acceptable_exit_codes = (0, 3)
     docker_opts = {"tmpfs_size": "256m", "memory": "1024m"}
+    offline_intel_dataset = "go_vulndb"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline Go vulnerability scanning requires a verified local go_vulndb snapshot; "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         mods = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir, context) if p.name == "go.mod"]

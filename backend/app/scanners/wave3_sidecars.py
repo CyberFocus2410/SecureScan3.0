@@ -96,7 +96,28 @@ class CodeqlAdapter(SarifCliAdapter):
                     ),
                 )
             )
-        context["codeql_query_pack_path"] = str(Path(pack_path).resolve())
+        pack_dir = Path(pack_path).resolve()
+        if not pack_dir.is_dir() or not (
+            (pack_dir / "qlpack.yml").is_file() or (pack_dir / "codeql-pack.yml").is_file()
+        ):
+            return self._finalize_result(
+                ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=0,
+                    raw_findings=[],
+                    source_tool=self.tool_name,
+                    fallback=False,
+                    error_code="INVALID_QUERY_PACK",
+                    error_message=(
+                        "Configured CODEQL_QUERY_PACK_PATH is not a valid CodeQL query pack directory "
+                        "(missing qlpack.yml / codeql-pack.yml)."
+                    ),
+                )
+            )
+        context["codeql_query_pack_path"] = str(pack_dir)
+        context["_extra_docker_opts"] = {"cache_volume": f"{pack_dir}:/intel/codeql-packs:ro"}
         return super().execute(worktree_dir, context)
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
@@ -272,7 +293,7 @@ class ScancodeAdapter(_CliScannerBase):
     tier = "DEEP"
     category = "supply_chain"
     timeout_seconds = 180
-    acceptable_exit_codes = (0, 1)
+    acceptable_exit_codes = (0,)
     docker_opts = {"tmpfs_size": "256m", "memory": "1024m"}
     supported_operations = ("license_detection", "copyright_inventory", "copyleft_policy_evaluation")
     applicable_artifacts = ("LICENSE*", "COPYING*", "package.json", "pyproject.toml", "Cargo.toml")
@@ -291,22 +312,21 @@ class ScancodeAdapter(_CliScannerBase):
         return bool(files)
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        targets = [
-            f"/repo/{t}" if in_docker else str(worktree_dir / t)
-            for t in (context.get("scancode_targets") or [])[:10]
-        ]
+        target = "/repo" if in_docker else str(worktree_dir)
         return [
             "sh", "-c",
-            f'{cli_bin} -l -c --json-pp /tmp/sc.json "$@" >/dev/null 2>&1 || true; cat /tmp/sc.json 2>/dev/null || echo "{{}}"',
-            "sh", *targets,
+            f'HOME=/tmp SCANCODE_CACHE=/tmp/sc-cache {cli_bin} -l -c -n 1 --json-pp /tmp/sc.json "$1" >/dev/null && cat /tmp/sc.json',
+            "sh", target,
         ]
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
         inventory: list[dict[str, Any]] = []
-        data = _extract_json_blob(stdout, "{") or {}
-        if not isinstance(data, dict):
-            return findings
+        if not (stdout or "").strip():
+            raise ValueError("ScanCode produced empty output; expected JSON report.")
+        data = _extract_json_blob(stdout, "{")
+        if not isinstance(data, dict) or "files" not in data:
+            raise ValueError("ScanCode output is missing required 'files' JSON structure.")
         for fobj in data.get("files", []) or []:
             fpath = _strip_repo_prefix(fobj.get("path") or ".", worktree_dir)
             for det in fobj.get("license_detections", []) or []:
@@ -403,6 +423,12 @@ class BundlerAuditAdapter(_CliScannerBase):
     allow_network = False
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
+    offline_intel_dataset = "ruby_advisory_db"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline Ruby Gemfile.lock CVE scanning requires a verified local ruby_advisory_db snapshot; "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         locks = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir, context) if p.name == "Gemfile.lock"]
@@ -457,7 +483,7 @@ class PsalmAdapter(_CliScannerBase):
     tier = "DEEP"
     category = "sast"
     timeout_seconds = 150
-    acceptable_exit_codes = (0, 1, 2)
+    acceptable_exit_codes = (0, 2)
     docker_opts = {"tmpfs_size": "256m"}
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
@@ -465,10 +491,12 @@ class PsalmAdapter(_CliScannerBase):
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         root = "/repo" if in_docker else str(worktree_dir)
-        cfg = (
-            f'<psalm errorLevel="4"><projectFiles><directory name="{root}"/>'
-            f'<ignoreFiles><directory name="{root}/vendor"/></ignoreFiles></projectFiles></psalm>'
+        ignore_block = (
+            f'<ignoreFiles><directory name="{root}/vendor"/></ignoreFiles>'
+            if (worktree_dir / "vendor").is_dir()
+            else ""
         )
+        cfg = f'<psalm errorLevel="4"><projectFiles><directory name="{root}"/>{ignore_block}</projectFiles></psalm>'
         return [
             "sh", "-c",
             f"printf '%s' '{cfg}' > /tmp/psalm.xml && {cli_bin} -c /tmp/psalm.xml --taint-analysis --output-format=json --no-cache",
@@ -476,10 +504,11 @@ class PsalmAdapter(_CliScannerBase):
 
     def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
         findings: list[RawFinding] = []
-        try:
-            items = _extract_json_blob(stdout, "[") or []
-        except Exception:
-            return findings
+        if not (stdout or "").strip():
+            raise ValueError("Psalm produced empty output; expected JSON findings array.")
+        items = _extract_json_blob(stdout, "[")
+        if not isinstance(items, list):
+            raise ValueError("Psalm output is not a valid JSON array.")
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -677,7 +706,7 @@ class KyvernoAdapter(_CliScannerBase):
 
 
 class FalcoRulesAdapter(_CliScannerBase):
-    """#55 CNCF Falcoctl runtime security rules linter."""
+    """#55 CNCF Falcoctl runtime security rules linter (readiness-only until rule-lint parser added)."""
 
     VERSION = "0.14.3"
     tool_name = "falcoctl"
@@ -688,6 +717,10 @@ class FalcoRulesAdapter(_CliScannerBase):
     category = "iac"
     timeout_seconds = 60
     acceptable_exit_codes = (0, 1)
+    readiness_only = True
+    known_limitations = (
+        "falcoctl currently performs readiness verification only; structured rule-lint finding parsing is pending (READINESS_ONLY).",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         rules = [
@@ -758,7 +791,7 @@ class DockleAdapter(_CliScannerBase):
 
 
 class DiveAdapter(_CliScannerBase):
-    """#51 Dive container layer efficiency & wasted secret-layer analyzer."""
+    """#51 Dive container layer efficiency analyzer (readiness-only until structured layer parser added)."""
 
     VERSION = "0.13.1"
     tool_name = "dive"
@@ -769,6 +802,10 @@ class DiveAdapter(_CliScannerBase):
     category = "iac"
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
+    readiness_only = True
+    known_limitations = (
+        "Dive JSON layer-efficiency parser is not yet implemented; classified READINESS_ONLY so empty results are never reported as Pass.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         tars = [_repo_rel(p, worktree_dir) for p in _walk_repo_files(worktree_dir, context) if p.suffix.lower() == ".tar"]
@@ -786,7 +823,7 @@ class DiveAdapter(_CliScannerBase):
 
 
 class OsqueryPostureAdapter(_CliScannerBase):
-    """#94 Osquery configuration pack & container baseline verifier."""
+    """#94 Osquery configuration pack baseline verifier (readiness-only until structured parser added)."""
 
     VERSION = "5.24.1"
     tool_name = "osquery-posture"
@@ -797,6 +834,10 @@ class OsqueryPostureAdapter(_CliScannerBase):
     category = "iac"
     timeout_seconds = 60
     acceptable_exit_codes = (0, 1)
+    readiness_only = True
+    known_limitations = (
+        "Osquery structured posture finding parser is not yet implemented; classified READINESS_ONLY.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         cfgs = [

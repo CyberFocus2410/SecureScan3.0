@@ -344,11 +344,11 @@ def evaluate_entry_status(
     blocked tools into ``LIVE``.
     """
     from app.scanners.capabilities import (
-        BENCHMARK_VERIFIED_TOOLS,
         CapabilityState,
         FIXTURE_VERIFIED_TOOLS,
         OFFLINE_INTEL_DATASET_BY_TOOL,
         ToolCapabilityDimensions,
+        get_valid_verification_record,
         resolve_engine_id,
     )
     from app.scanners.offline_intel import inspect_snapshot
@@ -438,8 +438,9 @@ def evaluate_entry_status(
     else:
         target_app = "APPLICABLE"
 
-    # 6. Verification coverage
-    if entry.id in BENCHMARK_VERIFIED_TOOLS:
+    # 6. Verification coverage (traceable record + version match required for VERIFIED)
+    ver_record = get_valid_verification_record(entry.id, version)
+    if ver_record is not None:
         verification_coverage = "VERIFIED"
     elif entry.id in FIXTURE_VERIFIED_TOOLS:
         verification_coverage = "FIXTURE_VERIFIED"
@@ -455,10 +456,13 @@ def evaluate_entry_status(
         infra_readiness = "UNAVAILABLE"
         cap_state = CapabilityState.NOT_IMPLEMENTED
         reason = "Adapter implementation pending."
-    elif impl_completeness == "READINESS_ONLY":
+    elif impl_completeness in ("READINESS_ONLY", "PARTIAL_PARSER"):
         infra_readiness = "READY" if installation in ("INSTALLED", "BUILTIN") else "UNAVAILABLE"
         cap_state = CapabilityState.READINESS_ONLY
-        reason = "Adapter performs readiness/graph-generation probe only; assessment query rules not yet implemented."
+        reason = (
+            "Adapter performs readiness/probe only without structured finding parser; "
+            "cannot be classified OPERATIONAL (READINESS_ONLY)."
+        )
     elif cred_readiness == "CREDENTIALS_REQUIRED":
         infra_readiness = "BLOCKED" if (allow_network and not egress_ready) else "READY"
         cap_state = CapabilityState.CREDENTIALS_REQUIRED
@@ -550,9 +554,86 @@ def evaluate_entry_status(
         "capability_state": cap_state.value,
         "dimensions": dimensions.to_dict(),
         "verification_coverage": verification_coverage,
+        "verification_record": ver_record.to_dict() if ver_record is not None else None,
         "limitations": limitations,
         "status": legacy_status,
         "reason": reason,
+    }
+
+
+INTENSITY_TIER_POLICY: dict[str, dict[str, str]] = {
+    "QUICK": {
+        "scope": "Fast core SAST, secret detection, and critical manifest checks for rapid PR feedback.",
+        "cost_profile": "Low CPU/memory (<60s target); excludes heavy sidecar containers and deep compliance packs.",
+    },
+    "STANDARD": {
+        "scope": "Balanced static security, IaC, API/DB static analysis, and core supply-chain checks.",
+        "cost_profile": "Moderate CPU/memory; excludes heavy sidecars (CodeQL, Psalm, ScanCode) and deep legal/SBOM policy suites (LicensePolicy, Bomctl, Promptfoo).",
+    },
+    "DEEP": {
+        "scope": "Full multi-language SAST, deep license/SBOM compliance (LicensePolicy, Bomctl, ScanCode), PHP taint (Psalm), AI red-team config (Promptfoo), and all applicable sidecars.",
+        "cost_profile": "High CPU/memory; runs all applicable registered adapters subject to infrastructure, offline-intel, and credential gates.",
+    },
+}
+
+
+def compute_intensity_coverage_summary(
+    intensity: str,
+    executed_tools: list[str] | set[str],
+    catalog: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute honest assessment intensity coverage & omission report (WP-02A MAJOR-01)."""
+    norm_intensity = normalize_intensity(intensity)
+    tier_order = {"QUICK": 1, "STANDARD": 2, "DEEP": 3}
+    selected_rank = tier_order.get(norm_intensity, 2)
+    executed_set = {str(t) for t in executed_tools}
+
+    omitted_by_intensity: list[str] = []
+    applicable_by_tier: list[str] = []
+    blocked_by_infra: list[str] = []
+    creds_required: list[str] = []
+    config_required: list[str] = []
+    readiness_only: list[str] = []
+
+    if catalog is not None:
+        by_id = {str(t["id"]): t for t in catalog.get("tools", [])}
+    else:
+        by_id = {}
+
+    for entry in TOOL_CATALOG:
+        entry_rank = tier_order.get(entry.tier, 2)
+        if entry_rank > selected_rank:
+            omitted_by_intensity.append(entry.id)
+        else:
+            applicable_by_tier.append(entry.id)
+        info = by_id.get(entry.id)
+        if info:
+            cap = str(info.get("capability_state") or "")
+            if cap == "BLOCKED":
+                blocked_by_infra.append(entry.id)
+            elif cap == "CREDENTIALS_REQUIRED":
+                creds_required.append(entry.id)
+            elif cap == "CONFIGURATION_REQUIRED":
+                config_required.append(entry.id)
+            elif cap == "READINESS_ONLY":
+                readiness_only.append(entry.id)
+
+    return {
+        "selected_intensity": norm_intensity,
+        "tier_policy": INTENSITY_TIER_POLICY.get(norm_intensity, INTENSITY_TIER_POLICY["STANDARD"]),
+        "applicable_tools_count": len(applicable_by_tier),
+        "executed_tools": sorted(executed_set),
+        "executed_tools_count": len(executed_set),
+        "omitted_by_intensity": sorted(omitted_by_intensity),
+        "omitted_by_intensity_count": len(omitted_by_intensity),
+        "blocked_by_infrastructure": sorted(blocked_by_infra),
+        "credentials_required": sorted(creds_required),
+        "configuration_required": sorted(config_required),
+        "readiness_only": sorted(readiness_only),
+        "omission_notice": (
+            f"{len(omitted_by_intensity)} tool(s) omitted by '{norm_intensity}' intensity tier; "
+            "omitted controls are NOT verified and must never be interpreted as Pass."
+        ),
     }
 
 

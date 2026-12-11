@@ -90,6 +90,8 @@ class OfflineIntelSnapshot:
     container_mount: str | None = None
     record_count: int | None = None
     reason: str | None = None
+    publisher_authenticated: bool = False
+    integrity_scope: str = "sha256_file_integrity_only_not_publisher_identity"
 
     @property
     def usable(self) -> bool:
@@ -141,6 +143,8 @@ def write_snapshot_manifest(
         "sha256": digest,
         "record_count": int(record_count),
         "built_at": built_at or datetime.now(timezone.utc).isoformat(),
+        "publisher_authenticated": False,
+        "integrity_scope": "sha256_file_integrity_only_not_publisher_identity",
     }
     manifest_path = dataset_dir / "manifest.json"
     manifest_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")

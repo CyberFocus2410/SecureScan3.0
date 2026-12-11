@@ -1,20 +1,20 @@
 {
   "total": 105,
   "counts": {
-    "LIVE": 79,
-    "NOT_VERIFIED": 26,
+    "LIVE": 66,
+    "NOT_VERIFIED": 39,
     "NOT_IMPLEMENTED": 0
   },
   "capability_counts": {
     "REGISTERED": 0,
     "NOT_IMPLEMENTED": 0,
-    "READINESS_ONLY": 1,
+    "READINESS_ONLY": 8,
     "INSTALLED": 0,
     "READY": 0,
-    "OPERATIONAL": 64,
-    "VERIFIED": 15,
+    "OPERATIONAL": 59,
+    "VERIFIED": 7,
     "CREDENTIALS_REQUIRED": 10,
-    "CONFIGURATION_REQUIRED": 2,
+    "CONFIGURATION_REQUIRED": 8,
     "NOT_APPLICABLE": 0,
     "BLOCKED": 13,
     "ERROR": 0
@@ -23,8 +23,8 @@
     "SAST": {
       "total": 12,
       "live": 10,
-      "operational": 7,
-      "verified": 3,
+      "operational": 8,
+      "verified": 2,
       "blocked": 0,
       "credentials_required": 0,
       "configuration_required": 1,
@@ -35,8 +35,8 @@
     "Secrets": {
       "total": 9,
       "live": 8,
-      "operational": 4,
-      "verified": 4,
+      "operational": 7,
+      "verified": 1,
       "blocked": 0,
       "credentials_required": 1,
       "configuration_required": 0,
@@ -46,14 +46,14 @@
     },
     "SCA & SBOM": {
       "total": 13,
-      "live": 11,
-      "operational": 10,
-      "verified": 1,
+      "live": 5,
+      "operational": 5,
+      "verified": 0,
       "blocked": 0,
       "credentials_required": 1,
-      "configuration_required": 1,
+      "configuration_required": 7,
       "readiness_only": 0,
-      "not_verified": 2,
+      "not_verified": 8,
       "not_implemented": 0
     },
     "Supply Chain": {
@@ -70,14 +70,14 @@
     },
     "IaC & Containers": {
       "total": 14,
-      "live": 14,
+      "live": 12,
       "operational": 12,
-      "verified": 2,
+      "verified": 0,
       "blocked": 0,
       "credentials_required": 0,
       "configuration_required": 0,
-      "readiness_only": 0,
-      "not_verified": 0,
+      "readiness_only": 2,
+      "not_verified": 2,
       "not_implemented": 0
     },
     "CI/CD Security": {
@@ -94,45 +94,45 @@
     },
     "Live Web & DAST": {
       "total": 13,
-      "live": 5,
-      "operational": 5,
+      "live": 2,
+      "operational": 2,
       "verified": 0,
       "blocked": 8,
       "credentials_required": 0,
       "configuration_required": 0,
-      "readiness_only": 0,
-      "not_verified": 8,
+      "readiness_only": 3,
+      "not_verified": 11,
       "not_implemented": 0
     },
     "TLS & Crypto": {
       "total": 7,
-      "live": 3,
-      "operational": 3,
+      "live": 2,
+      "operational": 2,
       "verified": 0,
       "blocked": 4,
       "credentials_required": 0,
       "configuration_required": 0,
-      "readiness_only": 0,
-      "not_verified": 4,
+      "readiness_only": 1,
+      "not_verified": 5,
       "not_implemented": 0
     },
     "Cloud, DB & DPDP": {
       "total": 13,
-      "live": 8,
-      "operational": 8,
+      "live": 7,
+      "operational": 7,
       "verified": 0,
       "blocked": 1,
       "credentials_required": 4,
       "configuration_required": 0,
-      "readiness_only": 0,
-      "not_verified": 5,
+      "readiness_only": 1,
+      "not_verified": 6,
       "not_implemented": 0
     },
     "AI & Threat Intel": {
       "total": 10,
       "live": 8,
-      "operational": 6,
-      "verified": 2,
+      "operational": 7,
+      "verified": 1,
       "blocked": 0,
       "credentials_required": 2,
       "configuration_required": 0,
@@ -159,7 +159,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": true,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -167,10 +167,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `semgrep` in Docker sandbox."
@@ -204,6 +205,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "bandit",
+        "tool_version": "1.8.0",
+        "adapter_version": "core-managed",
+        "supported_operation": "python_ast_sast",
+        "fixture_id": "wp02_bench_py_pos_neg",
+        "expected_result": "TP>=1 on shell=True/md5, TN=0 on clean.py",
+        "actual_result": "TP=3 findings, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "docker:securescan-012b-static:local (--network=none)",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#bandit"
+      },
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `bandit` in Docker sandbox."
@@ -237,6 +250,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `gosec` in Docker sandbox."
@@ -270,6 +284,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [
         "Supports interpreted languages (Python, JavaScript/TypeScript) only; compiled repository builds require WP-04 isolated build infrastructure. Requires a verified local CodeQL query pack (CODEQL_QUERY_PACK_PATH)."
       ],
@@ -305,6 +320,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `bearer` in Docker sandbox."
@@ -338,6 +354,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `eslint` in Docker sandbox."
@@ -371,6 +388,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `brakeman` in sidecar `securescan-lang:local`."
@@ -404,6 +422,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [
         "Scans pre-built .jar/.war/.class bytecode artifacts only; never executes mvn/gradle builds."
       ],
@@ -439,6 +458,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "psalm",
+        "tool_version": "7.35.0",
+        "adapter_version": "7.35.0",
+        "supported_operation": "php_taint_sast",
+        "fixture_id": "wp02_bench_php_pos_neg",
+        "expected_result": "TP>=1 TaintedHtml on vuln.php, TN=0 on clean.php",
+        "actual_result": "TP=1 TaintedHtml finding, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "docker:securescan-lang:local (--network=none)",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#psalm"
+      },
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `psalm` in sidecar `securescan-lang:local`."
@@ -472,6 +503,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `cppcheck` in Docker sandbox."
@@ -505,6 +537,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `mobsfscan` in sidecar `securescan-mobile:local`."
@@ -538,11 +571,12 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [
         "joern-parse generates a Code Property Graph binary only; automated CPG vulnerability query rules and finding extraction are not yet implemented (READINESS_ONLY)."
       ],
       "status": "NOT_VERIFIED",
-      "reason": "Adapter performs readiness/graph-generation probe only; assessment query rules not yet implemented."
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 13,
@@ -561,7 +595,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": true,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -569,10 +603,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `gitleaks` in Docker sandbox."
@@ -594,7 +629,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": true,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -602,10 +637,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `trufflehog` in Docker sandbox."
@@ -627,7 +663,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -635,10 +671,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `detect-secrets` in Docker sandbox."
@@ -674,6 +711,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (GITGUARDIAN_API_KEY)"
@@ -707,6 +745,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `whispers` in Docker sandbox."
@@ -740,6 +779,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `kingfisher` in Docker sandbox."
@@ -773,6 +813,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "talisman",
+        "tool_version": "1.37.0",
+        "adapter_version": "1.37.0",
+        "supported_operation": "git_history_secret_detection",
+        "fixture_id": "wp02a_talisman_git_pos_neg",
+        "expected_result": "TP>=1 on committed synthetic private key, TN=0 on clean repo",
+        "actual_result": "TP>=1 secret finding (redacted), TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "docker:securescan-012b-static:local (--network=none)",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#talisman"
+      },
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `talisman` in Docker sandbox."
@@ -806,6 +858,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -839,6 +892,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -872,6 +926,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `osv-scanner` in Docker sandbox."
@@ -893,21 +948,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `trivy` in Docker sandbox."
+      "verification_record": null,
+      "limitations": [
+        "Offline vulnerability CVE scanning requires a verified trivy_db snapshot mounted read-only; fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (trivy_db: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\trivy_db\\manifest.json)"
     },
     {
       "roadmap_number": 24,
@@ -926,7 +984,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -934,10 +992,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `syft` in Docker sandbox."
@@ -959,21 +1018,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `grype` in Docker sandbox."
+      "verification_record": null,
+      "limitations": [
+        "Offline SBOM/dependency CVE scanning requires a verified grype_db snapshot mounted read-only; fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (grype_db: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\grype_db\\manifest.json)"
     },
     {
       "roadmap_number": 26,
@@ -992,21 +1054,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `pip-audit` in Docker sandbox."
+      "verification_record": null,
+      "limitations": [
+        "Offline Python CVE scanning requires a verified local OSV advisory snapshot (osv); fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (osv: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\osv\\manifest.json)"
     },
     {
       "roadmap_number": 27,
@@ -1037,6 +1102,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `npm` in Docker sandbox."
@@ -1070,6 +1136,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `yarn` in Docker sandbox."
@@ -1091,21 +1158,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `cargo-audit` in Docker sandbox."
+      "verification_record": null,
+      "limitations": [
+        "Offline RustSec CVE scanning requires a verified local rustsec advisory snapshot; fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (rustsec: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\rustsec\\manifest.json)"
     },
     {
       "roadmap_number": 30,
@@ -1124,21 +1194,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `govulncheck` in Docker sandbox."
+      "verification_record": null,
+      "limitations": [
+        "Offline Go vulnerability scanning requires a verified local go_vulndb snapshot; fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (go_vulndb: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\go_vulndb\\manifest.json)"
     },
     {
       "roadmap_number": 31,
@@ -1157,21 +1230,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "CONFIGURATION_REQUIRED",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
         "implementation_completeness": "FULL_ASSESSMENT",
-        "infrastructure_readiness": "READY",
+        "infrastructure_readiness": "CONFIGURATION_REQUIRED",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "CONFIGURATION_REQUIRED",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `bundle-audit` in sidecar `securescan-lang:local`."
+      "verification_record": null,
+      "limitations": [
+        "Offline Ruby Gemfile.lock CVE scanning requires a verified local ruby_advisory_db snapshot; fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "MISSING_VULN_DB_SNAPSHOT (ruby_advisory_db: expected C:\\Users\\Vivan\\OneDrive\\Documents\\PROJECTS\\SecureScan\\data\\offline-intel\\ruby_advisory_db\\manifest.json)"
     },
     {
       "roadmap_number": 32,
@@ -1202,6 +1278,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [
         "Requires a verified offline NVD H2 vulnerability database snapshot (dataset: nvd_dc) mounted read-only; fails closed with NOT_VERIFIED when snapshot is missing or corrupt."
       ],
@@ -1239,6 +1316,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (GITHUB_AUTH_TOKEN)"
@@ -1272,6 +1350,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `cosign` in Docker sandbox."
@@ -1305,6 +1384,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `guarddog` in Docker sandbox."
@@ -1340,6 +1420,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (SOCKET_CLI_API_TOKEN)"
@@ -1373,6 +1454,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "scancode",
+        "tool_version": "32.3.0",
+        "adapter_version": "32.3.0",
+        "supported_operation": "license_copyright_detection",
+        "fixture_id": "wp02_bench_lic_pos_neg",
+        "expected_result": "TP>=1 on AGPL-3.0, TN=0 on MIT",
+        "actual_result": "TP=1 AGPL-3.0 finding, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "docker:securescan-sast-heavy:local (--network=none)",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#scancode"
+      },
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `scancode` in sidecar `securescan-sast-heavy:local`."
@@ -1406,6 +1499,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "license-checker",
+        "tool_version": "5.0.0",
+        "adapter_version": "5.0.0",
+        "supported_operation": "license_inventory_spdx_policy",
+        "fixture_id": "wp02_bench_lic_pos_neg",
+        "expected_result": "TP>=1 on AGPL-3.0, TN=0 on MIT+LICENSE",
+        "actual_result": "TP=1 finding, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "builtin_python",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#license-checker"
+      },
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -1439,6 +1544,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Post-scan enrichment pipeline operational."
@@ -1472,6 +1578,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "bomctl",
+        "tool_version": "0.4.3",
+        "adapter_version": "0.4.3",
+        "supported_operation": "sbom_schema_purl_validation",
+        "fixture_id": "wp02_bench_sbom_pos_neg",
+        "expected_result": "TP>=1 on missing purl, TN=0 on valid CycloneDX",
+        "actual_result": "TP=1 finding, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "builtin_python",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#bomctl"
+      },
       "limitations": [
         "Performs CycloneDX/SPDX SBOM schema, component PURL, and metadata validation only; does NOT perform CVE vulnerability detection."
       ],
@@ -1507,6 +1625,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -1528,7 +1647,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -1536,10 +1655,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `hadolint` in Docker sandbox."
@@ -1561,7 +1681,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -1569,10 +1689,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `checkov` in Docker sandbox."
@@ -1606,6 +1727,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `kubescape` in Docker sandbox."
@@ -1639,6 +1761,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `kube-linter` in Docker sandbox."
@@ -1672,6 +1795,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `conftest` in Docker sandbox."
@@ -1705,6 +1829,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `tfsec` in Docker sandbox."
@@ -1738,6 +1863,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `terrascan` in Docker sandbox."
@@ -1771,6 +1897,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `kics` in sidecar `securescan-iac-heavy:local`."
@@ -1804,6 +1931,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `dockle` in sidecar `securescan-image:local`."
@@ -1825,21 +1953,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
-        "implementation_completeness": "PARTIAL_PARSER",
+        "implementation_completeness": "READINESS_ONLY",
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `dive` in sidecar `securescan-image:local`."
+      "verification_record": null,
+      "limitations": [
+        "Dive JSON layer-efficiency parser is not yet implemented; classified READINESS_ONLY so empty results are never reported as Pass."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 52,
@@ -1870,6 +2001,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `polaris` in Docker sandbox."
@@ -1903,6 +2035,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `pluto` in Docker sandbox."
@@ -1936,6 +2069,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `kyverno` in sidecar `securescan-iac-heavy:local`."
@@ -1957,21 +2091,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
-        "implementation_completeness": "PARTIAL_PARSER",
+        "implementation_completeness": "READINESS_ONLY",
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `falcoctl` in sidecar `securescan-iac-heavy:local`."
+      "verification_record": null,
+      "limitations": [
+        "falcoctl currently performs readiness verification only; structured rule-lint finding parsing is pending (READINESS_ONLY)."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 56,
@@ -2002,6 +2139,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `zizmor` in Docker sandbox."
@@ -2035,6 +2173,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `actionlint` in Docker sandbox."
@@ -2068,6 +2207,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -2101,6 +2241,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `pinact` in Docker sandbox."
@@ -2134,6 +2275,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `checkmake` in Docker sandbox."
@@ -2167,6 +2309,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -2202,6 +2345,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (GITHUB_AUTH_TOKEN)"
@@ -2235,6 +2379,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `httpx` in Docker sandbox."
@@ -2268,6 +2413,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `nuclei` in Docker sandbox."
@@ -2301,6 +2447,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2334,6 +2481,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2367,6 +2515,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2400,6 +2549,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2433,6 +2583,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2466,6 +2617,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2499,6 +2651,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2520,7 +2673,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "BUILTIN",
@@ -2528,13 +2681,14 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "TARGET_DEPENDENT",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
-      "status": "LIVE",
-      "reason": "SSRF-guarded in-sandbox verifier operational."
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 73,
@@ -2553,7 +2707,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "BUILTIN",
@@ -2561,13 +2715,14 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "TARGET_DEPENDENT",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
-      "status": "LIVE",
-      "reason": "SSRF-guarded in-sandbox verifier operational."
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 74,
@@ -2598,6 +2753,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2619,7 +2775,7 @@
       "required_env": [],
       "requires_verified_target": true,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "BUILTIN",
@@ -2627,13 +2783,14 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "REQUIRES_VERIFIED_TARGET",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
-      "status": "LIVE",
-      "reason": "SSRF-guarded in-sandbox verifier operational."
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 76,
@@ -2664,6 +2821,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2697,6 +2855,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2730,6 +2889,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2763,6 +2923,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -2796,6 +2957,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -2829,6 +2991,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -2850,7 +3013,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "BUILTIN",
@@ -2858,13 +3021,14 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "TARGET_DEPENDENT",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
-      "status": "LIVE",
-      "reason": "SSRF-guarded in-sandbox verifier operational."
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 83,
@@ -2895,6 +3059,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `sqlfluff` in Docker sandbox."
@@ -2931,6 +3096,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)"
@@ -2967,6 +3133,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)"
@@ -3002,6 +3169,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [
         "Requires STEAMPIPE_CLOUD_TOKEN and a verified internal egress proxy; executes read-only compliance benchmark queries only."
       ],
@@ -3039,6 +3207,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [
         "Requires CARTOGRAPHY_NEO4J_URI and a verified internal egress proxy; performs read-only asset graph synchronization and attack-path extraction."
       ],
@@ -3074,6 +3243,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `cinc-auditor` in sidecar `securescan-lang:local`."
@@ -3107,6 +3277,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `presidio-cli` in sidecar `securescan-ai:local`."
@@ -3140,6 +3311,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "NETWORK_POLICY_BLOCKED (verified internal egress proxy required for network-dependent scanner)"
@@ -3173,6 +3345,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -3206,6 +3379,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -3239,6 +3413,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -3260,21 +3435,24 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "OPERATIONAL",
+      "capability_state": "READINESS_ONLY",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
-        "implementation_completeness": "PARTIAL_PARSER",
+        "implementation_completeness": "READINESS_ONLY",
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "OPERATIONAL",
+        "execution_status": "READINESS_ONLY",
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
-      "limitations": [],
-      "status": "LIVE",
-      "reason": "Operational binary `osqueryi` in sidecar `securescan-image:local`."
+      "verification_record": null,
+      "limitations": [
+        "Osquery structured posture finding parser is not yet implemented; classified READINESS_ONLY."
+      ],
+      "status": "NOT_VERIFIED",
+      "reason": "Adapter performs readiness/probe only without structured finding parser; cannot be classified OPERATIONAL (READINESS_ONLY)."
     },
     {
       "roadmap_number": 95,
@@ -3305,6 +3483,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `lynis` in sidecar `securescan-image:local`."
@@ -3340,6 +3519,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [
         "Requires GARAK_TARGET_ENDPOINT (SSRF-validated) and verified internal egress proxy; runs bounded single-generation prompt-injection probes only."
       ],
@@ -3375,6 +3555,18 @@
         "verification_coverage": "VERIFIED"
       },
       "verification_coverage": "VERIFIED",
+      "verification_record": {
+        "tool_id": "promptfoo",
+        "tool_version": "0.103.0",
+        "adapter_version": "0.103.0",
+        "supported_operation": "llm_eval_config_audit",
+        "fixture_id": "wp02_bench_pf_pos_neg",
+        "expected_result": "TP>=1 on exec provider/missing assert, TN=0 on safe config",
+        "actual_result": "TP=2 findings, TN=0 findings",
+        "verified_at": "2026-12-11T14:00:00Z",
+        "execution_environment": "builtin_python",
+        "evidence_ref": "docs/WP02A_BENCHMARK_RESULTS.md#promptfoo"
+      },
       "limitations": [
         "Performs deterministic offline evaluation of promptfooconfig.yaml safety assertions, unsafe providers, and prompt-injection surfaces; live external LLM provider red-teaming remains blocked unless verified egress and provider credentials are configured."
       ],
@@ -3412,6 +3604,7 @@
         "verification_coverage": "FIXTURE_VERIFIED"
       },
       "verification_coverage": "FIXTURE_VERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "NOT_VERIFIED",
       "reason": "CREDENTIALS_NOT_CONFIGURED (PYRIT_TARGET_ENDPOINT)"
@@ -3445,6 +3638,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -3478,6 +3672,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `modelscan` in sidecar `securescan-ai:local`."
@@ -3511,6 +3706,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `picklescan` in Docker sandbox."
@@ -3544,6 +3740,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Built-in deterministic analyzer operational."
@@ -3565,7 +3762,7 @@
       "required_env": [],
       "requires_verified_target": false,
       "managed_by_core": false,
-      "capability_state": "VERIFIED",
+      "capability_state": "OPERATIONAL",
       "dimensions": {
         "registration": "REGISTERED",
         "installation": "INSTALLED",
@@ -3573,10 +3770,11 @@
         "infrastructure_readiness": "READY",
         "credential_readiness": "NOT_REQUIRED",
         "target_applicability": "APPLICABLE",
-        "execution_status": "VERIFIED",
-        "verification_coverage": "VERIFIED"
+        "execution_status": "OPERATIONAL",
+        "verification_coverage": "UNVERIFIED"
       },
-      "verification_coverage": "VERIFIED",
+      "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Operational binary `ruff` in Docker sandbox."
@@ -3610,6 +3808,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Post-scan enrichment pipeline operational."
@@ -3643,6 +3842,7 @@
         "verification_coverage": "UNVERIFIED"
       },
       "verification_coverage": "UNVERIFIED",
+      "verification_record": null,
       "limitations": [],
       "status": "LIVE",
       "reason": "Post-scan enrichment pipeline operational."

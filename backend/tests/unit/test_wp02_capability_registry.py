@@ -240,7 +240,10 @@ def test_offline_intel_lifecycle_integrity_staleness_and_dependency_check_gate(t
     intel_root = tmp_path / "intel"
     monkeypatch.setenv("SECURESCAN_OFFLINE_INTEL_DIR", str(intel_root))
 
-    # 1. Missing snapshot -> DependencyCheck fails closed
+    # 1. Missing snapshot (with installed binary) -> DependencyCheck fails closed
+    monkeypatch.setattr("app.scanners.extended_tools.is_docker_sandbox_active", lambda: True)
+    monkeypatch.setattr("app.scanners.extended_tools.image_available", lambda img: True)
+    monkeypatch.setattr("app.scanners.extended_tools.sandbox_tool_available", lambda b, image=None: True)
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "pom.xml").write_text("<project></project>", encoding="utf-8")

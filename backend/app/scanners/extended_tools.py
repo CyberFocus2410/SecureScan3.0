@@ -292,31 +292,6 @@ class _CliScannerBase(BaseScannerAdapter):
                 )
             )
 
-        # Gate 3b: offline vulnerability intelligence snapshot verification (when required)
-        effective_docker_opts = dict(self.docker_opts or {})
-        if self.require_offline_intel and self.offline_intel_dataset:
-            snapshot = inspect_snapshot(self.offline_intel_dataset)
-            evidence_meta["offline_intel_snapshot"] = snapshot.to_evidence_metadata()
-            if not snapshot.usable:
-                err_code = "INVALID_VULN_DB_SNAPSHOT" if snapshot.status == "CORRUPT" else "MISSING_VULN_DB_SNAPSHOT"
-                return self._finalize_result(
-                    ScannerExecutionResult(
-                        scanner=ScannerName.CUSTOM,
-                        version=self.VERSION,
-                        status="NOT_VERIFIED",
-                        duration_ms=int((time.time() - start) * 1000),
-                        error_code=err_code,
-                        error_message=snapshot.reason or f"Offline intelligence snapshot '{self.offline_intel_dataset}' unavailable.",
-                        source_tool=self.tool_name,
-                        fallback=False,
-                    ),
-                    evidence_metadata=evidence_meta,
-                )
-            context["offline_intel_snapshot"] = snapshot
-            ro_mount = build_readonly_mount_spec(snapshot)
-            if ro_mount and "cache_volume" not in effective_docker_opts:
-                effective_docker_opts["cache_volume"] = ro_mount
-
         # Gate 4: image and CLI binary availability
         docker_active = is_docker_sandbox_active()
         if self.image:
@@ -343,6 +318,34 @@ class _CliScannerBase(BaseScannerAdapter):
                 ),
                 evidence_metadata=evidence_meta,
             )
+
+        # Gate 4b: offline vulnerability intelligence snapshot verification (when required)
+        effective_docker_opts = dict(self.docker_opts or {})
+        extra_opts = context.get("_extra_docker_opts")
+        if isinstance(extra_opts, dict):
+            effective_docker_opts.update(extra_opts)
+        if self.require_offline_intel and self.offline_intel_dataset:
+            snapshot = inspect_snapshot(self.offline_intel_dataset)
+            evidence_meta["offline_intel_snapshot"] = snapshot.to_evidence_metadata()
+            if not snapshot.usable:
+                err_code = "INVALID_VULN_DB_SNAPSHOT" if snapshot.status == "CORRUPT" else "MISSING_VULN_DB_SNAPSHOT"
+                return self._finalize_result(
+                    ScannerExecutionResult(
+                        scanner=ScannerName.CUSTOM,
+                        version=self.VERSION,
+                        status="NOT_VERIFIED",
+                        duration_ms=int((time.time() - start) * 1000),
+                        error_code=err_code,
+                        error_message=snapshot.reason or f"Offline intelligence snapshot '{self.offline_intel_dataset}' unavailable.",
+                        source_tool=self.tool_name,
+                        fallback=False,
+                    ),
+                    evidence_metadata=evidence_meta,
+                )
+            context["offline_intel_snapshot"] = snapshot
+            ro_mount = build_readonly_mount_spec(snapshot)
+            if ro_mount and "cache_volume" not in effective_docker_opts:
+                effective_docker_opts["cache_volume"] = ro_mount
 
         # SSRF guard for any live target URL passed to network-capable adapters
         target_url = str(context.get("target_url") or "").strip()
@@ -723,6 +726,12 @@ class TrivyAdapter(_CliScannerBase):
     rules_version = "trivy-fs-v1"
     allow_network = False
     timeout_seconds = 180
+    offline_intel_dataset = "trivy_db"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline vulnerability CVE scanning requires a verified trivy_db snapshot mounted read-only; "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         target = "/repo" if in_docker else str(worktree_dir)
@@ -844,6 +853,12 @@ class GrypeAdapter(_CliScannerBase):
     allow_network = False
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
+    offline_intel_dataset = "grype_db"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline SBOM/dependency CVE scanning requires a verified grype_db snapshot mounted read-only; "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
         target = "dir:/repo" if in_docker else f"dir:{worktree_dir}"
@@ -1255,6 +1270,12 @@ class PipAuditAdapter(_CliScannerBase):
     supported_languages = ["Python"]
     allow_network = False
     timeout_seconds = 120
+    offline_intel_dataset = "osv"
+    require_offline_intel = True
+    known_limitations = (
+        "Offline Python CVE scanning requires a verified local OSV advisory snapshot (osv); "
+        "fails closed with NOT_VERIFIED (MISSING_VULN_DB_SNAPSHOT) when absent.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         reqs = [
