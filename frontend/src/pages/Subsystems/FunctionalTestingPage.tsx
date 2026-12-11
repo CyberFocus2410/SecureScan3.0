@@ -2,7 +2,8 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspace } from '../../auth/WorkspaceContext';
 import { fetchPlatformAtlas, fetchPlatformEngines } from '../../services/platformApi';
-import { fetchWorkspaceApplications } from '../../services/workspaceApi';
+import { fetchWorkspaceApplications, fetchWorkspaceEngineering } from '../../services/workspaceApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 import {
   EmptyState,
   LoadingState,
@@ -16,16 +17,21 @@ import {
 } from '../../components/ui/Primitives';
 
 export const FunctionalTestingPage: React.FC = () => {
-  const { activeOrgId, activeProjectId, provisionPersonalWorkspace, provisioning } = useWorkspace();
+  const { activeUserId, activeOrgId, activeProjectId, selectedAuditId, provisionPersonalWorkspace, provisioning } = useWorkspace();
 
   const appsQ = useQuery({
-    queryKey: ['tenant', activeOrgId, activeProjectId, 'applications'],
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'applications'),
     queryFn: ({ signal }) => fetchWorkspaceApplications(activeOrgId!, activeProjectId!, signal),
     enabled: Boolean(activeOrgId && activeProjectId),
   });
   const atlasQ = useQuery({
-    queryKey: ['tenant', activeOrgId, activeProjectId, 'atlas'],
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'atlas'),
     queryFn: ({ signal }) => fetchPlatformAtlas(activeOrgId!, activeProjectId!, signal),
+    enabled: Boolean(activeOrgId && activeProjectId),
+  });
+  const engQ = useQuery({
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'engineering', selectedAuditId),
+    queryFn: ({ signal }) => fetchWorkspaceEngineering(activeOrgId!, activeProjectId!, { auditId: selectedAuditId, signal }),
     enabled: Boolean(activeOrgId && activeProjectId),
   });
   const enginesQ = useQuery({
@@ -53,24 +59,68 @@ export const FunctionalTestingPage: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
       <PageHeader
-        title="Functional Testing & Build Assurance"
-        subtitle="Detected repository test artifacts and honest capability posture for E03–E05."
-        badge="E03–E05 · WP-04 Deferred"
+        title="Build, Runtime & Functional Assurance"
+        subtitle="WP-04 E03–E05 engineering capabilities, 10-language support matrix, stage outcomes, and observed test artifacts."
+        badge="E02–E05 · WP-04"
       />
 
       <RestrictedCapabilityBanner
-        title="Untrusted Customer Build & Test Execution Restricted (WP-04)"
-        description="Executing customer build scripts (npm install, mvn, pip install) and untrusted test suites (pytest, Vitest, Playwright) is intentionally disabled in WP-03 to prevent host/worker compromise. Isolated build microVM execution will be implemented in WP-04."
+        title="Dedicated Application Isolation Required for Live E03–E05 Execution"
+        description={
+          engQ.data?.notice ||
+          'E02 Code Quality operates offline in WP-01 Docker isolation. E03 (Build), E04 (Runtime), and E05 (Functional Testing) remain IMPLEMENTED_RESTRICTED until a dedicated microVM runtime (Firecracker/gVisor/Kata) and verified offline dependency cache are provisioned.'
+        }
       />
 
-      {(appsQ.isLoading || enginesQ.isLoading) && <LoadingState message="Loading engine states and test artifacts..." />}
+      {(appsQ.isLoading || enginesQ.isLoading || engQ.isLoading) && <LoadingState message="Loading WP-04 engineering capabilities and stage results..." />}
 
       <MetricGrid>
         <MetricCard label="Repositories in Scope" value={appsQ.data?.repositories.length ?? 0} />
         <MetricCard label="Detected Test Artifacts" value={testNodes.length} hint="Static Atlas observations" />
-        <MetricCard label="E03–E05 Active Engines" value={0} tone="warning" hint="Deferred to WP-04 microVMs" />
-        <MetricCard label="Executed Customer Tests" value={0} hint="Blocked by execution policy" />
+        <MetricCard
+          label="E02 Code Quality"
+          value={String((engQ.data?.capabilities?.code_quality as Record<string, unknown> | undefined)?.disposition ?? 'OPERATIONAL_VERIFIED').replace(/_/g, ' ')}
+          tone="success"
+          hint="WP-01 offline Docker sandbox"
+        />
+        <MetricCard
+          label="E03–E05 App Execution"
+          value={String((engQ.data?.capabilities?.app_build as Record<string, unknown> | undefined)?.disposition ?? 'IMPLEMENTED_RESTRICTED').replace(/_/g, ' ')}
+          tone="warning"
+          hint="MicroVM runtime required"
+        />
       </MetricGrid>
+
+      {engQ.data?.language_support_matrix && engQ.data.language_support_matrix.length > 0 && (
+        <SectionCard title="10-Language Engineering Capability Matrix" subtitle="Authoritative per-language discovery, quality, build, runtime, and functional test support.">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3">Language</th>
+                  <th className="py-2 px-2">Discovery</th>
+                  <th className="py-2 px-2">E02 Quality</th>
+                  <th className="py-2 px-2">E03 Build</th>
+                  <th className="py-2 px-2">E04 Runtime</th>
+                  <th className="py-2 pl-2">E05 Functional</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {engQ.data.language_support_matrix.map((row) => (
+                  <tr key={String(row.language)}>
+                    <td className="py-2 pr-3 font-semibold">{String(row.language)}</td>
+                    <td className="py-2 px-2"><StatusBadge status={String(row.discovery)} /></td>
+                    <td className="py-2 px-2"><StatusBadge status={String(row.code_quality_e02)} /></td>
+                    <td className="py-2 px-2"><StatusBadge status={String(row.build_e03)} /></td>
+                    <td className="py-2 px-2"><StatusBadge status={String(row.runtime_e04)} /></td>
+                    <td className="py-2 pl-2"><StatusBadge status={String(row.functional_e05)} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      )}
 
       <SectionCard title="E03–E05 Engine Capability Restrictions">
         <div className="grid sm:grid-cols-3 gap-3">

@@ -4,6 +4,7 @@ import type {
   WorkspaceApplicationsResponse,
   WorkspaceAssessmentsResponse,
   WorkspaceDependenciesResponse,
+  WorkspaceEngineeringResponse,
   WorkspaceFindingsResponse,
   WorkspaceIntegrationsResponse,
   WorkspacePerformanceResponse,
@@ -14,6 +15,7 @@ export type {
   WorkspaceApplicationsResponse,
   WorkspaceAssessmentsResponse,
   WorkspaceDependenciesResponse,
+  WorkspaceEngineeringResponse,
   WorkspaceFindingsResponse,
   WorkspaceIntegrationsResponse,
   WorkspacePerformanceResponse,
@@ -104,4 +106,16 @@ export function fetchWorkspaceIntegrations(
 ): Promise<WorkspaceIntegrationsResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
   return secureRequest<WorkspaceIntegrationsResponse>(`/platform/workspace/integrations?${qs.toString()}`, { signal });
+}
+
+export function fetchWorkspaceEngineering(
+  organizationId: string,
+  projectId: string,
+  opts?: { auditId?: string | null; signal?: AbortSignal },
+): Promise<WorkspaceEngineeringResponse> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  if (opts?.auditId) qs.set('audit_id', opts.auditId);
+  return secureRequest<WorkspaceEngineeringResponse>(`/platform/workspace/engineering?${qs.toString()}`, {
+    signal: opts?.signal,
+  });
 }

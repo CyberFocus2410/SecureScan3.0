@@ -588,6 +588,39 @@ def execute_scan_pipeline(
         }
         db.commit()
 
+        # WP-04 Engineering Assurance stages (Discovery -> E02 -> E03 -> E04 -> E05)
+        # Runs independently so engineering failures never abort cybersecurity scanning.
+        if worktree_dir and Path(worktree_dir).is_dir():
+            try:
+                from app.engineering.orchestrator import (
+                    persist_engineering_evidence_and_atlas,
+                    run_engineering_pipeline,
+                )
+
+                eng_summary = run_engineering_pipeline(
+                    Path(worktree_dir),
+                    assessment_id=audit_id,
+                    organization_id=audit.organization_id,
+                    project_id=audit.project_id,
+                    source_revision=audit.commit_sha or "HEAD",
+                    intensity=scan_intensity,
+                )
+                persist_engineering_evidence_and_atlas(
+                    db,
+                    assessment_id=audit_id,
+                    organization_id=audit.organization_id,
+                    project_id=audit.project_id,
+                    summary=eng_summary,
+                    lease_valid=True,
+                )
+                audit.coverage_json = {
+                    **(audit.coverage_json or {}),
+                    "engineering": eng_summary.model_dump(),
+                }
+                db.commit()
+            except Exception as eng_exc:
+                logger.warning(f"[Audit {audit_id}] WP-04 engineering pipeline warning: {eng_exc}")
+
         log_audit_event(
             db,
             audit_id=audit_id,

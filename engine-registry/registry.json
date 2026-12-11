@@ -12,29 +12,29 @@
       "name": "Code Quality",
       "state": "unavailable",
       "category": "static",
-      "adapters": [],
-      "limitations": ["Library-level prototype only; not wired as a live audit pipeline stage."]
+      "adapters": ["e02_code_quality", "ruff_isolated", "python_ast_quality", "node_syntax_check", "ts_config_quality"],
+      "limitations": ["WP-04 operational offline quality analysis for Python and JS/TS via WP-01 Docker isolation; default registry state remains unavailable until explicitly activated."]
     },
     "E03": {
       "name": "Build Intelligence",
       "state": "unavailable",
       "category": "static",
-      "adapters": [],
-      "limitations": ["Intentionally disabled pending WP-04 isolated build microVM boundary."]
+      "adapters": ["e03_build_intelligence"],
+      "limitations": ["WP-04 IMPLEMENTED_RESTRICTED: static manifest/lockfile validation and typed build orchestration implemented; arbitrary build execution requires dedicated microVM runtime (Firecracker/gVisor/Kata) and verified offline dependency cache."]
     },
     "E04": {
       "name": "Runtime Intelligence",
       "state": "unavailable",
       "category": "runtime",
-      "adapters": [],
-      "limitations": ["Target application startup/tracing runner not deployed."]
+      "adapters": ["e04_runtime_intelligence", "runtime_log_analyzer"],
+      "limitations": ["WP-04 IMPLEMENTED_RESTRICTED: controlled startup/health/log-redaction contract implemented; arbitrary application execution requires dedicated microVM runtime."]
     },
     "E05": {
       "name": "Functional Testing",
       "state": "unavailable",
       "category": "runtime",
-      "adapters": [],
-      "limitations": ["Intentionally disabled to avoid executing untrusted repository test suites."]
+      "adapters": ["e05_functional_testing", "pytest", "vitest", "playwright"],
+      "limitations": ["WP-04 IMPLEMENTED_RESTRICTED: static test discovery and JUnit XML structured parsing implemented; arbitrary customer test execution requires dedicated microVM runtime."]
     },
     "E06": {
       "name": "Static Security",

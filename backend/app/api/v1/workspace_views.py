@@ -1041,3 +1041,61 @@ def get_workspace_integrations(
         capabilities=execution_capabilities(),
         integrations=items,
     )
+
+
+class WorkspaceEngineeringResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str
+    project_id: str
+    capabilities: dict[str, dict[str, Any]]
+    language_support_matrix: list[dict[str, Any]]
+    latest_assessment_id: Optional[str] = None
+    latest_engineering: Optional[dict[str, Any]] = None
+    security_pass_implied: bool = False
+    notice: str
+
+
+@router.get("/engineering", response_model=WorkspaceEngineeringResponse)
+def get_workspace_engineering(
+    organization_id: str = Query(...),
+    project_id: str = Query(...),
+    audit_id: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> WorkspaceEngineeringResponse:
+    """Return WP-04 Engineering Assurance capabilities (E02-E05), 10-language support matrix,
+    and latest persisted engineering assessment summary for the authorized project."""
+    _require_project_read(principal, db, organization_id, project_id)
+    from app.engineering.discovery import LANGUAGE_SUPPORT_MATRIX
+    from app.execution.app_isolation import engineering_capabilities
+
+    aq = db.query(AuditModel).filter(
+        AuditModel.organization_id == organization_id,
+        AuditModel.project_id == project_id,
+    )
+    if audit_id:
+        aq = aq.filter(AuditModel.id == audit_id)
+    latest_audit = aq.order_by(desc(AuditModel.created_at)).first()
+    latest_eng = None
+    latest_id = None
+    if latest_audit is not None:
+        latest_id = latest_audit.id
+        cov = latest_audit.coverage_json or {}
+        if isinstance(cov.get("engineering"), dict):
+            latest_eng = cov["engineering"]
+
+    return WorkspaceEngineeringResponse(
+        organization_id=organization_id,
+        project_id=project_id,
+        capabilities=engineering_capabilities(),
+        language_support_matrix=LANGUAGE_SUPPORT_MATRIX,
+        latest_assessment_id=latest_id,
+        latest_engineering=latest_eng,
+        security_pass_implied=False,
+        notice=(
+            "E02 Code Quality operates offline in WP-01 Docker isolation. "
+            "E03-E05 arbitrary application execution remains fail-closed (IMPLEMENTED_RESTRICTED) "
+            "until a dedicated microVM runtime (Firecracker/gVisor/Kata) and verified offline dependency cache are provisioned. "
+            "Build or test success never implies a cybersecurity Pass."
+        ),
+    )

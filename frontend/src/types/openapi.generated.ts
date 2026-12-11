@@ -237,6 +237,9 @@ export interface OpenApiPaths {
   '/api/v1/platform/workspace/dependencies': {
     GET: true;
   };
+  '/api/v1/platform/workspace/engineering': {
+    GET: true;
+  };
   '/api/v1/platform/workspace/findings': {
     GET: true;
   };
@@ -1137,6 +1140,17 @@ export interface WorkspaceDependenciesResponse {
   project_id: string;
   total_components: number;
   vulnerability_findings_count: number;
+}
+
+export interface WorkspaceEngineeringResponse {
+  capabilities: Record<string, unknown>;
+  language_support_matrix: Array<Record<string, unknown>>;
+  latest_assessment_id?: string | null;
+  latest_engineering?: Record<string, unknown> | null;
+  notice: string;
+  organization_id: string;
+  project_id: string;
+  security_pass_implied?: boolean;
 }
 
 export interface WorkspaceFindingItem {

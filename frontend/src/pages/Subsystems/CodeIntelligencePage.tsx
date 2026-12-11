@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { useWorkspace } from '../../auth/WorkspaceContext';
 import { fetchPlatformAtlas } from '../../services/platformApi';
-import { fetchWorkspaceApplications, fetchWorkspaceFindings } from '../../services/workspaceApi';
+import { fetchWorkspaceApplications, fetchWorkspaceEngineering, fetchWorkspaceFindings } from '../../services/workspaceApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 import {
   EmptyState,
   ErrorState,
@@ -20,24 +21,29 @@ import {
 } from '../../components/ui/Primitives';
 
 export const CodeIntelligencePage: React.FC = () => {
-  const { activeOrgId, activeProjectId, selectedAuditId, provisionPersonalWorkspace, provisioning } = useWorkspace();
+  const { activeUserId, activeOrgId, activeProjectId, selectedAuditId, provisionPersonalWorkspace, provisioning } = useWorkspace();
 
   const appsQ = useQuery({
-    queryKey: ['tenant', activeOrgId, activeProjectId, 'applications'],
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'applications'),
     queryFn: ({ signal }) => fetchWorkspaceApplications(activeOrgId!, activeProjectId!, signal),
     enabled: Boolean(activeOrgId && activeProjectId),
   });
   const atlasQ = useQuery({
-    queryKey: ['tenant', activeOrgId, activeProjectId, 'atlas'],
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'atlas'),
     queryFn: ({ signal }) => fetchPlatformAtlas(activeOrgId!, activeProjectId!, signal),
     enabled: Boolean(activeOrgId && activeProjectId),
   });
+  const engQ = useQuery({
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'engineering', selectedAuditId),
+    queryFn: ({ signal }) => fetchWorkspaceEngineering(activeOrgId!, activeProjectId!, { auditId: selectedAuditId, signal }),
+    enabled: Boolean(activeOrgId && activeProjectId),
+  });
   const findingsQ = useQuery({
-    queryKey: ['tenant', activeOrgId, activeProjectId, 'code-findings', selectedAuditId],
+    queryKey: tenantQueryKey(activeUserId, activeOrgId, activeProjectId, 'code-findings', selectedAuditId),
     queryFn: ({ signal }) =>
       fetchWorkspaceFindings(activeOrgId!, activeProjectId!, {
         auditId: selectedAuditId,
-        category: 'sast,injection,crypto,auth',
+        category: 'sast,injection,crypto,auth,syntax,complexity,maintainability,unreachable_code,duplication,unused_code,code_quality,configuration',
         limit: 100,
         signal,
       }),
@@ -61,15 +67,18 @@ export const CodeIntelligencePage: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
       <PageHeader
-        title="Code Intelligence & Static Analysis"
-        subtitle="Detected languages, frameworks, Atlas source components, and security-oriented SAST findings."
-        badge="E01 · E06"
+        title="Code Intelligence & Quality Assurance"
+        subtitle="Static discovery (E01), offline code quality/complexity (E02), and SAST security findings (E06)."
+        badge="E01 · E02 · E06"
       />
 
       <RestrictedCapabilityBanner
         tone="info"
-        title="Security SAST Active vs. Future E02–E04 Engines"
-        description="Displays persisted security-oriented static analysis (E06) and Atlas AST indexing (E01). Maintainability/typing (E02), isolated builds (E03), and runtime profiling (E04) remain deferred to WP-04. Source excerpts are rendered strictly as untrusted plain text."
+        title="E02 Offline Code Quality Active · Distinct From Security Vulnerabilities"
+        description={
+          engQ.data?.notice ||
+          'Displays E01 static discovery, E02 offline quality/complexity/syntax diagnostics (Ruff --isolated + Python AST + Node syntax), and E06 SAST findings. Code quality diagnostics are separated from security vulnerabilities.'
+        }
       />
 
       {(appsQ.isLoading || findingsQ.isLoading) && <LoadingState message="Loading code intelligence records..." />}
