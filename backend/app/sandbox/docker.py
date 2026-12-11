@@ -79,16 +79,20 @@ class DockerSandbox(SandboxEngine):
         memory = overrides.get("memory", "512m")
         cpus = overrides.get("cpus", 1.0)
         pids = overrides.get("pids", 64)
-        network = overrides.get("network", "none")
+        network = str(overrides.get("network", "none") or "none").strip().lower()
+        if network not in ("none", "bridge"):
+            raise ValueError(f"Prohibited sandbox container network mode '{network}'.")
         tmpfs_size = str(overrides.get("tmpfs_size", "100m"))
         tmpfs_exec = bool(overrides.get("tmpfs_exec", False))
         tmpfs_mode = "exec" if tmpfs_exec else "noexec"
+        job_id = str(overrides.get("job_id") or "").strip()
 
         worktree_abs = str(worktree_dir.resolve())
         cmd = [
             self._binary or "docker",
             "run", "--rm",
             "--read-only",
+            "--label", "securescan.managed=true",
             f"--network={network}",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
@@ -100,7 +104,10 @@ class DockerSandbox(SandboxEngine):
             f"--memory={memory}",
             f"--cpus={cpus}",
             f"--pids-limit={pids}",
+            "--ulimit", "nofile=1024:1024",
         ]
+        if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", job_id):
+            cmd.extend(["--label", f"securescan.job_id={job_id}"])
         shm_size = overrides.get("shm_size")
         if shm_size:
             cmd.append(f"--shm-size={shm_size}")
@@ -149,6 +156,32 @@ class DockerSandbox(SandboxEngine):
             return True
         except Exception:
             return False
+
+    def list_managed_containers(self) -> list[str]:
+        """List container IDs/names started by SecureScan (`securescan.managed=true`)."""
+        if not self._binary:
+            return []
+        try:
+            proc = subprocess.run(
+                [self._binary, "ps", "-a", "--filter", "label=securescan.managed=true", "--format", "{{.Names}}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode != 0:
+                return []
+            return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        except Exception:
+            return []
+
+    def cleanup_orphaned_containers(self) -> list[str]:
+        """Force-remove any stale SecureScan-managed containers left by prior worker crashes."""
+        removed: list[str] = []
+        for cname in self.list_managed_containers():
+            if self.cleanup_container(cname):
+                removed.append(cname)
+        return removed
 
     def execute(
         self,

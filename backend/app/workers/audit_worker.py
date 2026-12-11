@@ -1,7 +1,11 @@
 """Background audit worker and pipeline state machine orchestrator."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import inspect
+import json
 import logging
 import os
+import subprocess
 from uuid import uuid4
 import shutil
 from subprocess import TimeoutExpired
@@ -9,10 +13,12 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from sqlalchemy.orm import Session
 
-from app.core.assessment_execution import execution_capabilities, UNAVAILABLE_MESSAGE
+from app.core.assessment_execution import active_isolation_backend, execution_capabilities, UNAVAILABLE_MESSAGE
 from app.core.config import settings
 from app.core.limits import limits
 from app.core.db import SessionLocal
+from app.core.security import redact_text
+from app.core.storage_paths import audit_worktree_dir, evidence_audit_dir, resolve_existing_upload_dir
 from app.core.errors import (
     QuotaExceededError,
     DuplicateActiveAuditError,
@@ -141,18 +147,104 @@ def _record_component(db, audit_id, component, status, *, tool=None, version="un
     db.commit()
 
 
+class _AuditCancelledError(RuntimeError):
+    """Raised when an audit has been cooperatively cancelled while running."""
+
+
+def _worker_execution_capabilities() -> dict[str, str]:
+    """Verify local sandbox capability on the worker while preserving test monkeypatches."""
+    fn = execution_capabilities
+    try:
+        if "require_local_sandbox" in inspect.signature(fn).parameters:
+            return fn(require_local_sandbox=True)
+    except Exception:
+        pass
+    return fn()
+
+
+def _is_cancel_requested(db: Session, audit_id: str) -> bool:
+    """Return True if database state or Redis cancel flag indicates audit cancellation."""
+    try:
+        row = (
+            db.query(AuditModel.current_stage, AuditModel.coverage_json)
+            .filter(AuditModel.id == audit_id)
+            .first()
+        )
+        if row is not None:
+            stage, cov = row
+            if stage == "CANCELLED" or bool((cov or {}).get("cancel_requested")):
+                return True
+    except Exception:
+        pass
+    try:
+        from redis import Redis
+
+        with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.3, socket_timeout=0.3) as conn:
+            if conn.get(f"securescan:audit:cancel:{audit_id}"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _cleanup_job_containers(audit_id: str) -> list[str]:
+    """Force-remove any managed containers tagged with securescan.job_id=<audit_id>."""
+    from app.sandbox.docker import DockerSandbox
+
+    sb = DockerSandbox(default_image=settings.SANDBOX_IMAGE)
+    exe = sb._binary
+    if not exe:
+        return []
+    removed: list[str] = []
+    try:
+        proc = subprocess.run(
+            [exe, "ps", "-a", "--filter", f"label=securescan.job_id={audit_id}", "--format", "{{.Names}}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0:
+            for cname in (ln.strip() for ln in proc.stdout.splitlines() if ln.strip()):
+                if sb.cleanup_container(cname):
+                    removed.append(cname)
+    except Exception:
+        return removed
+    return removed
+
+
 def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> None:
     """
     Executes full M2 scan pipeline:
     QUEUED -> IMPORTING -> SCANNING -> NORMALIZING
     Applies Gitleaks, Semgrep, OSV-Scanner, and Bandit.
     """
+    from app.execution.leases import LeaseManager
+    from app.execution.receipts import ExecutionReceipt, TeardownLedger, sha256_tree_digest
+    from app.execution.scheduler import ExecutionScheduler, JobState
+
     db = SessionLocal()
     claimed = False
+    target_dir: Path | None = worktree_dir
+    audit_org_id: str | None = None
+    audit_proj_id: str | None = None
+    audit_tenant_id: str = "session"
+    scheduler = None
+    lease_mgr = None
+    sched_job = None
+    lease = None
+    inputs_digest = ""
+    outputs_summary: list[str] = []
+    start_ts = datetime.utcnow()
+    final_job_state = JobState.FAILED
+    error_note: str | None = None
     try:
         audit = db.query(AuditModel).filter(AuditModel.id == audit_id).first()
         if not audit:
             return
+        audit_org_id = audit.organization_id
+        audit_proj_id = audit.project_id
+        audit_tenant_id = str(audit.organization_id or audit.session_id)
 
         denial = None
         if audit.organization_id is not None or audit.project_id is not None:
@@ -177,9 +269,10 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 )
             ):
                 denial = "Tenant or project worker ownership validation failed."
-        if denial is None and execution_capabilities()["static"] != "AVAILABLE":
+        worker_caps = _worker_execution_capabilities()
+        if denial is None and worker_caps.get("static") != "AVAILABLE":
             denial = UNAVAILABLE_MESSAGE
-        elif denial is None and (audit.target_id or "DAST" in (audit.scopes or [])) and execution_capabilities()["dynamic"] != "AVAILABLE":
+        elif denial is None and (audit.target_id or "DAST" in (audit.scopes or [])) and worker_caps.get("dynamic") != "AVAILABLE":
             denial = "Dynamic assessment is unavailable."
         elif denial is None and audit.organization_id is None and not db.get(RepositoryAccessModel, (audit.repository_id, audit.session_id)):
             denial = "Assessment authorization is unavailable."
@@ -196,6 +289,13 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         if not repo:
             return
 
+        if _is_cancel_requested(db, audit_id):
+            db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
+                "status": "FAILED", "current_stage": "CANCELLED", "completed_at": datetime.utcnow(),
+            })
+            db.commit()
+            return
+
         # A cancelled or duplicate queue delivery must not reach execution.
         claimed = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
             "status": "IMPORTING",
@@ -204,6 +304,22 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         db.commit()
         if not claimed:
             return
+
+        try:
+            scheduler = ExecutionScheduler(settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db", redis_url=settings.REDIS_URL)
+            lease_mgr = LeaseManager(scheduler)
+            sched_job = scheduler.enqueue(
+                tenant_id=audit_tenant_id,
+                engine_id="audit_pipeline",
+                idempotency_key=f"audit:{audit_id}",
+            )
+            lease = lease_mgr.acquire_lease(sched_job.job_id, worker_id=f"worker-{os.getpid()}", ttl_seconds=600.0)
+            scheduler.transition(sched_job.job_id, new_state=JobState.RUNNING, lease_id=lease.lease_id)
+        except Exception:
+            scheduler = None
+            lease_mgr = None
+            sched_job = None
+            lease = None
 
         is_uploaded = repo.canonical_url.startswith("upload://")
         is_web_only = repo.canonical_url.startswith("web://")
@@ -221,7 +337,11 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             )
         )
 
-        target_dir = worktree_dir or (settings.WORKTREE_STORAGE_DIR / str(audit_id))
+        target_dir = worktree_dir or audit_worktree_dir(
+            audit_id,
+            organization_id=audit.organization_id,
+            project_id=audit.project_id,
+        )
 
         # Check if web-only target, local fixture, uploaded archive, or clone remote
         if not target_dir.exists():
@@ -229,12 +349,16 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 target_dir.mkdir(parents=True, exist_ok=True)
                 resolved_sha = audit.commit_sha
             elif is_uploaded:
-                staged_upload_dir = settings.WORKTREE_STORAGE_DIR / "uploads" / str(repo.id)
-                if not staged_upload_dir.exists():
+                staged_upload_dir = resolve_existing_upload_dir(
+                    str(repo.id),
+                    organization_id=repo.organization_id,
+                    project_id=repo.project_id,
+                )
+                if staged_upload_dir is None or not staged_upload_dir.exists():
                     raise RuntimeError(
                         "Uploaded repository files are no longer available on disk. Please re-upload the repository."
                     )
-                shutil.copytree(staged_upload_dir, target_dir)
+                shutil.copytree(staged_upload_dir, target_dir, symlinks=False, ignore_dangling_symlinks=True)
                 resolved_sha = repo.last_commit_sha or audit.commit_sha
             else:
                 resolved_sha = clone_shallow_worktree(
@@ -245,6 +369,16 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                 )
         else:
             resolved_sha = audit.commit_sha or repo.last_commit_sha
+
+        if _is_cancel_requested(db, audit_id) or (lease_mgr and sched_job and lease and not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id)):
+            raise _AuditCancelledError("Audit cancelled during repository preparation.")
+        if lease_mgr and lease:
+            try:
+                lease = lease_mgr.renew_lease(lease, ttl_seconds=600.0)
+            except Exception:
+                pass
+        if not is_web_only and target_dir.exists():
+            inputs_digest = sha256_tree_digest(target_dir)
 
         languages, frameworks = ([], []) if is_web_only else detect_languages_and_frameworks(target_dir)
         scan_intensity = normalize_intensity((audit.coverage_json or {}).get("intensity"))
@@ -368,9 +502,22 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     exit_code=result.exit_code, error_code=result.error_code,
                     applicability=applicability, execution_ref=result.execution_ref,
                 )
+                outputs_summary.append(f"{actual_tool}:{result.status}:{len(result.raw_findings)}")
                 log_audit_event(
                     db, audit_id, "SCANNING", result.status, f"{actual_tool}: {result.status}"
                 )
+                if _is_cancel_requested(db, audit_id):
+                    for rem in futures:
+                        rem.cancel()
+                    raise _AuditCancelledError("Audit cancelled during scanner execution.")
+
+        if _is_cancel_requested(db, audit_id) or (lease_mgr and sched_job and lease and not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id)):
+            raise _AuditCancelledError("Audit cancelled before normalization.")
+        if lease_mgr and lease:
+            try:
+                lease = lease_mgr.renew_lease(lease, ttl_seconds=600.0)
+            except Exception:
+                pass
 
         # 3. NORMALIZING Stage
         log_audit_event(
@@ -424,7 +571,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         target_url = None
         dast_crawled_pages = []
         dast_summary: dict = {"executed": False, "target_url": None}
-        if audit.target_id and execution_capabilities().get("dynamic") == "AVAILABLE":
+        if audit.target_id and worker_caps.get("dynamic") == "AVAILABLE":
             from app.dast.pipeline import DastPipeline
             target_obj = db.get(TargetModel, audit.target_id)
             target_url = getattr(target_obj, "url", None) or getattr(target_obj, "primary_url", None) if target_obj else None
@@ -578,7 +725,7 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
                     _record_component(db, audit_id, "dynamic", "FAILED", target_url=target_url)
                     log_audit_event(db, audit_id, "DAST", "FAILED", f"Live DAST failed ({type(exc).__name__}).")
 
-        if audit.target_id and execution_capabilities().get("runtime_database") == "AVAILABLE":
+        if audit.target_id and worker_caps.get("runtime_database") == "AVAILABLE":
             from app.scanners.database_runtime import DatabaseRuntimeScanner
             try:
                 rt_res = DatabaseRuntimeScanner(db).execute_runtime_scan(audit.target_id)
@@ -811,11 +958,20 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
         except Exception as exc:
             logging.getLogger("securescan.worker").warning("Platform synthesis failed: %s", exc)
             db.rollback()
+        if _is_cancel_requested(db, audit_id) or (lease_mgr and sched_job and lease and not lease_mgr.validate_fence(sched_job.job_id, lease.lease_id)):
+            raise _AuditCancelledError("Audit cancelled before finalizing.")
+
         audit.status = "COMPLETED" if coverage["complete"] else "PARTIAL"
         audit.current_stage = "COMPLETED"
         audit.completed_at = datetime.utcnow()
         audit.coverage_json = {**(audit.coverage_json or {}), "evidence_revision": EVIDENCE_REVISION, "mandatory_coverage": coverage}
         db.commit()
+        final_job_state = JobState.COMPLETED
+        if scheduler and sched_job and lease:
+            try:
+                scheduler.transition(sched_job.job_id, new_state=JobState.COMPLETED, lease_id=lease.lease_id)
+            except Exception:
+                pass
 
         log_audit_event(
             db,
@@ -825,10 +981,41 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             message="Assessment finished." if coverage["complete"] else "Assessment finished with incomplete mandatory coverage."
         )
 
+    except _AuditCancelledError as exc:
+        db.rollback()
+        if not claimed:
+            raise
+        final_job_state = JobState.CANCELLED
+        error_note = redact_text(str(exc))[:500]
+        if scheduler and sched_job and lease:
+            try:
+                scheduler.transition(sched_job.job_id, new_state=JobState.CANCELLED, lease_id=lease.lease_id, error_message=error_note)
+            except Exception:
+                pass
+        audit.status = "FAILED"
+        audit.current_stage = "CANCELLED"
+        audit.completed_at = datetime.utcnow()
+        audit.coverage_json = {**(audit.coverage_json or {}), "mandatory_coverage": assess_coverage(db, audit)}
+        db.commit()
+        log_audit_event(
+            db,
+            audit_id=audit_id,
+            stage="CANCELLED",
+            state="FAILED",
+            message="Assessment cancelled cleanly; partial execution aborted.",
+        )
+
     except Exception as exc:
         db.rollback()
         if not claimed:
             raise
+        final_job_state = JobState.FAILED
+        error_note = redact_text(f"{type(exc).__name__}: {exc}")[:500]
+        if scheduler and sched_job and lease:
+            try:
+                scheduler.transition(sched_job.job_id, new_state=JobState.FAILED, lease_id=lease.lease_id, error_message=error_note)
+            except Exception:
+                pass
         audit.status = "FAILED"
         audit.current_stage = "FAILED"
         audit.completed_at = datetime.utcnow()
@@ -842,8 +1029,57 @@ def execute_scan_pipeline(audit_id: str, worktree_dir: Path | None = None) -> No
             message=f"Pipeline failed ({type(exc).__name__})."
         )
     finally:
-        if claimed and not worktree_dir:
-            purge_worktree(settings.WORKTREE_STORAGE_DIR / str(audit_id))
+        if claimed:
+            _cleanup_job_containers(audit_id)
+            if not worktree_dir and target_dir is not None:
+                purge_worktree(target_dir)
+            try:
+                ev_dir = evidence_audit_dir(audit_id, organization_id=audit_org_id, project_id=audit_proj_id)
+                ev_dir.mkdir(parents=True, exist_ok=True)
+                receipt = ExecutionReceipt(
+                    job_id=sched_job.job_id if sched_job else audit_id,
+                    tenant_id=audit_tenant_id,
+                    engine_id="audit_pipeline",
+                    tool_version=EVIDENCE_REVISION,
+                    inputs_digest=inputs_digest,
+                    outputs_digest=hashlib.sha256("\n".join(sorted(outputs_summary)).encode("utf-8")).hexdigest(),
+                    exit_code=0 if final_job_state == JobState.COMPLETED else 1,
+                    duration_ms=int((datetime.utcnow() - start_ts).total_seconds() * 1000),
+                    sandbox_backend=active_isolation_backend() or "unavailable",
+                    created_at=datetime.utcnow().isoformat() + "Z",
+                )
+                (ev_dir / "execution_receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "job_id": receipt.job_id,
+                            "audit_id": audit_id,
+                            "tenant_id": receipt.tenant_id,
+                            "engine_id": receipt.engine_id,
+                            "tool_version": receipt.tool_version,
+                            "inputs_digest": receipt.inputs_digest,
+                            "outputs_digest": receipt.outputs_digest,
+                            "exit_code": receipt.exit_code,
+                            "duration_ms": receipt.duration_ms,
+                            "sandbox_backend": receipt.sandbox_backend,
+                            "state": final_job_state.value,
+                            "error": error_note,
+                            "created_at": receipt.created_at,
+                        },
+                        indent=2,
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
+                if target_dir is not None:
+                    TeardownLedger(ev_dir / "teardown_ledger.jsonl").append(
+                        job_id=receipt.job_id,
+                        tenant_id=audit_tenant_id,
+                        staging_dir=target_dir,
+                        container_name=f"job-{audit_id[:12]}",
+                        cleanup_verified=bool(worktree_dir) or not target_dir.exists(),
+                    )
+            except Exception:
+                pass
         db.close()
 
 

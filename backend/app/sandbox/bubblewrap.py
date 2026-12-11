@@ -61,11 +61,14 @@ class BubblewrapSandbox(SandboxEngine):
             "--unshare-pid",
             "--unshare-ipc",
             "--unshare-uts",
+            "--die-with-parent",
+            "--new-session",
             "--ro-bind", "/", "/",
             "--ro-bind", worktree_abs, "/repo",
             "--tmpfs", "/tmp",
             "--proc", "/proc",
             "--dev", "/dev",
+            "--setenv", "HOME", "/tmp",
             "--chdir", "/repo"
         ]
         cmd.extend(command_args)

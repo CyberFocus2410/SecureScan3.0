@@ -23,10 +23,11 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY backend/ /app/
 COPY policies/ /policies/
 
-# Create non-root system user and drop root privileges (P2: iac-docker-root-user)
-RUN groupadd -g 10001 securescan && \
-    useradd -u 10001 -g securescan -s /bin/bash -m securescan && \
-    chown -R securescan:securescan /app /policies
+# Create non-root system user and shared runtime directories (UID/GID 1000 matches worker non-root group)
+RUN groupadd -g 1000 securescan && \
+    useradd -u 1000 -g securescan -s /bin/bash -m securescan && \
+    mkdir -p /var/securescan/worktrees /var/securescan/reports /var/securescan/evidence && \
+    chown -R securescan:securescan /app /policies /var/securescan
 
 USER securescan
 

@@ -1,19 +1,19 @@
 # PROGRESS.md — persistent run state (update after EVERY checkpoint; this file is your memory)
 
 ## Run header
-- Run started: 2026-12-06       Last updated: 2026-12-08
-- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): COMPLETE (23/23 WOs VERIFIED)
+- Run started: 2026-12-06       Last updated: 2026-12-11
+- Integration branch: feature/phase02-platform-foundation    Current WO(s) / lane(s): WP-01 VERIFIED (on wo/wp01-execution-infra)
 - Last green SHA: 672ad8f       Evidence digest: 2ceb9223aa03
 
 ## Regression high-water mark (only ever increases)
 | Metric | Reported baseline | Verified in WO-00 | High-water |
 |---|---|---|---|
-| Collected | 396 | 398 | 895 |
-| Passed | 374 | 376 | 871 |
+| Collected | 396 | 398 | 968 |
+| Passed | 374 | 376 | 946 |
 | Controlled deferrals | 22 | 22 | 22 |
 | Unexpected failures | 0 | 0 | 0 |
 | Unsuppressed warnings | 30 | 30 | 0 (achieved WO-02.8) |
-| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 017_audit1_persistence_tables |
+| Alembic head | 014_resource_tenant_isolation | 014_resource_tenant_isolation | 018_multi_provider_auth |
 | Baseline checkpoint | 8413241f3a7e0f589b2a04fa1589a6ccceff4831 | 3ef346b (tip) / fbf00d2 (kit) | |
 
 ## Work order ledger
@@ -55,6 +55,7 @@ Defined in `backend/tests/run_baseline_review.py` (`CLASSIFIED_CASES`):
 - `H-007` (H4): External CyberRiskIQ reuse/license clearance (if any external CyberRiskIQ model/code is ever imported).
 - `H-008` / `H-009` (H1/H2): GitHub App credentials & live PR write activation (gated OFF until human authorization).
 - `H-010` (H5): Independent third-party security assessment & penetration test + prod isolation/PostgreSQL verification.
+- `H-013` (H1/H2/H6): External production Docker-capable Linux VM, domain TLS, and live secrets provisioning (`CONFIGURATION_REQUIRED`).
 
 ## Open issues snapshot (mirror counts from planning/ISSUES.md)
 Critical: 0  High: 0  Medium: 0  Low: 0
@@ -87,3 +88,4 @@ Post-completion hardening pass (AUDIT 1-6): fix persistence (migration 017+), fr
 2026-12-08 | F2 | Documentation & spec truth pass across all 12 core specs & release docs | 860 passed / 22 deferred / 0 warnings | fbb0517 (evidence: 042799123b45)
 2026-12-08 | F3 | Final verification + handoff (23/23 WOs VERIFIED, alembic single head 016, frontend build, HANDOFF.md H-001..H-010) | 860 passed + 2 e2e / 22 deferred / 0 warnings | 672ad8f (evidence: 2ceb9223aa03)
 2026-12-08 | 02.6-MPA | Multi-Provider Auth (Google, GitHub, Enterprise SSO, Keycloak), migration 018, account linking/unlinking, redesigned LoginPage, 29 Playwright E2E | 29 e2e + 0 warnings + gitleaks/pip-audit/npm-audit clean | feat/multi-provider-auth
+2026-12-11 | WP-01 | Production Execution Infrastructure & Operational Reliability: fail-closed prod gates, separated api/worker supervisor + Redis beacon, tenant-scoped storage paths, lease/cancel/receipt/teardown lifecycle, Postgres 16 + SQLite migrations (001-018), backup/restore CLI, Compose + sidecar build script, 18 WP-01 tests + 9 deliverables | 946 passed / 22 deferred / 0 failed / 0 warnings | wo/wp01-execution-infra

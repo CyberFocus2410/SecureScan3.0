@@ -5,6 +5,9 @@ export interface OpenApiPaths {
   '/': {
     GET: true;
   };
+  '/api/v1/admin/operations': {
+    GET: true;
+  };
   '/api/v1/admin/tools': {
     GET: true;
   };

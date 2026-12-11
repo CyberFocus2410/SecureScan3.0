@@ -6,9 +6,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.assessment_execution import execution_capabilities, UNAVAILABLE_MESSAGE
+from app.core.assessment_execution import execution_capabilities, active_isolation_backend, UNAVAILABLE_MESSAGE
 from app.core.db import get_db
 from app.core.session import get_session_id
+from app.workers.worker_beacon import get_queue_depth, list_worker_heartbeats
 
 router = APIRouter()
 
@@ -55,6 +56,14 @@ def get_health(db: Session = Depends(get_db)):
     )
     capabilities = execution_capabilities()
     assessment_ready = ready and capabilities['static'] == 'AVAILABLE'
+    try:
+        queue_depth = get_queue_depth()
+    except Exception:
+        queue_depth = None
+    try:
+        heartbeats = list_worker_heartbeats()
+    except Exception:
+        heartbeats = []
     return JSONResponse(
         status_code=200 if ready else 503,
         content={
@@ -66,7 +75,13 @@ def get_health(db: Session = Depends(get_db)):
             "assessment_execution": {
                 "status": "READY" if assessment_ready else "UNAVAILABLE",
                 "capabilities": capabilities,
+                "isolation_backend": active_isolation_backend() or "unavailable",
                 "message": None if assessment_ready else UNAVAILABLE_MESSAGE,
+            },
+            "telemetry": {
+                "process_role": settings.SECURESCAN_PROCESS_ROLE,
+                "queue_depth": queue_depth,
+                "active_worker_heartbeats": len(heartbeats),
             },
         },
     )

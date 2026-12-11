@@ -128,6 +128,7 @@ def resolve_commit_sha(canonical_url: str, branch: str = "main") -> str:
     cmd = [
         "git",
         "-c", "core.hooksPath=/dev/null",
+        "-c", "core.symlinks=false",
         "-c", "http.followRedirects=false",
         "-c", "credential.helper=",
         "-c", "protocol.allow=never",
@@ -194,6 +195,7 @@ def clone_shallow_worktree(
     cmd = [
         "git",
         "-c", "core.hooksPath=/dev/null",
+        "-c", "core.symlinks=false",
         "-c", "http.followRedirects=false",
         "-c", "credential.helper=",
         "-c", "protocol.allow=never",

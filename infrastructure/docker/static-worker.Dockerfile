@@ -8,6 +8,8 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DEBIAN_FRONTEND=noninteractive \
     SANDBOX_BACKEND=bubblewrap \
+    SANDBOX_ALLOW_HOSTED_SUBPROCESS=false \
+    SECURESCAN_PROCESS_ROLE=worker \
     ENVIRONMENT=production
 
 WORKDIR /app
@@ -39,10 +41,10 @@ RUN python scripts/install_tools.py --lock /app/tools.lock --destination /usr/lo
 # 5. Non-root unprivileged execution user
 RUN groupadd -g 1000 securescan && \
     useradd -u 1000 -g securescan -s /bin/bash -m securescan && \
-    mkdir -p /tmp/worktrees /tmp/reports && \
-    chown -R securescan:securescan /app /policies /tmp/worktrees /tmp/reports
+    mkdir -p /tmp/worktrees /tmp/reports /tmp/evidence /var/securescan/worktrees /var/securescan/reports /var/securescan/evidence && \
+    chown -R securescan:securescan /app /policies /tmp/worktrees /tmp/reports /tmp/evidence /var/securescan
 
 USER securescan
 
-# 6. Real RQ Worker Entrypoint
-CMD ["python", "-m", "app.workers.audit_worker"]
+# 6. Dedicated Isolated Worker Supervisor Entrypoint (WP-01)
+CMD ["python", "-m", "app.workers.supervisor"]

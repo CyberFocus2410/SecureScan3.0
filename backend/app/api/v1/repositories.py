@@ -214,8 +214,14 @@ async def upload_repository(
                 message="Please attach a .zip archive or select a repository folder to upload.",
             )
 
+        from app.core.storage_paths import upload_staging_dir
+
         repo_id = str(uuid.uuid4())
-        staged_dir = settings.WORKTREE_STORAGE_DIR / "uploads" / repo_id
+        staged_dir = upload_staging_dir(
+            repo_id,
+            organization_id=organization_id,
+            project_id=project_id,
+        )
 
         try:
             if has_single:
