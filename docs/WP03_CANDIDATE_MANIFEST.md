@@ -1,7 +1,7 @@
 # WP-03 Candidate Manifest
 
 - **Branch:** wo/wp03-functional-frontend
-- **Accepted WP-02 Base:** 2b19e84db379a57639490bb7ea3f158834a3d30 (code c11a20e758d7d812108dbf30a535a6f45e36a26d)
+- **Accepted WP-02 Base:** a2b19e84db379a57639490bb7ea3f158834a3d30 (code c11a20e758d7d812108dbf30a535a6f45e36a26d)
 - **Disposition:** WP03_IMPLEMENTED_READY_FOR_REVIEW
 - **Total Tracked Candidate Files:** 52
 

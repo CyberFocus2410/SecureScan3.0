@@ -4,8 +4,10 @@ import { listOrgProjects, listOrganizations } from '../services/api';
 import { bootstrapPersonalWorkspace } from '../services/workspaceApi';
 import { OrganizationSummary, ProjectSummary } from '../types/contracts';
 import { useAuth } from './AuthContext';
+import { isTenantQueryKey } from '../services/queryKeys';
 
 interface WorkspaceContextValue {
+  activeUserId: string | null;
   organizations: OrganizationSummary[];
   projects: ProjectSummary[];
   activeOrgId: string | null;
@@ -27,7 +29,8 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { status } = useAuth();
+  const { status, principal } = useAuth();
+  const activeUserId = principal?.user_id ?? null;
   const queryClient = useQueryClient();
 
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
@@ -41,6 +44,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const abortRef = useRef<AbortController>(new AbortController());
   const requestSeqRef = useRef(0);
+  const prevUserIdRef = useRef<string | null>(null);
 
   const resetAbort = useCallback(() => {
     abortRef.current.abort();
@@ -49,28 +53,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const clearTenantQueries = useCallback(() => {
-    queryClient.cancelQueries({ predicate: (q) => q.queryKey[0] === 'tenant' });
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'tenant' });
+    void queryClient.cancelQueries({ predicate: (q) => isTenantQueryKey(q.queryKey) });
+    queryClient.removeQueries({ predicate: (q) => isTenantQueryKey(q.queryKey) });
+  }, [queryClient]);
+
+  const clearAllSessionCache = useCallback(() => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
   }, [queryClient]);
 
   const loadOrganizations = useCallback(async () => {
-    if (status !== 'authenticated') {
+    if (status !== 'authenticated' || !activeUserId) {
       resetAbort();
       setOrganizations([]);
       setProjects([]);
       setActiveOrgId(null);
       setActiveProjectId(null);
       setSelectedAuditId(null);
-      clearTenantQueries();
+      setError(null);
+      prevUserIdRef.current = null;
+      clearAllSessionCache();
       return;
     }
+    if (prevUserIdRef.current && prevUserIdRef.current !== activeUserId) {
+      resetAbort();
+      setOrganizations([]);
+      setProjects([]);
+      setActiveOrgId(null);
+      setActiveProjectId(null);
+      setSelectedAuditId(null);
+      clearAllSessionCache();
+    }
+    prevUserIdRef.current = activeUserId;
     const seq = ++requestSeqRef.current;
     const signal = resetAbort();
     setLoading(true);
     setError(null);
     try {
       const orgs = await listOrganizations(signal);
-      if (seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current || signal.aborted) return;
       setOrganizations(orgs);
       setActiveOrgId((prev) => (prev && orgs.some((o) => o.id === prev) ? prev : orgs[0]?.id ?? null));
     } catch (err) {
@@ -79,7 +100,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [status, resetAbort, clearTenantQueries]);
+  }, [status, activeUserId, resetAbort, clearAllSessionCache]);
 
   useEffect(() => {
     void loadOrganizations();
@@ -159,6 +180,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   return (
     <WorkspaceContext.Provider
       value={{
+        activeUserId,
         organizations,
         projects,
         activeOrgId,

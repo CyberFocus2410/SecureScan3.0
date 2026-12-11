@@ -1,11 +1,14 @@
 """Tenant-scoped WP-03 workspace dashboard APIs (default-deny, bounded, paginated, redacted)."""
 from __future__ import annotations
 
+import hashlib
+import time
 from typing import Any, Optional
 from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.session_deps import get_authenticated_principal, require_csrf_and_origin
@@ -30,6 +33,7 @@ from app.remediation.github_pr import RemediationCapabilities
 from app.scanners.offline_intel import list_offline_intel_status
 from app.scanners.tool_catalog import catalog_status
 from app.services.platform_foundation import (
+    FoundationConflictError,
     add_organization_membership,
     add_project_membership,
     create_organization,
@@ -247,35 +251,255 @@ class WorkspaceIntegrationsResponse(BaseModel):
     integrations: list[IntegrationItem]
 
 
-@router.post("/bootstrap", response_model=BootstrapWorkspaceResponse)
-def bootstrap_personal_workspace(
-    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
-    _csrf: None = Depends(require_csrf_and_origin),
-    db: Session = Depends(get_db),
-) -> BootstrapWorkspaceResponse:
-    """Idempotently provision a personal organization and default project for the authenticated user.
+def _has_project_read(
+    principal: AuthenticatedPrincipal,
+    db: Session,
+    organization_id: str,
+    project_id: str,
+) -> bool:
+    try:
+        require_authorized(
+            db,
+            AuthorizationRequest(
+                principal=principal,
+                permission=Permission.PROJECT_READ,
+                organization_id=organization_id,
+                project_id=project_id,
+                resource_type="project",
+                resource_id=project_id,
+            ),
+            not_found_on_deny=True,
+        )
+        return True
+    except AuthorizationDeniedError:
+        return False
 
-    Never grants access to other users' organizations or claims legacy resources.
-    """
-    existing_mem = (
+
+def _find_authorized_project(
+    db: Session,
+    principal: AuthenticatedPrincipal,
+) -> tuple[OrganizationModel, ProjectModel] | None:
+    """Return the first (org, project) for which the caller has effective PROJECT_READ
+    under the centralized authorization policy. Never discloses unauthorized projects."""
+    memberships = (
         db.query(OrganizationMembershipModel)
         .filter(
             OrganizationMembershipModel.user_id == principal.user_id,
             OrganizationMembershipModel.status.in_(["active", "ACTIVE"]),
         )
         .order_by(OrganizationMembershipModel.created_at.asc())
+        .all()
+    )
+    for mem in memberships:
+        org = (
+            db.query(OrganizationModel)
+            .filter(
+                OrganizationModel.id == mem.organization_id,
+                OrganizationModel.status.in_(["active", "ACTIVE"]),
+            )
+            .first()
+        )
+        if org is None:
+            continue
+        projects = (
+            db.query(ProjectModel)
+            .filter(ProjectModel.organization_id == org.id)
+            .order_by(ProjectModel.created_at.asc())
+            .all()
+        )
+        for proj in projects:
+            if _has_project_read(principal, db, org.id, proj.id):
+                return org, proj
+    return None
+
+
+def _find_owned_personal_org(
+    db: Session,
+    principal: AuthenticatedPrincipal,
+) -> OrganizationModel | None:
+    """Find an active personal organization authoritatively owned by principal.user_id."""
+    return (
+        db.query(OrganizationModel)
+        .join(
+            OrganizationMembershipModel,
+            OrganizationMembershipModel.organization_id == OrganizationModel.id,
+        )
+        .filter(
+            OrganizationModel.created_by_user_id == principal.user_id,
+            OrganizationModel.status.in_(["active", "ACTIVE"]),
+            OrganizationMembershipModel.user_id == principal.user_id,
+            OrganizationMembershipModel.role_key == "org_owner",
+            OrganizationMembershipModel.status.in_(["active", "ACTIVE"]),
+            OrganizationModel.slug.like("personal-%"),
+        )
+        .order_by(OrganizationModel.created_at.asc())
         .first()
     )
-    if existing_mem is not None:
-        org = db.query(OrganizationModel).filter(OrganizationModel.id == existing_mem.organization_id).first()
-        if org is not None:
-            proj = (
-                db.query(ProjectModel)
-                .filter(ProjectModel.organization_id == org.id)
-                .order_by(ProjectModel.created_at.asc())
-                .first()
+
+
+def _compute_corroborating_evidence_count(evs: list[EvidenceModel]) -> int:
+    """Compute deduplicated corroborating evidence count across additional EvidenceModel rows
+    and embedded raw_data['corroborating_evidence'] entries without double-counting."""
+    if not evs:
+        return 0
+    seen: set[tuple[str, str, str, int, str]] = set()
+    primary = evs[0]
+    primary_rd = primary.raw_data or {}
+    primary_sig = (
+        str(primary_rd.get("scanner") or primary_rd.get("tool") or primary.provenance or "").lower(),
+        str(primary_rd.get("rule_id") or "").lower(),
+        str(primary.path or ""),
+        int(primary.start_line or 0),
+        str(primary_rd.get("evidence_digest") or ""),
+    )
+
+    for extra_ev in evs[1:]:
+        erd = extra_ev.raw_data or {}
+        sig = (
+            str(erd.get("scanner") or erd.get("tool") or extra_ev.provenance or "").lower(),
+            str(erd.get("rule_id") or "").lower(),
+            str(extra_ev.path or ""),
+            int(extra_ev.start_line or 0),
+            str(erd.get("evidence_digest") or ""),
+        )
+        if sig != primary_sig:
+            seen.add(sig)
+
+    for ev in evs:
+        rd = ev.raw_data or {}
+        embedded = rd.get("corroborating_evidence")
+        if isinstance(embedded, list):
+            for entry in embedded:
+                if isinstance(entry, dict):
+                    sig = (
+                        str(entry.get("scanner") or entry.get("tool") or entry.get("provenance") or "").lower(),
+                        str(entry.get("rule_id") or "").lower(),
+                        str(entry.get("file_path") or entry.get("path") or ev.path or ""),
+                        int(entry.get("start_line") or ev.start_line or 0),
+                        str(entry.get("evidence_digest") or entry.get("digest") or ""),
+                    )
+                    if sig != primary_sig:
+                        seen.add(sig)
+    return len(seen)
+
+
+@router.post("/bootstrap", response_model=BootstrapWorkspaceResponse)
+def bootstrap_personal_workspace(
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    _csrf: None = Depends(require_csrf_and_origin),
+    db: Session = Depends(get_db),
+) -> BootstrapWorkspaceResponse:
+    """Idempotently return an authorized workspace or provision an isolated personal workspace.
+
+    Security invariants (WP-03A):
+    - Never returns a project without verified centralized PROJECT_READ authorization.
+    - Never creates projects or grants elevated roles inside third-party organizations.
+    - Never establishes personal ownership solely from a predictable slug.
+    - Handles concurrent provisioning conflicts atomically without partial state or HTTP 500.
+    - Never claims historical/legacy resources.
+    """
+    # 1. If the caller already has an authorized project under centralized RBAC, return it unchanged.
+    existing = _find_authorized_project(db, principal)
+    if existing is not None:
+        org, proj = existing
+        return BootstrapWorkspaceResponse(
+            created=False,
+            organization_id=org.id,
+            organization_name=org.name,
+            project_id=proj.id,
+            project_name=proj.name,
+        )
+
+    # 2. If the caller already owns an isolated personal organization without a default project,
+    #    atomically ensure its default project exists (never touching third-party orgs).
+    owned_personal_org = _find_owned_personal_org(db, principal)
+    if owned_personal_org is not None:
+        try:
+            with db.begin_nested():
+                proj = create_project(
+                    db,
+                    organization_id=owned_personal_org.id,
+                    name="Default Project",
+                    slug="default-project",
+                    created_by_user_id=principal.user_id,
+                )
+                add_project_membership(
+                    db,
+                    organization_id=owned_personal_org.id,
+                    project_id=proj.id,
+                    user_id=principal.user_id,
+                    role_key="org_owner",
+                    status="ACTIVE",
+                )
+            db.commit()
+            return BootstrapWorkspaceResponse(
+                created=True,
+                organization_id=owned_personal_org.id,
+                organization_name=owned_personal_org.name,
+                project_id=proj.id,
+                project_name=proj.name,
             )
-            if proj is None:
+        except (FoundationConflictError, IntegrityError):
+            db.rollback()
+            recovered = _find_authorized_project(db, principal)
+            if recovered is not None:
+                org, proj = recovered
+                return BootstrapWorkspaceResponse(
+                    created=False,
+                    organization_id=org.id,
+                    organization_name=org.name,
+                    project_id=proj.id,
+                    project_name=proj.name,
+                )
+            raise HTTPException(status_code=409, detail="Workspace provisioning conflict.")
+
+    # 3. Provision a brand-new isolated personal organization + default project atomically.
+    raw_label = (
+        getattr(principal, "display_name", None)
+        or getattr(principal, "email", None)
+        or getattr(principal, "subject", None)
+        or "Personal"
+    )
+    safe_label = str(raw_label).split("@")[0].strip()[:40] or "Personal"
+
+    candidate_slugs = [
+        f"personal-{principal.user_id.lower()}",
+        f"personal-{hashlib.sha256(principal.user_id.encode('utf-8')).hexdigest()[:24]}",
+        f"personal-{hashlib.sha256((principal.user_id + ':v2').encode('utf-8')).hexdigest()[:24]}",
+    ]
+
+    for slug_candidate in candidate_slugs:
+        # Reject unrelated orgs occupying a colliding slug before attempting insert
+        colliding = db.query(OrganizationModel).filter(OrganizationModel.slug == slug_candidate).first()
+        if colliding is not None:
+            if colliding.created_by_user_id != principal.user_id:
+                continue
+            recovered = _find_authorized_project(db, principal)
+            if recovered is not None:
+                org, proj = recovered
+                return BootstrapWorkspaceResponse(
+                    created=False,
+                    organization_id=org.id,
+                    organization_name=org.name,
+                    project_id=proj.id,
+                    project_name=proj.name,
+                )
+
+        try:
+            with db.begin_nested():
+                org = create_organization(
+                    db,
+                    name=f"{safe_label} Workspace",
+                    slug=slug_candidate,
+                    created_by_user_id=principal.user_id,
+                )
+                add_organization_membership(
+                    db,
+                    organization_id=org.id,
+                    user_id=principal.user_id,
+                    role_key="org_owner",
+                    status="ACTIVE",
+                )
                 proj = create_project(
                     db,
                     organization_id=org.id,
@@ -291,59 +515,37 @@ def bootstrap_personal_workspace(
                     role_key="org_owner",
                     status="ACTIVE",
                 )
-                db.commit()
+            db.commit()
             return BootstrapWorkspaceResponse(
-                created=False,
+                created=True,
                 organization_id=org.id,
                 organization_name=org.name,
                 project_id=proj.id,
                 project_name=proj.name,
             )
+        except (FoundationConflictError, IntegrityError):
+            # Roll back so PostgreSQL READ COMMITTED / SQLite sees any concurrently committed row
+            db.rollback()
+            for _ in range(5):
+                db.expire_all()
+                recovered = _find_authorized_project(db, principal)
+                if recovered is not None:
+                    org, proj = recovered
+                    return BootstrapWorkspaceResponse(
+                        created=False,
+                        organization_id=org.id,
+                        organization_name=org.name,
+                        project_id=proj.id,
+                        project_name=proj.name,
+                    )
+                existing_slug_org = (
+                    db.query(OrganizationModel).filter(OrganizationModel.slug == slug_candidate).first()
+                )
+                if existing_slug_org is not None and existing_slug_org.created_by_user_id != principal.user_id:
+                    break
+                time.sleep(0.02)
 
-    raw_label = (
-        getattr(principal, "display_name", None)
-        or getattr(principal, "email", None)
-        or getattr(principal, "subject", None)
-        or "Personal"
-    )
-    safe_label = str(raw_label).split("@")[0].strip()[:40] or "Personal"
-    slug_base = f"personal-{principal.user_id[:12].lower()}"
-    org = create_organization(
-        db,
-        name=f"{safe_label} Workspace",
-        slug=slug_base,
-        created_by_user_id=principal.user_id,
-    )
-    add_organization_membership(
-        db,
-        organization_id=org.id,
-        user_id=principal.user_id,
-        role_key="org_owner",
-        status="ACTIVE",
-    )
-    proj = create_project(
-        db,
-        organization_id=org.id,
-        name="Default Project",
-        slug="default-project",
-        created_by_user_id=principal.user_id,
-    )
-    add_project_membership(
-        db,
-        organization_id=org.id,
-        project_id=proj.id,
-        user_id=principal.user_id,
-        role_key="org_owner",
-        status="ACTIVE",
-    )
-    db.commit()
-    return BootstrapWorkspaceResponse(
-        created=True,
-        organization_id=org.id,
-        organization_name=org.name,
-        project_id=proj.id,
-        project_name=proj.name,
-    )
+    raise HTTPException(status_code=409, detail="Unable to provision isolated personal workspace safely.")
 
 
 @router.get("/applications", response_model=WorkspaceApplicationsResponse)
@@ -611,7 +813,7 @@ def get_workspace_findings(
                 evidence_digest=primary_rd.get("evidence_digest"),
                 source_revision=primary_rd.get("source_revision"),
                 scanner_execution_ref=primary_rd.get("scanner_execution_ref"),
-                corroborating_evidence_count=len(evs),
+                corroborating_evidence_count=_compute_corroborating_evidence_count(evs),
                 cwe_ids=list(f.cwe_ids or []),
                 owasp_refs=list(f.owasp_refs or []),
                 how_to_fix=redact_text(f.how_to_fix or f.technical_fix or ""),

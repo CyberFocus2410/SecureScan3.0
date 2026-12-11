@@ -25,7 +25,7 @@ export const FunctionalTestingPage: React.FC = () => {
   });
   const atlasQ = useQuery({
     queryKey: ['tenant', activeOrgId, activeProjectId, 'atlas'],
-    queryFn: () => fetchPlatformAtlas(activeOrgId!, activeProjectId!),
+    queryFn: ({ signal }) => fetchPlatformAtlas(activeOrgId!, activeProjectId!, signal),
     enabled: Boolean(activeOrgId && activeProjectId),
   });
   const enginesQ = useQuery({

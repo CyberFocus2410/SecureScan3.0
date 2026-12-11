@@ -3,15 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 import { GitPullRequest, ShieldCheck } from 'lucide-react';
 import { useOptionalWorkspace } from '../../auth/WorkspaceContext';
 import { fetchRemediationApprovals } from '../../services/platformApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 
 export const RemediationPage: React.FC = () => {
   const workspace = useOptionalWorkspace();
+  const userId = workspace?.activeUserId ?? null;
   const orgId = workspace?.activeOrgId ?? '';
   const projectId = workspace?.activeProjectId ?? '';
 
   const { data, isLoading } = useQuery({
-    queryKey: ['platform-remediation', orgId, projectId],
-    queryFn: () => fetchRemediationApprovals(orgId, projectId),
+    queryKey: tenantQueryKey(userId, orgId, projectId, 'platform-remediation'),
+    queryFn: ({ signal }) => fetchRemediationApprovals(orgId, projectId, signal),
     enabled: Boolean(orgId && projectId),
   });
 

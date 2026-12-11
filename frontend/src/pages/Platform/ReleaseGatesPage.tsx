@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Lock, ShieldAlert, Eye } from 'lucide-react';
 import { useOptionalWorkspace } from '../../auth/WorkspaceContext';
@@ -7,23 +7,29 @@ import {
   fetchPlatformEvidence,
   fetchPlatformReleaseGates,
 } from '../../services/platformApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 import { EvidenceDrawer } from '../../components/EvidenceDrawer';
 
 export const ReleaseGatesPage: React.FC = () => {
   const workspace = useOptionalWorkspace();
+  const userId = workspace?.activeUserId ?? null;
   const orgId = workspace?.activeOrgId ?? '';
   const projectId = workspace?.activeProjectId ?? '';
   const [selectedEvidence, setSelectedEvidence] = useState<CanonicalEvidenceItem | null>(null);
 
+  useEffect(() => {
+    setSelectedEvidence(null);
+  }, [userId, orgId, projectId]);
+
   const { data: gate, isLoading } = useQuery({
-    queryKey: ['platform-release-gates', orgId, projectId],
-    queryFn: () => fetchPlatformReleaseGates(orgId, projectId),
+    queryKey: tenantQueryKey(userId, orgId, projectId, 'platform-release-gates'),
+    queryFn: ({ signal }) => fetchPlatformReleaseGates(orgId, projectId, signal),
     enabled: Boolean(orgId && projectId),
   });
 
   const { data: evidence } = useQuery({
-    queryKey: ['platform-evidence', orgId, projectId],
-    queryFn: () => fetchPlatformEvidence(orgId, projectId),
+    queryKey: tenantQueryKey(userId, orgId, projectId, 'platform-evidence'),
+    queryFn: ({ signal }) => fetchPlatformEvidence(orgId, projectId, signal),
     enabled: Boolean(orgId && projectId),
   });
 

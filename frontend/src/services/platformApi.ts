@@ -53,31 +53,40 @@ export function fetchPlatformSwarm(
   return secureRequest<SwarmSummaryResponse>(`/platform/swarm${qs}`, { signal });
 }
 
-export function fetchPlatformAtlas(organizationId: string, projectId: string): Promise<AtlasGraphResponse> {
+export function fetchPlatformAtlas(
+  organizationId: string,
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<AtlasGraphResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
-  return secureRequest<AtlasGraphResponse>(`/platform/atlas?${qs.toString()}`);
+  return secureRequest<AtlasGraphResponse>(`/platform/atlas?${qs.toString()}`, { signal });
 }
 
-export function fetchPlatformEvidence(organizationId: string, projectId: string): Promise<CanonicalEvidenceResponse> {
+export function fetchPlatformEvidence(
+  organizationId: string,
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<CanonicalEvidenceResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
-  return secureRequest<CanonicalEvidenceResponse>(`/platform/evidence?${qs.toString()}`);
+  return secureRequest<CanonicalEvidenceResponse>(`/platform/evidence?${qs.toString()}`, { signal });
 }
 
-export function fetchPlatformCompliance(asOf?: string): Promise<ComplianceSummaryResponse> {
+export function fetchPlatformCompliance(asOf?: string, signal?: AbortSignal): Promise<ComplianceSummaryResponse> {
   const qs = asOf ? `?${new URLSearchParams({ as_of: asOf }).toString()}` : '';
-  return secureRequest<ComplianceSummaryResponse>(`/platform/compliance${qs}`);
+  return secureRequest<ComplianceSummaryResponse>(`/platform/compliance${qs}`, { signal });
 }
 
-export function fetchPlatformFinancialRisk(): Promise<FinancialRiskSummaryResponse> {
-  return secureRequest<FinancialRiskSummaryResponse>('/platform/financial-risk');
+export function fetchPlatformFinancialRisk(signal?: AbortSignal): Promise<FinancialRiskSummaryResponse> {
+  return secureRequest<FinancialRiskSummaryResponse>('/platform/financial-risk', { signal });
 }
 
 export function fetchPlatformReleaseGates(
   organizationId: string,
   projectId: string,
+  signal?: AbortSignal,
 ): Promise<ReleaseGateEvaluationResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
-  return secureRequest<ReleaseGateEvaluationResponse>(`/platform/release-gates?${qs.toString()}`);
+  return secureRequest<ReleaseGateEvaluationResponse>(`/platform/release-gates?${qs.toString()}`, { signal });
 }
 
 export function generatePlatformExport(
@@ -94,15 +103,17 @@ export function generatePlatformExport(
 export function fetchRemediationApprovals(
   organizationId: string,
   projectId: string,
+  signal?: AbortSignal,
 ): Promise<RemediationApprovalsResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
-  return secureRequest<RemediationApprovalsResponse>(`/platform/remediation/approvals?${qs.toString()}`);
+  return secureRequest<RemediationApprovalsResponse>(`/platform/remediation/approvals?${qs.toString()}`, { signal });
 }
 
 export function fetchMonitoringSummary(
   organizationId: string,
   projectId: string,
+  signal?: AbortSignal,
 ): Promise<MonitoringSummaryResponse> {
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
-  return secureRequest<MonitoringSummaryResponse>(`/platform/monitoring?${qs.toString()}`);
+  return secureRequest<MonitoringSummaryResponse>(`/platform/monitoring?${qs.toString()}`, { signal });
 }

@@ -3,15 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Network, Info } from 'lucide-react';
 import { useOptionalWorkspace } from '../../auth/WorkspaceContext';
 import { fetchPlatformAtlas } from '../../services/platformApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 
 export const AtlasPage: React.FC = () => {
   const workspace = useOptionalWorkspace();
+  const userId = workspace?.activeUserId ?? null;
   const orgId = workspace?.activeOrgId ?? '';
   const projectId = workspace?.activeProjectId ?? '';
 
   const { data, isLoading } = useQuery({
-    queryKey: ['platform-atlas', orgId, projectId],
-    queryFn: () => fetchPlatformAtlas(orgId, projectId),
+    queryKey: tenantQueryKey(userId, orgId, projectId, 'platform-atlas'),
+    queryFn: ({ signal }) => fetchPlatformAtlas(orgId, projectId, signal),
     enabled: Boolean(orgId && projectId),
   });
 
