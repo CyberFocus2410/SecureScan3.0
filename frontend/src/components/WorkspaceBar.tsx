@@ -8,7 +8,16 @@ import { fetchHealth } from '../services/api';
 
 export const WorkspaceBar: React.FC = () => {
   const { status, principal, logout } = useAuth();
-  const { organizations, projects, activeOrgId, activeProjectId, selectOrganization, selectProject } = useWorkspace();
+  const {
+    organizations,
+    projects,
+    activeOrgId,
+    activeProjectId,
+    selectOrganization,
+    selectProject,
+    provisionPersonalWorkspace,
+    provisioning,
+  } = useWorkspace();
   const { data: health } = useQuery({
     queryKey: ['assessment-health'],
     queryFn: fetchHealth,
@@ -65,6 +74,17 @@ export const WorkspaceBar: React.FC = () => {
               ))}
             </select>
           </div>
+
+          {organizations.length === 0 && (
+            <button
+              type="button"
+              disabled={provisioning}
+              onClick={() => void provisionPersonalWorkspace()}
+              className="px-2.5 py-1 rounded-md bg-emerald-600 text-white font-medium hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {provisioning ? 'Provisioning...' : 'Create Personal Workspace'}
+            </button>
+          )}
 
           <Link
             to="/workspace"

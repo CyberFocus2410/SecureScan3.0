@@ -147,6 +147,7 @@ class SwarmSummaryResponse(BaseModel):
     agents: list[SwarmAgentItem]
     persisted_tasks_count: int = 0
     persisted_approvals_count: int = 0
+    persisted_tasks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AtlasGraphNodeItem(BaseModel):
@@ -404,13 +405,29 @@ def get_platform_swarm(
 ) -> SwarmSummaryResponse:
     tasks_count = 0
     approvals_count = 0
+    persisted_tasks: list[dict[str, Any]] = []
     if organization_id and project_id:
         _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
-        tasks_count = (
+        task_rows = (
             db.query(SwarmTaskModel)
             .filter(SwarmTaskModel.organization_id == organization_id, SwarmTaskModel.project_id == project_id)
-            .count()
+            .order_by(SwarmTaskModel.created_at.desc())
+            .limit(50)
+            .all()
         )
+        tasks_count = len(task_rows)
+        persisted_tasks = [
+            {
+                "id": t.id,
+                "agent_id": t.agent_id,
+                "task_type": getattr(t, "task_type", "triage"),
+                "status": t.status,
+                "execution_mode": "deterministic_mock",
+                "summary": str(getattr(t, "summary", None) or getattr(t, "output_summary", None) or ""),
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+            }
+            for t in task_rows
+        ]
         approvals_count = (
             db.query(SwarmApprovalModel)
             .filter(SwarmApprovalModel.organization_id == organization_id, SwarmApprovalModel.project_id == project_id)
@@ -436,6 +453,7 @@ def get_platform_swarm(
         agents=items,
         persisted_tasks_count=tasks_count,
         persisted_approvals_count=approvals_count,
+        persisted_tasks=persisted_tasks,
     )
 
 
@@ -924,3 +942,8 @@ def upsert_platform_setting(
         setting_key=row.setting_key,
         setting_value=dict(row.setting_value_json or {}),
     )
+
+
+from app.api.v1.workspace_views import router as _workspace_views_router  # noqa: E402
+
+router.include_router(_workspace_views_router)

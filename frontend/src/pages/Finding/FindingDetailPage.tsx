@@ -214,6 +214,58 @@ Rules:
             </div>
           )}
 
+          {/* 3b. Evidence Provenance & Cryptographic Digest */}
+          {finding.evidence && (
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-emerald-500" />
+                Evidence Provenance &amp; Integrity
+              </h3>
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 grid sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block">Provenance</span>
+                  <span className="font-mono text-slate-800 dark:text-slate-200 break-all">{finding.evidence.provenance}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Evidence Tier</span>
+                  <span className="font-mono text-slate-800 dark:text-slate-200">{finding.evidence.tier}</span>
+                </div>
+                {typeof finding.evidence.raw_data?.evidence_digest === 'string' && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block">SHA-256 Evidence Digest</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200 break-all">{finding.evidence.raw_data.evidence_digest}</span>
+                  </div>
+                )}
+                {typeof finding.evidence.raw_data?.native_severity === 'string' && (
+                  <div>
+                    <span className="text-slate-400 block">Native Scanner Severity</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200">{finding.evidence.raw_data.native_severity}</span>
+                  </div>
+                )}
+                {typeof finding.evidence.raw_data?.source_revision === 'string' && (
+                  <div>
+                    <span className="text-slate-400 block">Source Revision</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200">{finding.evidence.raw_data.source_revision}</span>
+                  </div>
+                )}
+                {typeof finding.evidence.raw_data?.scanner_execution_ref === 'string' && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block">Scanner Execution Reference</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200 break-all">{finding.evidence.raw_data.scanner_execution_ref}</span>
+                  </div>
+                )}
+                {Array.isArray(finding.evidence.raw_data?.corroborating_evidence) && finding.evidence.raw_data.corroborating_evidence.length > 0 && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block">Corroborating Scanner Evidence</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                      {finding.evidence.raw_data.corroborating_evidence.length} corroborating record(s) preserved
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 4. How to Fix */}
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1.5 flex items-center gap-1.5">

@@ -14,6 +14,7 @@ from app.models.models import (
 )
 from app.schemas.finding import FindingCreate
 from app.schemas.enums import EvidenceTier
+from app.evidence.normalizers import normalize_file_path
 from app.scanners.base import ScannerExecutionResult
 from app.scanners.evidence_bridge import normalize_execution_result_to_evidence
 from app.services.finding_engine import compute_unified_priority, enrich_standards_mapping
@@ -118,7 +119,7 @@ def normalize_and_persist_scan_results(
             continue
 
         bridge_by_rule_loc = {
-            (bf["rule_id"], bf["start_line"], bf["end_line"]): bf
+            (bf["rule_id"], bf["file_path"], bf["start_line"], bf["end_line"]): bf
             for bf in (bridge_ev.get("findings") or [])
         }
 
@@ -157,7 +158,12 @@ def normalize_and_persist_scan_results(
             source_version = raw.source_version or res.version
             scanner_signal = f"Reported by {tool_name}"
 
-            bf_meta = bridge_by_rule_loc.get((raw.rule_id, raw.start_line, raw.end_line)) or {}
+            norm_lookup_path = normalize_file_path(raw.file_path) or "."
+            bf_meta = (
+                bridge_by_rule_loc.get((raw.rule_id, norm_lookup_path, raw.start_line, raw.end_line))
+                or bridge_by_rule_loc.get((raw.rule_id, clean_path, raw.start_line, raw.end_line))
+                or {}
+            )
             canon_rule_id = str(bf_meta.get("canonical_rule_id") or raw.rule_id)
             native_sev = str(
                 bf_meta.get("native_severity")

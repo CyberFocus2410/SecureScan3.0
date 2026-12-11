@@ -39,8 +39,18 @@ export function fetchPlatformEngines(): Promise<EnginesResponse> {
   return secureRequest<EnginesResponse>('/platform/engines');
 }
 
-export function fetchPlatformSwarm(): Promise<SwarmSummaryResponse> {
-  return secureRequest<SwarmSummaryResponse>('/platform/swarm');
+export function fetchPlatformSwarm(
+  organizationId?: string | null,
+  projectId?: string | null,
+  signal?: AbortSignal,
+): Promise<SwarmSummaryResponse> {
+  const params = new URLSearchParams();
+  if (organizationId && projectId) {
+    params.set('organization_id', organizationId);
+    params.set('project_id', projectId);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return secureRequest<SwarmSummaryResponse>(`/platform/swarm${qs}`, { signal });
 }
 
 export function fetchPlatformAtlas(organizationId: string, projectId: string): Promise<AtlasGraphResponse> {

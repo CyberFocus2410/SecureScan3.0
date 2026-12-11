@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { listOrgProjects, listOrganizations } from '../services/api';
+import { bootstrapPersonalWorkspace } from '../services/workspaceApi';
 import { OrganizationSummary, ProjectSummary } from '../types/contracts';
 import { useAuth } from './AuthContext';
 
@@ -11,10 +12,14 @@ interface WorkspaceContextValue {
   activeProjectId: string | null;
   activeOrg: OrganizationSummary | null;
   activeProject: ProjectSummary | null;
+  selectedAuditId: string | null;
   loading: boolean;
+  provisioning: boolean;
   error: string | null;
   selectOrganization: (orgId: string | null) => void;
   selectProject: (projectId: string | null) => void;
+  selectAudit: (auditId: string | null) => void;
+  provisionPersonalWorkspace: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   workspaceSignal: AbortSignal;
 }
@@ -29,7 +34,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [selectedAuditId, setSelectedAuditId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [provisioning, setProvisioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController>(new AbortController());
@@ -53,6 +60,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setProjects([]);
       setActiveOrgId(null);
       setActiveProjectId(null);
+      setSelectedAuditId(null);
       clearTenantQueries();
       return;
     }
@@ -110,6 +118,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       clearTenantQueries();
       setProjects([]);
       setActiveProjectId(null);
+      setSelectedAuditId(null);
       setActiveOrgId(orgId);
     },
     [resetAbort, clearTenantQueries]
@@ -119,10 +128,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (projectId: string | null) => {
       resetAbort();
       clearTenantQueries();
+      setSelectedAuditId(null);
       setActiveProjectId(projectId);
     },
     [resetAbort, clearTenantQueries]
   );
+
+  const selectAudit = useCallback((auditId: string | null) => {
+    setSelectedAuditId(auditId);
+  }, []);
+
+  const provisionPersonalWorkspace = useCallback(async () => {
+    setProvisioning(true);
+    setError(null);
+    try {
+      const res = await bootstrapPersonalWorkspace();
+      await loadOrganizations();
+      setActiveOrgId(res.organization_id);
+      setActiveProjectId(res.project_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to provision personal workspace.');
+    } finally {
+      setProvisioning(false);
+    }
+  }, [loadOrganizations]);
 
   const activeOrg = organizations.find((o) => o.id === activeOrgId) ?? null;
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -136,10 +165,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         activeProjectId,
         activeOrg,
         activeProject,
+        selectedAuditId,
         loading,
+        provisioning,
         error,
         selectOrganization,
         selectProject,
+        selectAudit,
+        provisionPersonalWorkspace,
         refreshWorkspace: loadOrganizations,
         workspaceSignal: abortRef.current.signal,
       }}

@@ -1,13 +1,18 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bot, ShieldCheck } from 'lucide-react';
+import { useWorkspace } from '../../auth/WorkspaceContext';
 import { fetchPlatformSwarm } from '../../services/platformApi';
+import { RestrictedCapabilityBanner, SectionCard, StatusBadge } from '../../components/ui/Primitives';
 
 export const SwarmPage: React.FC = () => {
+  const { activeOrgId, activeProjectId } = useWorkspace();
   const { data, isLoading } = useQuery({
-    queryKey: ['platform-swarm'],
-    queryFn: fetchPlatformSwarm,
+    queryKey: ['tenant', activeOrgId, activeProjectId, 'platform-swarm'],
+    queryFn: ({ signal }) => fetchPlatformSwarm(activeOrgId, activeProjectId, signal),
   });
+
+  const persistedTasks = ((data as unknown as { persisted_tasks?: Array<Record<string, unknown>> })?.persisted_tasks) ?? [];
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
@@ -18,7 +23,13 @@ export const SwarmPage: React.FC = () => {
         </p>
       </header>
 
-      <div className="grid grid-cols-3 gap-4 text-xs">
+      <RestrictedCapabilityBanner
+        title="Adaptive AI Swarm Execution Deferred to WP-05"
+        description="The A01–A24 governance registry, kill-switch enforcement, and persisted deterministic mock task records are active. Adaptive LLM-backed agent orchestration and autonomous remediation remain gated until WP-05."
+        tone="info"
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <span className="text-slate-500 block">Registered Agents</span>
           <span className="text-xl font-bold mt-1 block">{data?.total_agents ?? 24}</span>
@@ -32,6 +43,44 @@ export const SwarmPage: React.FC = () => {
           <span className="text-xl font-bold mt-1 block">Prohibited</span>
         </div>
       </div>
+
+      {activeOrgId && activeProjectId && (
+        <SectionCard
+          title={`Persisted Swarm Tasks (${persistedTasks.length})`}
+          subtitle="Real SwarmTaskModel records scoped to the active project. Deterministic mock execution is explicitly labeled."
+        >
+          {persistedTasks.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">
+              No persisted swarm tasks recorded for this project yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                    <th className="py-2 pr-3">Task ID</th>
+                    <th className="py-2 pr-3">Agent</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Execution Mode</th>
+                    <th className="py-2">Created</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {persistedTasks.map((t, idx) => (
+                    <tr key={String(t.id ?? idx)}>
+                      <td className="py-2 pr-3 font-mono">{String(t.id ?? '').slice(0, 8)}</td>
+                      <td className="py-2 pr-3 font-mono text-indigo-600 dark:text-indigo-400">{String(t.agent_id ?? '—')}</td>
+                      <td className="py-2 pr-3"><StatusBadge status={String(t.status ?? 'UNKNOWN')} /></td>
+                      <td className="py-2 pr-3"><StatusBadge status={String(t.execution_mode ?? 'deterministic_mock')} /></td>
+                      <td className="py-2 text-slate-500">{t.created_at ? new Date(String(t.created_at)).toLocaleString() : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SectionCard>
+      )}
 
       {isLoading ? (
         <p className="text-sm text-slate-500">Loading agent registry...</p>
