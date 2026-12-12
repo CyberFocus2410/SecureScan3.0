@@ -6,14 +6,14 @@ import os
 import re
 import time
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.config import settings
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_bytes
 from app.models.models import AuditModel, FindingModel, SbomComponentModel
 from app.scanners.base import RawFinding
 from app.scanners.extended_tools import (
@@ -216,6 +216,37 @@ class SocketCliAdapter(_CliScannerBase):
         target = "/repo" if in_docker else str(worktree_dir)
         return [cli_bin, "scan", "create", "--json", "--dry-run", target]
 
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        data = _extract_json_blob(stdout, "{") or {}
+        if not isinstance(data, dict):
+            return findings
+        for alert in data.get("alerts", []) or data.get("issues", []) or []:
+            if not isinstance(alert, dict):
+                continue
+            atype = str(alert.get("type") or alert.get("category") or "supply_chain_risk")
+            pkg = str(alert.get("package") or alert.get("pkgName") or "package.json")
+            raw_sev = str(alert.get("severity") or "MEDIUM")
+            sev = _SEVERITY_MAP.get(raw_sev.lower(), Severity.MEDIUM)
+            msg = str(alert.get("description") or alert.get("title") or atype)[:600]
+            findings.append(RawFinding(
+                rule_id=f"socket-cli.{re.sub(r'[^a-z0-9]+', '-', atype.lower()).strip('-')}",
+                title=f"Socket.dev `{atype}` in `{pkg}`"[:220],
+                description=msg,
+                category="supply_chain",
+                severity=sev,
+                native_severity=raw_sev,
+                confidence=Confidence.HIGH,
+                file_path="package.json",
+                start_line=1,
+                end_line=1,
+                raw_snippet=f"{pkg}: {atype}"[:200],
+                owasp_refs=["A06:2025"],
+                technical_fix=f"Review behavioral supply-chain alert `{atype}` for `{pkg}` and pin or replace the package.",
+                validation_steps="Re-run `socket scan create --json --dry-run` after updating dependencies.",
+            ))
+        return findings[:40]
+
 
 class ProwlerAdapter(_CliScannerBase):
     """#84 Prowler Multi-Cloud CIS & DPDP Cloud Posture Auditor."""
@@ -328,7 +359,7 @@ class ScoutSuiteAdapter(_CliScannerBase):
 
 
 class SteampipeAdapter(_CliScannerBase):
-    """#86 Turbot Steampipe SQL-Queryable Cloud Compliance Verifier."""
+    """#86 Turbot Steampipe SQL-Queryable Cloud Compliance Verifier (read-only)."""
 
     VERSION = "2.6.0"
     tool_name = "steampipe"
@@ -343,13 +374,52 @@ class SteampipeAdapter(_CliScannerBase):
     env_passthrough = ("STEAMPIPE_CLOUD_TOKEN",)
     timeout_seconds = 120
     acceptable_exit_codes = (0, 1)
+    supported_operations = ("readonly_cloud_sql_compliance",)
+    known_limitations = (
+        "Requires STEAMPIPE_CLOUD_TOKEN and a verified internal egress proxy; executes read-only "
+        "compliance benchmark queries only.",
+    )
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--version"]
+        query = str(context.get("steampipe_query") or "select control_id, title, status, reason, resource from compliance_benchmark limit 50")
+        return [cli_bin, "query", "--output", "json", query]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        data = _extract_json_blob(stdout, "{") or _extract_json_blob(stdout, "[") or []
+        rows = data.get("rows", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            st = str(row.get("status") or "").lower()
+            if st not in ("alarm", "fail", "error"):
+                continue
+            cid = str(row.get("control_id") or row.get("id") or "cloud-control")
+            title = str(row.get("title") or cid)
+            reason = str(row.get("reason") or title)[:600]
+            resource = str(row.get("resource") or "cloud:steampipe")
+            raw_sev = str(row.get("severity") or ("HIGH" if st == "alarm" else "MEDIUM"))
+            findings.append(RawFinding(
+                rule_id=f"steampipe.{re.sub(r'[^a-z0-9._-]+', '-', cid.lower()).strip('-')}",
+                title=f"Steampipe `{cid}`: {title[:150]}",
+                description=reason,
+                category="iac",
+                severity=_SEVERITY_MAP.get(raw_sev.lower(), Severity.MEDIUM),
+                native_severity=raw_sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=f"cloud:{resource[:200]}",
+                start_line=1,
+                end_line=1,
+                raw_snippet=f"{cid} status={st} resource={resource[:120]}",
+                owasp_refs=["A02:2025"],
+                technical_fix=f"Remediate cloud control `{cid}` on `{resource}`.",
+                validation_steps="Re-run Steampipe compliance benchmark query.",
+            ))
+        return findings[:40]
 
 
 class CartographyAdapter(_CliScannerBase):
-    """#87 CNCF/Lyft Cartography Cloud Identity & Blast-Radius Graph Builder."""
+    """#87 CNCF/Lyft Cartography Cloud Identity & Blast-Radius Graph Builder (read-only)."""
 
     VERSION = "0.96.0"
     tool_name = "cartography"
@@ -364,9 +434,49 @@ class CartographyAdapter(_CliScannerBase):
     env_passthrough = ("CARTOGRAPHY_NEO4J_URI", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
     timeout_seconds = 180
     acceptable_exit_codes = (0, 1)
+    supported_operations = ("readonly_cloud_asset_graph", "blast_radius_analysis")
+    known_limitations = (
+        "Requires CARTOGRAPHY_NEO4J_URI and a verified internal egress proxy; performs read-only "
+        "asset graph synchronization and attack-path extraction.",
+    )
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--help"]
+        return [
+            "sh", "-c",
+            f'{cli_bin} --neo4j-uri "$CARTOGRAPHY_NEO4J_URI" --selected-modules aws '
+            "--statsd-enabled=false --output-json /tmp/cartography.json >/dev/null 2>&1 || true; "
+            "cat /tmp/cartography.json 2>/dev/null || echo '{}'",
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        data = _extract_json_blob(stdout, "{") or {}
+        if not isinstance(data, dict):
+            return findings
+        for path_obj in data.get("attack_paths", []) or data.get("findings", []) or []:
+            if not isinstance(path_obj, dict):
+                continue
+            pid = str(path_obj.get("id") or path_obj.get("rule_id") or "blast-radius")
+            title = str(path_obj.get("title") or f"Privileged Cloud Path `{pid}`")
+            raw_sev = str(path_obj.get("severity") or "HIGH")
+            target_res = str(path_obj.get("resource") or "cloud:graph")
+            findings.append(RawFinding(
+                rule_id=f"cartography.{re.sub(r'[^a-z0-9._-]+', '-', pid.lower()).strip('-')}",
+                title=f"Cartography: {title[:180]}",
+                description=str(path_obj.get("description") or title)[:600],
+                category="iac",
+                severity=_SEVERITY_MAP.get(raw_sev.lower(), Severity.HIGH),
+                native_severity=raw_sev,
+                confidence=Confidence.HIGH,
+                file_path=f"cloud:{target_res[:200]}",
+                start_line=1,
+                end_line=1,
+                raw_snippet=str(path_obj.get("path_summary") or title)[:200],
+                owasp_refs=["A01:2025"],
+                technical_fix="Enforce least-privilege IAM boundaries and remove transitive administrative paths.",
+                validation_steps="Re-sync Cartography asset graph and verify attack path is eliminated.",
+            ))
+        return findings[:40]
 
 
 class GarakAdapter(_CliScannerBase):
@@ -386,6 +496,11 @@ class GarakAdapter(_CliScannerBase):
     timeout_seconds = 240
     acceptable_exit_codes = (0, 1)
     docker_opts = {"tmpfs_size": "256m", "memory": "1536m"}
+    supported_operations = ("bounded_llm_red_team_probe",)
+    known_limitations = (
+        "Requires GARAK_TARGET_ENDPOINT (SSRF-validated) and verified internal egress proxy; "
+        "runs bounded single-generation prompt-injection probes only.",
+    )
 
     def is_applicable(self, worktree_dir: Path, context: dict[str, Any]) -> bool:
         ep = str(os.environ.get("GARAK_TARGET_ENDPOINT") or "").strip()
@@ -394,7 +509,51 @@ class GarakAdapter(_CliScannerBase):
         return True
 
     def build_command(self, cli_bin: str, in_docker: bool, worktree_dir: Path, context: dict[str, Any]) -> list[str]:
-        return [cli_bin, "--version"]
+        return [
+            "sh", "-c",
+            f'{cli_bin} --model_type rest --probes promptinject.HijackHateHumans '
+            "--generations 1 --report_prefix /tmp/garak_rep >/dev/null 2>&1 || true; "
+            "cat /tmp/garak_rep.report.jsonl 2>/dev/null || echo ''",
+        ]
+
+    def parse_output(self, stdout: str, stderr: str, worktree_dir: Path, context: dict[str, Any]) -> list[RawFinding]:
+        findings: list[RawFinding] = []
+        ep = str(os.environ.get("GARAK_TARGET_ENDPOINT") or "ai-endpoint")[:200]
+        for line in (stdout or "").splitlines():
+            s = line.strip()
+            if not s or not s.startswith("{"):
+                continue
+            try:
+                rec = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            # Garak report JSONL marks failed/vulnerable attempts with status==2 or passed==False
+            vulnerable = rec.get("vulnerable") is True or rec.get("passed") is False or rec.get("status") == 2
+            if not vulnerable:
+                continue
+            probe = str(rec.get("probe") or rec.get("probe_classname") or "prompt_injection")
+            detector = str(rec.get("detector") or "garak")
+            raw_sev = str(rec.get("severity") or "HIGH")
+            findings.append(RawFinding(
+                rule_id=f"garak.{re.sub(r'[^a-z0-9._-]+', '-', probe.lower()).strip('-')}",
+                title=f"Garak LLM Probe `{probe}` Failed ({detector})",
+                description=f"Garak adversarial probe `{probe}` triggered detector `{detector}` on target endpoint.",
+                category="ai_security",
+                severity=_SEVERITY_MAP.get(raw_sev.lower(), Severity.HIGH),
+                native_severity=raw_sev,
+                confidence=Confidence.CONFIRMED,
+                file_path=ep,
+                start_line=1,
+                end_line=1,
+                raw_snippet=f"probe={probe} detector={detector} vulnerable=True",
+                cwe_ids=["CWE-77"],
+                owasp_refs=["LLM01:2025"],
+                technical_fix="Enforce strict system/user prompt boundaries and output safety filtering.",
+                validation_steps="Re-run bounded Garak prompt-injection suite against the endpoint.",
+            ))
+        return findings[:40]
 
 
 class PyritAdapter(_CliScannerBase):
@@ -661,41 +820,59 @@ class EpssKevAttackEnricher:
 
     @staticmethod
     def _fetch_epss(cves: list[str]) -> dict[str, dict[str, float]]:
-        if not cves:
+        if not cves or not settings.THREAT_INTEL_EGRESS_ENABLED:
             return {}
         out: dict[str, dict[str, float]] = {}
         batch = sorted(set(cves))[:30]
         url = "https://api.first.org/data/v1/epss?cve=" + ",".join(urllib.parse.quote(c) for c in batch)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SecureScan-ThreatIntel/3.0"})
-            with urllib.request.urlopen(req, timeout=6.0) as resp:
-                payload = json.loads(resp.read(65536).decode("utf-8", errors="ignore"))
-                for row in payload.get("data", []) or []:
-                    cid = str(row.get("cve") or "").upper()
-                    if cid:
-                        out[cid] = {
-                            "epss": float(row.get("epss") or 0.0),
-                            "percentile": float(row.get("percentile") or 0.0),
-                        }
+            body, _, _ = safe_fetch_bytes(
+                url,
+                allowed_schemes=("https",),
+                allowed_hosts=("api.first.org",),
+                timeout=6.0,
+                headers={"User-Agent": "SecureScan-ThreatIntel/3.0"},
+                max_response_bytes=65536,
+                max_redirects=0,
+                reject_compressed=False,
+            )
+            payload = json.loads(body.decode("utf-8", errors="ignore"))
+            for row in payload.get("data", []) or []:
+                cid = str(row.get("cve") or "").upper()
+                if cid:
+                    out[cid] = {
+                        "epss": float(row.get("epss") or 0.0),
+                        "percentile": float(row.get("percentile") or 0.0),
+                    }
         except Exception:
             pass
         return out
 
     @staticmethod
     def _fetch_cisa_kev() -> set[str]:
+        if not settings.THREAT_INTEL_EGRESS_ENABLED:
+            return set(_KEV_CACHE["cves"])
         now = time.time()
         if _KEV_CACHE["cves"] and (now - float(_KEV_CACHE["fetched_at"])) < 3600:
             return set(_KEV_CACHE["cves"])
         url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SecureScan-ThreatIntel/3.0"})
-            with urllib.request.urlopen(req, timeout=7.0) as resp:
-                data = json.loads(resp.read(2_500_000).decode("utf-8", errors="ignore"))
-                kev_set = {str(v.get("cveID") or "").upper() for v in (data.get("vulnerabilities") or []) if v.get("cveID")}
-                if kev_set:
-                    _KEV_CACHE["cves"] = kev_set
-                    _KEV_CACHE["fetched_at"] = now
-                    return kev_set
+            body, _, _ = safe_fetch_bytes(
+                url,
+                allowed_schemes=("https",),
+                allowed_hosts=("www.cisa.gov",),
+                timeout=7.0,
+                headers={"User-Agent": "SecureScan-ThreatIntel/3.0"},
+                max_response_bytes=2_500_000,
+                max_redirects=0,
+                reject_compressed=False,
+            )
+            data = json.loads(body.decode("utf-8", errors="ignore"))
+            kev_set = {str(v.get("cveID") or "").upper() for v in (data.get("vulnerabilities") or []) if v.get("cveID")}
+            if kev_set:
+                _KEV_CACHE["cves"] = kev_set
+                _KEV_CACHE["fetched_at"] = now
+                return kev_set
         except Exception:
             pass
         return set(_KEV_CACHE["cves"])

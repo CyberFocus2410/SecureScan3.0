@@ -1,0 +1,16 @@
+# SecureScan 3.0 — WP-01R Security Verification Record
+
+**Branch / Commit:** `wo/wp01-execution-infra` @ `3f4f50ad24b43e89d9f4c70a1177bcfb173edbff`  
+**Disposition:** `WP01_BLOCKED` (see Blockers #1–#3)
+
+## Security & Isolation Verification Matrix
+
+| Task | Control / Attack Surface | Method & Evidence | Verdict |
+|---|---|---|---|
+| **Task 01** | Production execution fail-closed gates (`SANDBOX_ALLOW_HOSTED_SUBPROCESS`, `hosted-container`, `subprocess-dev`, `DEBUG`, `OIDC_ALLOW_INSECURE_HTTP_LOCALHOST`, empty `REDIS_URL`) | Inspected `config.py`, `assessment_execution.py`, `sandbox/__init__.py`, `hosted_container.py`, `subprocess_dev.py`; ran `probe_task01_02_08` (`TASK01 VALIDATE VIOLATIONS COUNTS: [2, 2, 2, 2, 1, 2]`) + `pytest -W error` (`task-6372`). | PASS (API `local_ok` minor debt noted) |
+| **Task 02** | Worker Redis heartbeat TTL expiry & worker-side local revalidation against forged Redis beacons | Live Redis `redis:7.4.1-alpine` TTL test (`task-6382`: `API_NO_DOCKER_BEFORE_TTL: (True, 'docker') AVAILABLE` -> `AFTER_TTL: (False, None) UNAVAILABLE`), unreachable Redis denial (`TASK02 API WHEN REDIS UNREACHABLE`), forged beacon (`TASK02 WORKER WITH FAKE REDIS HB + NO LOCAL DOCKER: UNAVAILABLE`). | PASS (Redis auth ACL debt noted) |
+| **Task 03** | API/worker separation, Docker flags (`--read-only`, `--cap-drop=ALL`, `--user=1000:1000`, `no-new-privileges`), and Compose `bubblewrap` runtime | Audited Compose/Dockerfiles (`api` has zero Docker socket; container flags enforced in `docker.py`); tested Compose worker command in `securescan-012b-static:local` -> `VER_EXIT=0` vs **`BWRAP_EXIT=1`** (`No permissions to create new namespace`). | **BLOCKED (Blocker #1)** |
+| **Task 04** | Static network isolation (`--network=none`), redirect revalidation, and egress control | Live redirect server probe (`task-6367`): `ScopedCrawler` (`dast/crawler.py:115`) & `DatabaseRuntimeScanner._probe_admin_uis` (`database_runtime.py:161`) followed `302 -> http://169.254.169.254/latest/meta-data/`; 10 static SCA adapters set `allow_network=True` -> raw `--network=bridge`. | **BLOCKED (Blocker #2)** |
+| **Task 05** | Per-job container termination, multi-worker isolation, lease fencing, crashed-job recovery | `probe_task05` (`task-6367`): `0/12` pipeline containers carry `securescan.job_id`, `reconcile_startup()` deleted active peer container `['securescan-job-worker1-active']`, and crashed `SCANNING` audit remained `SCANNING` after redelivery. | **BLOCKED (Blocker #3)** |
+| **Task 06** | Tenant-scoped storage containment, archive traversal/symlink/zip-bomb bounds, RBAC report export | Inspected `storage_paths.py`, `repositories.py`, `reports.py`, `repo_upload.py`, `github_import.py`; ran `test_wp01_lifecycle_and_hardening.py` + `test_tenant_isolation.py` + `test_rbac_authorization.py` (`task-6372`, 79 passed). | PASS (TruffleHog `git log` hooksPath note) |
+| **Task 08** | Health/admin authz (`401`/`403`), zero secret leaks in admin responses, receipts, logs & subprocess args | Inspected `health.py`, `admin.py`, `docker.py` env passthrough (`TASK08 PASSTHROUGH ARGS LEAK VALUE?: False`); ran `test_route_inventory_default_deny.py` + `test_wp01_*` (`task-6372`). | PASS |

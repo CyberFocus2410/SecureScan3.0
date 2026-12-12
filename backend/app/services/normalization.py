@@ -9,11 +9,14 @@ from app.models.models import (
     AuditModel,
     FindingModel,
     EvidenceModel,
+    RepositoryModel,
     ScannerRunModel
 )
 from app.schemas.finding import FindingCreate
 from app.schemas.enums import EvidenceTier
+from app.evidence.normalizers import normalize_file_path
 from app.scanners.base import ScannerExecutionResult
+from app.scanners.evidence_bridge import normalize_execution_result_to_evidence
 from app.services.finding_engine import compute_unified_priority, enrich_standards_mapping
 
 
@@ -32,13 +35,31 @@ def normalize_and_persist_scan_results(
     if not audit:
         return 0, False
 
+    repo = db.query(RepositoryModel).filter(RepositoryModel.id == audit.repository_id).first() if audit.repository_id else None
+    source_revision = (
+        getattr(repo, "last_commit_sha", None)
+        or getattr(repo, "commit_sha", None)
+        or (audit.coverage_json or {}).get("commit_sha")
+    )
+
     has_failures = False
     total_findings = 0
 
-    # 1. Record Scanner Runs
+    # 1. Normalize via Evidence Bridge and record Scanner Runs
+    bridge_results: list[tuple[ScannerExecutionResult, dict]] = []
     for res in scanner_results:
         if res.status not in ("COMPLETED", "NOT_APPLICABLE"):
             has_failures = True
+
+        bridge_ev = normalize_execution_result_to_evidence(
+            res,
+            audit_id=audit_id,
+            organization_id=getattr(audit, "organization_id", None),
+            project_id=getattr(audit, "project_id", None),
+            source_revision=source_revision,
+            execution_receipt_ref=res.execution_ref,
+        )
+        bridge_results.append((res, bridge_ev))
 
         scanner_name = res.scanner.value if hasattr(res.scanner, "value") else str(res.scanner)
         run_model = ScannerRunModel(
@@ -55,6 +76,11 @@ def normalize_and_persist_scan_results(
                 "external_status": res.external_status,
                 "exit_code": res.exit_code,
                 "validation": "RECORDED_EXECUTION" if res.status == "COMPLETED" else "NOT_VERIFIED",
+                "outcome": bridge_ev.get("outcome"),
+                "canonical_evidence_state": bridge_ev.get("canonical_evidence_state"),
+                "deduplicated_count": bridge_ev.get("deduplicated_count", 0),
+                "evidence_metadata": bridge_ev.get("evidence_metadata") or {},
+                "source_revision": source_revision,
             },
             error_code=res.error_code or (res.error_message[:50] if res.error_message else None)
         )
@@ -62,8 +88,8 @@ def normalize_and_persist_scan_results(
         db.commit()
 
     # 2. Collect and deduplicate findings across scanners
-    # Deduplication map key: (canonical_path, start_line, end_line, category)
-    dedupe_map: dict[tuple[str, int, int, str], FindingModel] = {}
+    # Deduplication map key: (canonical_path, start_line, end_line, category, canonical_rule_id)
+    dedupe_map: dict[tuple[str, int, int, str, str], FindingModel] = {}
 
     TEST_AND_FIXTURE_PREFIXES = (
         "fixtures/",
@@ -87,10 +113,15 @@ def normalize_and_persist_scan_results(
         "venv/",
     )
 
-    for res in scanner_results:
-        # Normalize raw findings through adapter
-        if not res.raw_findings:
+    for res, bridge_ev in bridge_results:
+        # Normalize raw findings through adapter (skip non-COMPLETED/readiness-only outputs)
+        if not res.raw_findings or str(res.status).upper() != "COMPLETED":
             continue
+
+        bridge_by_rule_loc = {
+            (bf["rule_id"], bf["file_path"], bf["start_line"], bf["end_line"]): bf
+            for bf in (bridge_ev.get("findings") or [])
+        }
 
         for raw in res.raw_findings:
             # Deterministic fingerprint
@@ -127,10 +158,25 @@ def normalize_and_persist_scan_results(
             source_version = raw.source_version or res.version
             scanner_signal = f"Reported by {tool_name}"
 
-            dedupe_key = (clean_path, raw.start_line, raw.end_line, raw.category)
+            norm_lookup_path = normalize_file_path(raw.file_path) or "."
+            bf_meta = (
+                bridge_by_rule_loc.get((raw.rule_id, norm_lookup_path, raw.start_line, raw.end_line))
+                or bridge_by_rule_loc.get((raw.rule_id, clean_path, raw.start_line, raw.end_line))
+                or {}
+            )
+            canon_rule_id = str(bf_meta.get("canonical_rule_id") or raw.rule_id)
+            native_sev = str(
+                bf_meta.get("native_severity")
+                or raw.native_severity
+                or (raw.severity.value if hasattr(raw.severity, "value") else str(raw.severity))
+            )
+            ev_digest = str(bf_meta.get("evidence_digest") or fingerprint)
+            dedupe_fp = str(bf_meta.get("dedupe_fingerprint") or fingerprint)
+
+            dedupe_key = (clean_path, raw.start_line, raw.end_line, raw.category, canon_rule_id)
 
             if dedupe_key in dedupe_map:
-                # Merge secondary scanner metadata into existing finding with signals
+                # Merge secondary scanner metadata into existing finding AND preserve supporting evidence
                 existing = dedupe_map[dedupe_key]
                 merged_cwes = sorted(list(set(existing.cwe_ids or []).union(set(raw.cwe_ids))))
                 merged_owasps = sorted(list(set(existing.owasp_refs or []).union(set(raw.owasp_refs))))
@@ -141,6 +187,34 @@ def normalize_and_persist_scan_results(
                 if scanner_signal not in signals:
                     signals.append(scanner_signal)
                 existing.signals = signals
+
+                # Preserve secondary supporting evidence row so corroboration is never discarded
+                db.add(EvidenceModel(
+                    id=str(uuid.uuid4()),
+                    audit_id=audit_id,
+                    finding_id=existing.id,
+                    tier=EvidenceTier.E1_SOURCE_CODE.value,
+                    path=clean_path,
+                    start_line=raw.start_line,
+                    end_line=raw.end_line,
+                    redacted_excerpt=clean_snippet,
+                    raw_data={
+                        **(raw.raw_metadata or {}),
+                        "tool_id": tool_name,
+                        "tool_version": source_version,
+                        "native_severity": native_sev,
+                        "normalized_severity": raw.severity.value if hasattr(raw.severity, "value") else str(raw.severity),
+                        "canonical_rule_id": canon_rule_id,
+                        "dedupe_fingerprint": dedupe_fp,
+                        "evidence_digest": ev_digest,
+                        "source_revision": source_revision,
+                        "organization_id": getattr(audit, "organization_id", None),
+                        "project_id": getattr(audit, "project_id", None),
+                        "scanner_execution_ref": res.execution_ref,
+                        "corroborated_secondary": True,
+                    },
+                    provenance=f"{tool_name}:{source_version}:{raw.rule_id}",
+                ))
             else:
                 finding_id = str(uuid.uuid4())
                 sev_val = raw.severity.value if hasattr(raw.severity, "value") else str(raw.severity)
@@ -218,7 +292,20 @@ def normalize_and_persist_scan_results(
                     start_line=raw.start_line,
                     end_line=raw.end_line,
                     redacted_excerpt=clean_snippet,
-                    raw_data={**(raw.raw_metadata or {}), "scanner_execution_ref": res.execution_ref},
+                    raw_data={
+                        **(raw.raw_metadata or {}),
+                        "tool_id": tool_name,
+                        "tool_version": source_version,
+                        "native_severity": native_sev,
+                        "normalized_severity": sev_val,
+                        "canonical_rule_id": canon_rule_id,
+                        "dedupe_fingerprint": dedupe_fp,
+                        "evidence_digest": ev_digest,
+                        "source_revision": source_revision,
+                        "organization_id": getattr(audit, "organization_id", None),
+                        "project_id": getattr(audit, "project_id", None),
+                        "scanner_execution_ref": res.execution_ref,
+                    },
                     provenance=f"{tool_name}:{source_version}:{raw.rule_id}"
                 )
                 db.add(evidence_model)

@@ -1206,6 +1206,7 @@ def test_adversarial_migrations_014_upgrade_downgrade_010_reupgrade_sqlite(tmp_p
             "atlas_nodes",
             "atlas_edges",
             "swarm_tasks",
+            "swarm_execution_leases",
             "swarm_approvals",
             "risk_scenarios",
             "remediation_proposals",

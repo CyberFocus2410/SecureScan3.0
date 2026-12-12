@@ -45,11 +45,21 @@ def create_or_run_report(audit_id: str, format_str: str, session_id: str, db: Se
             status_code=400,
         )
 
+    from app.core.storage_paths import report_audit_dir
+
     report_id = str(uuid.uuid4())
     base_real = os.path.realpath(REPORTS_STORAGE_DIR)
     os.makedirs(base_real, exist_ok=True)
-    audit_reports_dir = os.path.realpath(os.path.join(base_real, audit_id))
-    if not audit_reports_dir.startswith(base_real + os.sep):
+    try:
+        audit_reports_dir = str(
+            report_audit_dir(
+                audit_id,
+                organization_id=audit.organization_id,
+                project_id=audit.project_id,
+                base_dir=Path(base_real),
+            )
+        )
+    except ValueError:
         raise SecureScanException(
             code=ErrorCode.ERR_VALIDATION_ERROR,
             message="Invalid report directory.",

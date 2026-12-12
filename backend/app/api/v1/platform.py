@@ -116,6 +116,8 @@ class EngineSummaryItem(BaseModel):
     category: str
     state: str
     pinned_tools: list[str] = Field(default_factory=list)
+    tool_counts: dict[str, int] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class EnginesResponse(BaseModel):
@@ -145,6 +147,7 @@ class SwarmSummaryResponse(BaseModel):
     agents: list[SwarmAgentItem]
     persisted_tasks_count: int = 0
     persisted_approvals_count: int = 0
+    persisted_tasks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AtlasGraphNodeItem(BaseModel):
@@ -368,6 +371,7 @@ def get_platform_engines(
             import logging
             logging.getLogger(__name__).warning("Failed to read tools.lock metadata: %s", exc)
 
+    runtime_summary = reg.summarize_runtime_capabilities()
     items = [
         EngineSummaryItem(
             engine_id=e.engine_id,
@@ -375,6 +379,12 @@ def get_platform_engines(
             category=e.category,
             state=e.state.value,
             pinned_tools=sorted(tools_by_engine.get(e.engine_id, [])),
+            tool_counts={
+                k: int(v)
+                for k, v in runtime_summary.get(e.engine_id, {}).items()
+                if isinstance(v, int)
+            },
+            limitations=list(e.limitations),
         )
         for e in entries
     ]
@@ -395,13 +405,38 @@ def get_platform_swarm(
 ) -> SwarmSummaryResponse:
     tasks_count = 0
     approvals_count = 0
+    persisted_tasks: list[dict[str, Any]] = []
     if organization_id and project_id:
         _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
-        tasks_count = (
+        task_rows = (
             db.query(SwarmTaskModel)
             .filter(SwarmTaskModel.organization_id == organization_id, SwarmTaskModel.project_id == project_id)
-            .count()
+            .order_by(SwarmTaskModel.created_at.desc())
+            .limit(50)
+            .all()
         )
+        tasks_count = len(task_rows)
+        persisted_tasks = [
+            {
+                "id": t.id,
+                "agent_id": t.agent_id,
+                "task_type": getattr(t, "task_type", "triage"),
+                "status": t.status,
+                "execution_mode": str(
+                    (t.result_json or {}).get("execution_mode")
+                    or (t.payload_json or {}).get("execution_mode")
+                    or "deterministic_mock"
+                ),
+                "summary": str(
+                    (t.result_json or {}).get("summary")
+                    or getattr(t, "summary", None)
+                    or getattr(t, "output_summary", None)
+                    or ""
+                )[:300],
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+            }
+            for t in task_rows
+        ]
         approvals_count = (
             db.query(SwarmApprovalModel)
             .filter(SwarmApprovalModel.organization_id == organization_id, SwarmApprovalModel.project_id == project_id)
@@ -427,7 +462,198 @@ def get_platform_swarm(
         agents=items,
         persisted_tasks_count=tasks_count,
         persisted_approvals_count=approvals_count,
+        persisted_tasks=persisted_tasks,
     )
+
+
+class SwarmProvidersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    local_only_mode: bool = True
+    silent_mock_fallback_allowed: bool = False
+    providers: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SwarmRunStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    assessment_id: str = Field(..., min_length=1)
+    execution_mode: Literal["model_driven", "deterministic_fixture"] = "deterministic_fixture"
+    provider: Optional[str] = None
+    model_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
+
+
+class SwarmRunsListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str
+    project_id: str
+    total: int
+    limit: int
+    offset: int
+    runs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.get("/swarm/providers", response_model=SwarmProvidersResponse)
+def get_swarm_providers(
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+) -> SwarmProvidersResponse:
+    """Return authoritative WP-05 model provider readiness (never exposes raw API keys)."""
+    _ = principal
+    from app.swarm.llm import list_provider_readiness
+
+    return SwarmProvidersResponse(
+        local_only_mode=True,
+        silent_mock_fallback_allowed=False,
+        providers=[p.model_dump() for p in list_provider_readiness(probe_local=True)],
+    )
+
+
+@router.post("/swarm/runs", dependencies=[Depends(require_csrf_and_origin)])
+def start_swarm_run(
+    body: SwarmRunStartRequest,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Start a bounded, tenant-scoped WP-05 Swarm investigation run (explicit mode, no silent mock fallback)."""
+    from app.swarm.context_memory import TenantContextAccessError
+    from app.swarm.fencing import SwarmLeaseFencingError, default_worker_id
+    from app.swarm.gateway import QuotaExceededSwarmError, ToolPermissionDeniedError
+    from app.swarm.intelligence import plan_and_execute_swarm_run
+    from app.swarm.llm import ProviderUnavailableError
+
+    # WP-05A BLOCKER-02: Require PROJECT_READ (404 cross-tenant) AND ASSESSMENT_EXECUTE (403 read-only roles)
+    _authorize_project_read(principal, db, body.organization_id, body.project_id, Permission.PROJECT_READ)
+    try:
+        return plan_and_execute_swarm_run(
+            db,
+            principal=principal,
+            organization_id=body.organization_id,
+            project_id=body.project_id,
+            assessment_id=body.assessment_id,
+            execution_mode=body.execution_mode,
+            requested_provider=body.provider,
+            requested_model=body.model_id,
+            idempotency_key=body.idempotency_key,
+            worker_id=default_worker_id(),
+        )
+    except ToolPermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except TenantContextAccessError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (SwarmLeaseFencingError, PermissionError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProviderUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=f"{exc.error_class.value}: {exc}") from exc
+    except QuotaExceededSwarmError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@router.get("/swarm/runs", response_model=SwarmRunsListResponse)
+def list_swarm_runs(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> SwarmRunsListResponse:
+    """List persisted WP-05 Swarm runs scoped strictly to an authorized project."""
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    q = (
+        db.query(SwarmTaskModel)
+        .filter(
+            SwarmTaskModel.organization_id == organization_id,
+            SwarmTaskModel.project_id == project_id,
+            SwarmTaskModel.task_type == "swarm_run",
+        )
+        .order_by(SwarmTaskModel.created_at.desc())
+    )
+    total = q.count()
+    rows = q.offset(offset).limit(limit).all()
+    runs = [
+        {
+            "run_id": r.id,
+            "status": r.status,
+            "assessment_id": (r.payload_json or {}).get("assessment_id"),
+            "execution_mode": (r.payload_json or {}).get("execution_mode", "deterministic_fixture"),
+            "plan_source": (r.payload_json or {}).get("plan_source", "deterministic_rule"),
+            "provider": (r.payload_json or {}).get("provider", "mock"),
+            "model_id": (r.payload_json or {}).get("model_id", "deterministic-fixture-v1"),
+            "tasks_count": len((r.result_json or {}).get("tasks") or (r.payload_json or {}).get("plan") or []),
+            "verifications_count": len((r.result_json or {}).get("verifications") or []),
+            "resource_usage": (r.result_json or {}).get("resource_usage") or {},
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+    return SwarmRunsListResponse(
+        organization_id=organization_id,
+        project_id=project_id,
+        total=total,
+        limit=limit,
+        offset=offset,
+        runs=runs,
+    )
+
+
+@router.get("/swarm/runs/{run_id}")
+def get_swarm_run_detail(
+    run_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return validated plan, DAG tasks, observations, verification outcomes, tool activity, usage & report."""
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    row = (
+        db.query(SwarmTaskModel)
+        .filter(
+            SwarmTaskModel.id == run_id,
+            SwarmTaskModel.organization_id == organization_id,
+            SwarmTaskModel.project_id == project_id,
+            SwarmTaskModel.task_type == "swarm_run",
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Swarm run not found in authorized project scope.")
+    return {
+        "run_id": row.id,
+        "status": row.status,
+        "payload": row.payload_json or {},
+        "result": row.result_json or {},
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.post("/swarm/runs/{run_id}/cancel", dependencies=[Depends(require_csrf_and_origin)])
+def cancel_swarm_run_endpoint(
+    run_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Durably cancel a tenant-scoped Swarm run."""
+    from app.swarm.gateway import ToolPermissionDeniedError
+    from app.swarm.intelligence import cancel_swarm_run
+
+    # WP-05A BLOCKER-02: Require PROJECT_READ (404 cross-tenant) AND ASSESSMENT_EXECUTE (403 read-only roles)
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return cancel_swarm_run(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            run_id=run_id,
+        )
+    except ToolPermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/atlas", response_model=AtlasGraphResponse)
@@ -455,7 +681,7 @@ def get_platform_atlas(
         project_id=project_id,
         nodes=[
             AtlasGraphNodeItem(
-                node_id=n.node_id,
+                node_id=n.id,
                 node_type=n.node_type,
                 name=n.name,
                 source_file=n.source_file,
@@ -464,10 +690,10 @@ def get_platform_atlas(
         ],
         edges=[
             AtlasGraphEdgeItem(
-                edge_id=e.edge_id,
+                edge_id=e.id,
                 source_node_id=e.source_node_id,
                 target_node_id=e.target_node_id,
-                relationship=e.relationship,
+                relationship=e.relation_type,
                 label=e.label,
                 source_file=e.source_file,
                 line_range=e.line_range,
@@ -476,6 +702,150 @@ def get_platform_atlas(
             for e in edges
         ],
         non_promotion_notice="Inferred edges are never promoted to or displayed as observed facts.",
+    )
+
+
+@router.get("/atlas/summary")
+def get_platform_atlas_summary(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded WP-06 Atlas summary, ontology version, available revisions, and limitations."""
+    from app.atlas.intelligence import get_atlas_summary
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    return get_atlas_summary(
+        db, principal=principal, organization_id=organization_id, project_id=project_id, revision=revision
+    )
+
+
+@router.get("/atlas/nodes/{node_id}/neighborhood")
+def get_platform_atlas_node_neighborhood(
+    node_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    depth: int = Query(default=1, ge=1, le=3),
+    limit: int = Query(default=50, ge=1, le=100),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Expand bounded neighborhood around a validated tenant-scoped Atlas node."""
+    from app.atlas.intelligence import get_node_neighborhood
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return get_node_neighborhood(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            node_id=node_id,
+            depth=depth,
+            limit=limit,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/atlas/risk-paths")
+def get_platform_atlas_risk_paths(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    max_depth: int = Query(default=5, ge=1, le=8),
+    max_paths: int = Query(default=25, ge=1, le=50),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded defensive POTENTIAL_PATH risk paths (never confirmed exploitation)."""
+    from app.atlas.graph import AtlasGraphBudgets
+    from app.atlas.intelligence import analyze_defensive_risk_paths
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    return analyze_defensive_risk_paths(
+        db,
+        principal=principal,
+        organization_id=organization_id,
+        project_id=project_id,
+        revision=revision,
+        budgets=AtlasGraphBudgets(max_traversal_depth=max_depth, max_paths=max_paths),
+    )
+
+
+@router.get("/atlas/blast-radius")
+def get_platform_atlas_blast_radius(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    target_node_key: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    max_depth: int = Query(default=4, ge=1, le=8),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded upstream/downstream potential blast-radius impact from a target node."""
+    from app.atlas.graph import AtlasGraphBudgets
+    from app.atlas.intelligence import analyze_blast_radius
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return analyze_blast_radius(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            target_node_key=target_node_key,
+            revision=revision,
+            budgets=AtlasGraphBudgets(max_traversal_depth=max_depth),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/atlas/compare")
+def get_platform_atlas_compare(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    base_revision: str = Query(..., min_length=1),
+    target_revision: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compare two immutable Atlas graph revisions within the same authorized project."""
+    from app.atlas.intelligence import compare_revisions
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return compare_revisions(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            base_revision=base_revision,
+            target_revision=target_revision,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/atlas/export")
+def get_platform_atlas_export(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Export machine-readable, tenant-scoped, secret-redacted Atlas intelligence report."""
+    from app.atlas.intelligence import export_atlas_report
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    return export_atlas_report(
+        db, principal=principal, organization_id=organization_id, project_id=project_id, revision=revision
     )
 
 
@@ -915,3 +1285,8 @@ def upsert_platform_setting(
         setting_key=row.setting_key,
         setting_value=dict(row.setting_value_json or {}),
     )
+
+
+from app.api.v1.workspace_views import router as _workspace_views_router  # noqa: E402
+
+router.include_router(_workspace_views_router)

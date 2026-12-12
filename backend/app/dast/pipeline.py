@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.assessment_execution import execution_capabilities
 
 from app.core.errors import TargetNotVerifiedError, ConsentRequiredError, DastDisabledError, SSRFBlockedError
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 from app.dast.crawler import ScopedCrawler, CrawledPage
 from app.dast.tls_scanner import TlsScanner
 from app.dast.headers_cors import HeadersAndCorsAnalyzer
@@ -173,10 +173,16 @@ class DastPipeline:
                     try:
                         s_host = urlparse(s_url).hostname
                         if s_host and s_host.lower() in [h.lower() for h in allowed_hosts]:
-                            with httpx.Client(timeout=3.0) as client:
-                                r = client.get(s_url)
-                                if r.status_code == 200:
-                                    scripts_dict[s_url] = r.text
+                            status_code, body_bytes, _, _ = safe_fetch_response(
+                                s_url,
+                                allowed_hosts=allowed_hosts,
+                                timeout=3.0,
+                                max_redirects=2,
+                                max_response_bytes=1_000_000,
+                                reject_compressed=False,
+                            )
+                            if status_code == 200:
+                                scripts_dict[s_url] = body_bytes.decode("utf-8", errors="ignore")
                     except Exception as exc:
                         logger.warning("Failed to fetch script %s: %s", s_url, exc)
 

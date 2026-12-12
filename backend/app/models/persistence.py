@@ -56,6 +56,45 @@ class SwarmTaskModel(Base):
     updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
+class SwarmExecutionLeaseModel(Base):
+    """Authoritative persisted single-owner execution lease for a Swarm run (WP-05B Tasks 01-05)."""
+
+    __tablename__ = "swarm_execution_leases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "organization_id"],
+            ["projects.id", "projects.organization_id"],
+            ondelete="RESTRICT",
+            name="fk_swarm_exec_leases_project_org",
+        ),
+        ForeignKeyConstraint(
+            ["run_id"],
+            ["swarm_tasks.id"],
+            ondelete="CASCADE",
+            name="fk_swarm_exec_leases_run",
+        ),
+        UniqueConstraint("run_id", name="uq_swarm_exec_leases_run_id"),
+        CheckConstraint(
+            "state IN ('active', 'revoked', 'released', 'expired')",
+            name="ck_swarm_exec_leases_state",
+        ),
+        CheckConstraint("attempt >= 1", name="ck_swarm_exec_leases_attempt"),
+    )
+
+    id = Column(String(36), primary_key=True, default=_uuid)
+    run_id = Column(String(36), nullable=False, index=True)
+    organization_id = Column(String(36), nullable=False, index=True)
+    project_id = Column(String(36), nullable=False, index=True)
+    worker_id = Column(String(128), nullable=False)
+    lease_token = Column(String(64), nullable=False)
+    attempt = Column(Integer, nullable=False, default=1)
+    state = Column(String(32), nullable=False, default="active")
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
 class SwarmApprovalModel(Base):
     """Persisted AI Swarm human approval record with anti-self-approval constraint (WO-06)."""
 

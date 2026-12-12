@@ -20,6 +20,7 @@ class Settings(BaseSettings):
 
     # Redis & RQ
     REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_PASSWORD: str | None = None
     RQ_QUEUE_NAME: str = "securescan_audits"
 
     # Governance & Dates
@@ -35,6 +36,12 @@ class Settings(BaseSettings):
     SANDBOX_BACKEND: str = "auto"
     SANDBOX_IMAGE: str = "securescan-012b-static:local"
     SANDBOX_ALLOW_HOSTED_SUBPROCESS: bool = False
+    SCANNER_NETWORK_POLICY_MODE: str = "deny"  # "deny" | "egress_proxy"
+    SCANNER_EGRESS_PROXY_URL: str | None = None
+    SCANNER_EGRESS_DOCKER_NETWORK: str = "securescan-egress"
+    THREAT_INTEL_EGRESS_ENABLED: bool = False
+    SECURESCAN_PROCESS_ROLE: str = "all"  # "api" | "worker" | "all"
+    WORKER_HEARTBEAT_TTL_SECONDS: int = 45
 
     # AI Swarm LLM & Remediation Integrations (opt-in)
     SWARM_LLM_PROVIDER: str = "mock"
@@ -143,6 +150,7 @@ class Settings(BaseSettings):
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent
     POLICY_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "policies"
     WORKTREE_STORAGE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "tmp" / "worktrees"
+    EVIDENCE_STORAGE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "tmp" / "evidence"
     REPORTS_STORAGE_DIR: Path = Path(__file__).resolve().parent.parent.parent.parent / "tmp" / "reports"
 
     # AI Configuration (Optional P1)
@@ -157,4 +165,57 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def is_production_environment(cfg: Settings | None = None) -> bool:
+    """Return True when the configured runtime environment is production."""
+    c = cfg or settings
+    return (c.ENVIRONMENT or "").strip().lower() in ("production", "prod")
+
+
+def validate_production_settings(cfg: Settings | None = None) -> list[str]:
+    """Return a list of blocking configuration violations when running in production."""
+    c = cfg or settings
+    violations: list[str] = []
+    if (c.ENVIRONMENT or "").strip().lower() not in ("production", "prod"):
+        return violations
+    if c.DEBUG:
+        violations.append("DEBUG must be false in production.")
+    if c.SANDBOX_ALLOW_HOSTED_SUBPROCESS:
+        violations.append("SANDBOX_ALLOW_HOSTED_SUBPROCESS must be false in production; unisolated host subprocess execution is forbidden.")
+    if (c.SANDBOX_BACKEND or "").strip().lower() in ("hosted-container", "subprocess-dev", "subprocess"):
+        violations.append(f"SANDBOX_BACKEND='{c.SANDBOX_BACKEND}' is forbidden in production.")
+    if c.OIDC_ALLOW_INSECURE_HTTP_LOCALHOST:
+        violations.append("OIDC_ALLOW_INSECURE_HTTP_LOCALHOST must be false in production.")
+    if c.EXECUTION_ENABLED and not (c.REDIS_URL or "").strip():
+        violations.append("REDIS_URL is required when EXECUTION_ENABLED=true in production.")
+    if (c.REDIS_URL or "").strip():
+        from urllib.parse import urlparse
+
+        parsed_redis = urlparse(c.REDIS_URL.strip())
+        if parsed_redis.scheme not in ("redis", "rediss"):
+            violations.append("REDIS_URL must use redis:// or rediss:// scheme in production.")
+        elif not parsed_redis.password and not (getattr(c, "REDIS_PASSWORD", None) or "").strip():
+            violations.append("REDIS_URL must configure authentication credentials in production.")
+    net_mode = (getattr(c, "SCANNER_NETWORK_POLICY_MODE", "deny") or "deny").strip().lower()
+    if net_mode not in ("deny", "egress_proxy"):
+        violations.append(f"Unsupported SCANNER_NETWORK_POLICY_MODE='{net_mode}'.")
+    elif net_mode == "egress_proxy":
+        proxy_raw = (getattr(c, "SCANNER_EGRESS_PROXY_URL", None) or "").strip()
+        if not proxy_raw:
+            violations.append("SCANNER_EGRESS_PROXY_URL is required when SCANNER_NETWORK_POLICY_MODE='egress_proxy'.")
+        else:
+            from urllib.parse import urlparse
+            parsed_proxy = urlparse(proxy_raw)
+            p_host = (parsed_proxy.hostname or "").strip().lower()
+            if parsed_proxy.scheme.lower() not in ("http", "https") or not p_host:
+                violations.append("SCANNER_EGRESS_PROXY_URL must use http(s):// with a valid hostname.")
+            elif p_host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or p_host.endswith(".localhost"):
+                violations.append("SCANNER_EGRESS_PROXY_URL cannot use a loopback host in production.")
+        egress_net = (getattr(c, "SCANNER_EGRESS_DOCKER_NETWORK", "") or "").strip().lower()
+        if not egress_net or egress_net in ("bridge", "host", "none", "default", "docker0"):
+            violations.append(
+                f"SCANNER_EGRESS_DOCKER_NETWORK='{egress_net}' is forbidden in production; specify a dedicated '--internal' Docker network."
+            )
+    return violations
 

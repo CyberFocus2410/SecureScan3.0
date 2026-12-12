@@ -18,7 +18,19 @@ import { OidcCallbackPage } from './pages/Auth/OidcCallbackPage';
 import { SessionsPage } from './pages/Auth/SessionsPage';
 import { WorkspacePage } from './pages/Workspace/WorkspacePage';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
-import { DomainSubsystemPage } from './pages/Platform/DomainSubsystemPage';
+import { ApplicationsPage } from './pages/Subsystems/ApplicationsPage';
+import { AssessmentsPage } from './pages/Subsystems/AssessmentsPage';
+import { CodeIntelligencePage } from './pages/Subsystems/CodeIntelligencePage';
+import { SecurityHubPage } from './pages/Subsystems/SecurityHubPage';
+import { DependenciesPage } from './pages/Subsystems/DependenciesPage';
+import { CredentialsPage } from './pages/Subsystems/CredentialsPage';
+import { FunctionalTestingPage } from './pages/Subsystems/FunctionalTestingPage';
+import { ApiIntelligencePage } from './pages/Subsystems/ApiIntelligencePage';
+import { DatabasePage } from './pages/Subsystems/DatabasePage';
+import { PerformancePage } from './pages/Subsystems/PerformancePage';
+import { InfrastructurePage } from './pages/Subsystems/InfrastructurePage';
+import { AiSecurityPage } from './pages/Subsystems/AiSecurityPage';
+import { IntegrationsPage } from './pages/Subsystems/IntegrationsPage';
 import { AtlasPage } from './pages/Platform/AtlasPage';
 import { SwarmPage } from './pages/Platform/SwarmPage';
 import { CompliancePage } from './pages/Platform/CompliancePage';
@@ -157,27 +169,27 @@ export const App: React.FC = () => {
                     <Route path="/compare" element={<ProtectedRoute><ComparePage /></ProtectedRoute>} />
                     <Route path="/findings/:findingId" element={<ProtectedRoute><FindingDetailPage /></ProtectedRoute>} />
                     <Route path="/admin/tools" element={<ProtectedRoute><ToolHealthPage /></ProtectedRoute>} />
-                    <Route path="/applications" element={<ProtectedRoute><DomainSubsystemPage specKey="applications" /></ProtectedRoute>} />
-                    <Route path="/assessments" element={<ProtectedRoute><DomainSubsystemPage specKey="assessments" /></ProtectedRoute>} />
+                    <Route path="/applications" element={<ProtectedRoute><ApplicationsPage /></ProtectedRoute>} />
+                    <Route path="/assessments" element={<ProtectedRoute><AssessmentsPage /></ProtectedRoute>} />
                     <Route path="/swarm" element={<ProtectedRoute><SwarmPage /></ProtectedRoute>} />
                     <Route path="/atlas" element={<ProtectedRoute><AtlasPage /></ProtectedRoute>} />
-                    <Route path="/code-intelligence" element={<ProtectedRoute><DomainSubsystemPage specKey="code-intelligence" /></ProtectedRoute>} />
-                    <Route path="/security" element={<ProtectedRoute><DomainSubsystemPage specKey="security-hub" /></ProtectedRoute>} />
-                    <Route path="/dependencies" element={<ProtectedRoute><DomainSubsystemPage specKey="dependencies" /></ProtectedRoute>} />
-                    <Route path="/credentials" element={<ProtectedRoute><DomainSubsystemPage specKey="credentials" /></ProtectedRoute>} />
-                    <Route path="/functional-testing" element={<ProtectedRoute><DomainSubsystemPage specKey="functional-testing" /></ProtectedRoute>} />
-                    <Route path="/api-intelligence" element={<ProtectedRoute><DomainSubsystemPage specKey="api-intelligence" /></ProtectedRoute>} />
-                    <Route path="/database" element={<ProtectedRoute><DomainSubsystemPage specKey="database" /></ProtectedRoute>} />
-                    <Route path="/performance" element={<ProtectedRoute><DomainSubsystemPage specKey="performance" /></ProtectedRoute>} />
-                    <Route path="/infrastructure" element={<ProtectedRoute><DomainSubsystemPage specKey="infrastructure" /></ProtectedRoute>} />
-                    <Route path="/ai-security" element={<ProtectedRoute><DomainSubsystemPage specKey="ai-security" /></ProtectedRoute>} />
+                    <Route path="/code-intelligence" element={<ProtectedRoute><CodeIntelligencePage /></ProtectedRoute>} />
+                    <Route path="/security" element={<ProtectedRoute><SecurityHubPage /></ProtectedRoute>} />
+                    <Route path="/dependencies" element={<ProtectedRoute><DependenciesPage /></ProtectedRoute>} />
+                    <Route path="/credentials" element={<ProtectedRoute><CredentialsPage /></ProtectedRoute>} />
+                    <Route path="/functional-testing" element={<ProtectedRoute><FunctionalTestingPage /></ProtectedRoute>} />
+                    <Route path="/api-intelligence" element={<ProtectedRoute><ApiIntelligencePage /></ProtectedRoute>} />
+                    <Route path="/database" element={<ProtectedRoute><DatabasePage /></ProtectedRoute>} />
+                    <Route path="/performance" element={<ProtectedRoute><PerformancePage /></ProtectedRoute>} />
+                    <Route path="/infrastructure" element={<ProtectedRoute><InfrastructurePage /></ProtectedRoute>} />
+                    <Route path="/ai-security" element={<ProtectedRoute><AiSecurityPage /></ProtectedRoute>} />
                     <Route path="/compliance" element={<ProtectedRoute><CompliancePage /></ProtectedRoute>} />
                     <Route path="/financial-risk" element={<ProtectedRoute><FinancialRiskPage /></ProtectedRoute>} />
                     <Route path="/remediation" element={<ProtectedRoute><RemediationPage /></ProtectedRoute>} />
                     <Route path="/monitoring" element={<ProtectedRoute><MonitoringPage /></ProtectedRoute>} />
                     <Route path="/release-gates" element={<ProtectedRoute><ReleaseGatesPage /></ProtectedRoute>} />
                     <Route path="/reports" element={<ProtectedRoute><ReportsCenterPage /></ProtectedRoute>} />
-                    <Route path="/integrations" element={<ProtectedRoute><DomainSubsystemPage specKey="integrations" /></ProtectedRoute>} />
+                    <Route path="/integrations" element={<ProtectedRoute><IntegrationsPage /></ProtectedRoute>} />
                     <Route path="/settings" element={<ProtectedRoute><WorkspacePage /></ProtectedRoute>} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>

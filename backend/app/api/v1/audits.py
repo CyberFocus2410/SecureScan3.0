@@ -284,6 +284,18 @@ def start_audit(
             log_audit_event(db, audit_id, "FAILED", "ERROR", "Audit queue submission failed.")
             raise HTTPException(status_code=503, detail="Required audit queue is unavailable.")
 
+    try:
+        from app.execution.scheduler import ExecutionScheduler
+
+        sched = ExecutionScheduler(settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db")
+        sched.enqueue(
+            tenant_id=str(new_audit.organization_id or session_id),
+            engine_id="audit_pipeline",
+            idempotency_key=f"audit:{audit_id}",
+        )
+    except Exception:
+        pass
+
     return {
         "audit_id": audit_id,
         "status": "QUEUED",
@@ -330,12 +342,46 @@ def get_audit_events(
 @router.post("/{audit_id}/cancel")
 def cancel_audit(
     audit_id: str,
+    cooperative: bool = Query(
+        default=False,
+        description="When true, signal an active IMPORTING/SCANNING/NORMALIZING audit to abort cooperatively.",
+    ),
     principal: AuthenticatedPrincipal | None = Depends(get_optional_mutation_principal),
     session_id: str = Depends(get_session_id),
     db: Session = Depends(get_db)
 ):
-    """Prevent a queued audit from starting. Running work is unaffected."""
+    """Cancel a queued audit, or cooperatively request cancellation when cooperative=true."""
     audit = authorize_audit_access(db, audit_id=audit_id, principal=principal, session_id=session_id, permission=Permission.PROJECT_ADMIN)
+
+    def _signal_cancel_backends() -> None:
+        try:
+            from redis import Redis
+            from rq.job import Job
+
+            with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=0.5, socket_timeout=0.5) as conn:
+                conn.setex(f"securescan:audit:cancel:{audit_id}", 3600, "1")
+                try:
+                    rq_job = Job.fetch(audit_id, connection=conn)
+                    rq_job.cancel()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            from app.execution.scheduler import ExecutionScheduler
+
+            sched_db = settings.EVIDENCE_STORAGE_DIR / "execution_scheduler.db"
+            if sched_db.exists():
+                sched = ExecutionScheduler(sched_db)
+                with sched._conn() as conn:
+                    row = conn.execute(
+                        "SELECT job_id, tenant_id FROM execution_jobs WHERE idempotency_key = ?",
+                        (f"{audit.organization_id or audit.session_id}:audit:{audit_id}",),
+                    ).fetchone()
+                if row:
+                    sched.cancel_job(row["job_id"], tenant_id=row["tenant_id"])
+        except Exception:
+            pass
 
     cancelled = db.query(AuditModel).filter_by(id=audit_id, status="QUEUED").update({
         "status": "FAILED",
@@ -344,6 +390,7 @@ def cancel_audit(
     })
     if cancelled:
         db.commit()
+        _signal_cancel_backends()
         log_audit_event(
             db, audit_id=audit_id, stage="CANCELLED", state="FAILED",
             message="Queued audit cancelled before execution.",
@@ -354,6 +401,25 @@ def cancel_audit(
     db.refresh(audit)
     if audit.current_stage == "CANCELLED":
         return {"audit_id": audit_id, "status": audit.status, "message": "Audit was already cancelled."}
+
+    if cooperative and audit.status in ("IMPORTING", "SCANNING", "NORMALIZING"):
+        audit.coverage_json = {**(audit.coverage_json or {}), "cancel_requested": True}
+        db.commit()
+        _signal_cancel_backends()
+        log_audit_event(
+            db,
+            audit_id=audit_id,
+            stage="CANCEL_REQUESTED",
+            state="FAILED",
+            message="Cooperative cancellation requested for active audit.",
+        )
+        return {
+            "audit_id": audit_id,
+            "status": audit.status,
+            "cancel_requested": True,
+            "message": "Cooperative cancellation requested.",
+        }
+
     raise HTTPException(status_code=409, detail="Only queued audits can be cancelled safely.")
 
 

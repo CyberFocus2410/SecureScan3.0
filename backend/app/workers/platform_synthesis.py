@@ -49,6 +49,8 @@ def materialize_platform_3_0_artifacts(
     target_url: str | None = None,
     dast_summary: dict[str, Any] | None = None,
     dpdp_summary: dict[str, Any] | None = None,
+    lease_check: Any | None = None,
+    execution_context: Any | None = None,
 ) -> dict[str, int]:
     """Populate CanonicalFindings, Atlas, Risk, Remediation, Gateway, and Swarm tables for tenant-scoped audits."""
     if not audit.organization_id or not audit.project_id:
@@ -111,27 +113,68 @@ def materialize_platform_3_0_artifacts(
         )
         counts["canonical_findings"] += 1
 
-    # 2. Repository Intelligence & Atlas (only when source tree exists on disk)
+    # 2. Repository Intelligence & Atlas (only when source tree exists on disk; immutable revision-scoped + lease-fenced)
     if target_dir is not None and target_dir.exists():
         try:
+            from app.atlas.intelligence import (
+                associate_findings_to_graph,
+                discover_trust_boundaries,
+                extract_bounded_static_dataflow,
+                persist_atlas_with_fence,
+            )
+
+            def _authoritative_atlas_lease_check() -> bool:
+                if lease_check is not None:
+                    if not bool(lease_check()):
+                        return False
+                # Always verify the persisted AuditModel is still owned and not cancelled in DB.
+                live_audit = (
+                    db.query(AuditModel)
+                    .filter(
+                        AuditModel.id == audit.id,
+                        AuditModel.organization_id == org_id,
+                        AuditModel.project_id == proj_id,
+                    )
+                    .first()
+                )
+                if live_audit is None or str(live_audit.status or "").upper() in ("CANCELLED", "CANCELED", "FAILED"):
+                    return False
+                return True
+
+            rev = audit.commit_sha or "HEAD"
             idx_res = index_repository(
                 target_dir,
-                revision=audit.commit_sha or "HEAD",
+                revision=rev,
                 organization_id=org_id,
                 project_id=proj_id,
                 repository_id=repo.id,
                 max_files=1000,
             )
-            n_nodes, n_edges = idx_res.graph.persist_to_db(
+            extract_bounded_static_dataflow(target_dir, idx_res.graph, revision=rev)
+            discover_trust_boundaries(idx_res.graph, revision=rev)
+            associate_findings_to_graph(
                 db,
+                idx_res.graph,
+                organization_id=org_id,
+                project_id=proj_id,
+                assessment_id=audit.id,
+                revision=rev,
+            )
+            n_nodes, n_edges = persist_atlas_with_fence(
+                db,
+                idx_res.graph,
                 organization_id=org_id,
                 project_id=proj_id,
                 repository_id=repo.id,
-                replace_existing=True,
+                revision=rev,
+                assessment_id=audit.id,
+                lease_check=_authoritative_atlas_lease_check,
                 commit=False,
             )
             counts["atlas_nodes"] = n_nodes
             counts["atlas_edges"] = n_edges
+        except PermissionError:
+            raise
         except Exception as exc:
             import logging
             logging.getLogger(__name__).warning("Atlas indexing synthesis skipped due to error: %s", exc)
@@ -186,7 +229,7 @@ def materialize_platform_3_0_artifacts(
                 "description": getattr(f, "description", None),
                 "severity": f.severity,
                 "priority": getattr(f, "priority", None),
-                "scanner_name": getattr(f, "scanner_name", None),
+                "scanner_name": getattr(f, "tool", None) or getattr(f, "scanner_name", None),
                 "file_path": f.file_path,
                 "start_line": f.start_line,
                 "snippet": getattr(f, "redacted_snippet", None),

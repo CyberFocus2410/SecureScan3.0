@@ -207,7 +207,7 @@ def get_fix_pack_export(
             "severity": getattr(f, "severity", None),
             "priority": getattr(f, "priority", None),
             "confidence": getattr(f, "confidence", None),
-            "scanner_name": getattr(f, "scanner_name", None),
+            "scanner_name": getattr(f, "tool", None) or getattr(f, "scanner_name", None),
             "cwe_ids": getattr(f, "cwe_ids", None),
             "owasp_refs": getattr(f, "owasp_refs", None),
             "file_path": f.file_path,

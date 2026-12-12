@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
-    "test": "tsx tests/phase026-security.test.tsx",
+    "test": "tsx tests/phase026-security.test.tsx && tsx tests/wp03-subsystems.test.tsx && tsx tests/wp03a-cache-isolation.test.tsx",
     "test:e2e": "playwright test"
   },
   "dependencies": {

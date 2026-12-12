@@ -2,8 +2,8 @@
 import ipaddress
 import re
 import socket
-from urllib.parse import urlparse
-from typing import Sequence, Optional, Dict, Any
+from typing import Callable, Sequence, Optional, Dict, Any
+from urllib.parse import urljoin, urlparse
 import httpx
 
 from app.core.errors import SSRFBlockedError
@@ -222,6 +222,102 @@ def resolve_and_pin_destination(
     return origin, origin.copy_with(host=addresses[0]), host
 
 
+def safe_fetch_response(
+    url: str,
+    *,
+    method: str = "GET",
+    allowed_schemes: Sequence[str] = ("https", "http"),
+    allowed_hosts: Sequence[str] | None = None,
+    allow_localhost_loopback: bool = False,
+    allowed_loopback_hosts: Sequence[str] | None = None,
+    timeout: float = 10.0,
+    headers: Optional[Dict[str, str]] = None,
+    max_response_bytes: int = 1_000_000,
+    max_redirects: int = 0,
+    hop_validator: Callable[[str], tuple[bool, str]] | None = None,
+    content: bytes | None = None,
+    data: Dict[str, str] | None = None,
+    transport: httpx.BaseTransport | None = None,
+    reject_compressed: bool = True,
+    return_redirect: bool = False,
+) -> tuple[int, bytes, Dict[str, str], str]:
+    """
+    Connect only to validated, DNS-pinned addresses with disabled implicit redirects,
+    disabled proxy env inheritance (`trust_env=False`), strict hop validation, and size caps.
+    Returns `(status_code, body_bytes, response_headers, final_url)`.
+    """
+    redirects_remaining = max(0, min(int(max_redirects), 5))
+    current_url = url
+    visited_hops: set[str] = set()
+
+    while True:
+        if hop_validator is not None:
+            hop_ok, hop_reason = hop_validator(current_url)
+            if not hop_ok:
+                raise SSRFBlockedError(hop_reason or "Outbound destination rejected by hop policy.")
+
+        origin, destination, host = resolve_and_pin_destination(
+            current_url,
+            allowed_schemes=allowed_schemes,
+            allowed_hosts=allowed_hosts,
+            allow_localhost_loopback=allow_localhost_loopback,
+            allowed_loopback_hosts=allowed_loopback_hosts,
+        )
+        req_headers = httpx.Headers(headers)
+        req_headers["Host"] = origin.netloc.decode("ascii")
+        req_headers.setdefault("User-Agent", "SecureScan-Verifier/2.0")
+        if reject_compressed:
+            req_headers["Accept-Encoding"] = "identity"
+
+        client_kwargs: dict[str, Any] = {
+            "timeout": timeout,
+            "follow_redirects": False,
+            "trust_env": False,
+        }
+        if transport is not None:
+            client_kwargs["transport"] = transport
+
+        with httpx.Client(**client_kwargs) as client:
+            with client.stream(
+                method,
+                destination,
+                headers=req_headers,
+                content=content,
+                data=data,
+                extensions={"sni_hostname": host},
+            ) as response:
+                if response.is_redirect:
+                    if redirects_remaining <= 0:
+                        if return_redirect:
+                            return response.status_code, b"", dict(response.headers), str(origin)
+                        raise SSRFBlockedError("Redirect blocked by outbound request policy.")
+                    location = response.headers.get("location") or response.headers.get("Location")
+                    if not location or not str(location).strip():
+                        raise SSRFBlockedError("Redirect response missing Location header.")
+                    next_url = urljoin(str(origin), str(location).strip())
+                    if next_url in visited_hops:
+                        raise SSRFBlockedError("Redirect loop detected and blocked.")
+                    visited_hops.add(str(origin))
+                    current_url = next_url
+                    redirects_remaining -= 1
+                    continue
+
+                if reject_compressed and response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    raise SSRFBlockedError("Encoded outbound response rejected.")
+                body = bytearray()
+                if response.is_stream_consumed:
+                    chunks = (response.content,)
+                elif reject_compressed:
+                    chunks = response.iter_raw(chunk_size=8192)
+                else:
+                    chunks = response.iter_bytes(chunk_size=8192)
+                for chunk in chunks:
+                    if len(body) + len(chunk) > max_response_bytes:
+                        raise SSRFBlockedError("Outbound response exceeded the configured limit.")
+                    body.extend(chunk)
+                return response.status_code, bytes(body), dict(response.headers), str(origin)
+
+
 def safe_fetch_bytes(
     url: str,
     *,
@@ -233,53 +329,32 @@ def safe_fetch_bytes(
     timeout: float = 10.0,
     headers: Optional[Dict[str, str]] = None,
     max_response_bytes: int = 1_000_000,
+    max_redirects: int = 0,
+    hop_validator: Callable[[str], tuple[bool, str]] | None = None,
     content: bytes | None = None,
     data: Dict[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
     reject_compressed: bool = True,
 ) -> tuple[int, bytes, Dict[str, str]]:
     """Connect only to a validated, DNS-pinned address with strict redirect/size/proxy controls."""
-    origin, destination, host = resolve_and_pin_destination(
+    status_code, body, resp_headers, _final_url = safe_fetch_response(
         url,
+        method=method,
         allowed_schemes=allowed_schemes,
         allowed_hosts=allowed_hosts,
         allow_localhost_loopback=allow_localhost_loopback,
         allowed_loopback_hosts=allowed_loopback_hosts,
+        timeout=timeout,
+        headers=headers,
+        max_response_bytes=max_response_bytes,
+        max_redirects=max_redirects,
+        hop_validator=hop_validator,
+        content=content,
+        data=data,
+        transport=transport,
+        reject_compressed=reject_compressed,
     )
-    req_headers = httpx.Headers(headers)
-    req_headers["Host"] = origin.netloc.decode("ascii")
-    req_headers.setdefault("User-Agent", "SecureScan-Verifier/2.0")
-    if reject_compressed:
-        req_headers["Accept-Encoding"] = "identity"
-
-    client_kwargs: dict[str, Any] = {
-        "timeout": timeout,
-        "follow_redirects": False,
-        "trust_env": False,
-    }
-    if transport is not None:
-        client_kwargs["transport"] = transport
-
-    with httpx.Client(**client_kwargs) as client:
-        with client.stream(
-            method,
-            destination,
-            headers=req_headers,
-            content=content,
-            data=data,
-            extensions={"sni_hostname": host},
-        ) as response:
-            if response.is_redirect:
-                raise SSRFBlockedError("Redirect blocked by outbound request policy.")
-            if reject_compressed and response.headers.get("Content-Encoding", "identity").lower() != "identity":
-                raise SSRFBlockedError("Encoded outbound response rejected.")
-            body = bytearray()
-            chunks = (response.content,) if response.is_stream_consumed else response.iter_raw(chunk_size=8192)
-            for chunk in chunks:
-                if len(body) + len(chunk) > max_response_bytes:
-                    raise SSRFBlockedError("Outbound response exceeded the configured limit.")
-                body.extend(chunk)
-            return response.status_code, bytes(body), dict(response.headers)
+    return status_code, body, resp_headers
 
 
 def safe_fetch(

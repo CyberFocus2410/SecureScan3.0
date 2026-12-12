@@ -6,13 +6,11 @@ import re
 import socket
 import ssl
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any
 
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 from app.evidence.schemas import redact_evidence_text
 from app.scanners.base import RawFinding, ScannerExecutionResult
 from app.scanners.extended_tools import (
@@ -23,39 +21,28 @@ from app.scanners.extended_tools import (
 from app.schemas.enums import Confidence, ScannerName, Severity
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def _safe_http_probe(
     url: str,
     *,
     headers: dict[str, str] | None = None,
     timeout: float = 8.0,
 ) -> tuple[int, dict[str, str], str]:
-    """Execute a single non-redirecting SSRF-checked HTTP GET probe."""
+    """Execute a single non-redirecting DNS-pinned SSRF-checked HTTP GET probe."""
     assert_safe_target_url(url)
     req_headers = {"User-Agent": "SecureScan-DefensiveAuditor/3.0"}
     if headers:
         req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers, method="GET")
-    ctx = ssl.create_default_context()
-    opener = urllib.request.build_opener(_NoRedirectHandler, urllib.request.HTTPSHandler(context=ctx))
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            status = int(resp.status)
-            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-            body = resp.read(32768).decode("utf-8", errors="ignore")
-            return status, resp_headers, body
-    except urllib.error.HTTPError as exc:
-        resp_headers = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
-        body = ""
-        try:
-            body = exc.read(16384).decode("utf-8", errors="ignore")
-        except Exception:
-            pass
-        return int(exc.code), resp_headers, body
+    status, body_bytes, raw_headers, _ = safe_fetch_response(
+        url,
+        headers=req_headers,
+        timeout=timeout,
+        max_response_bytes=32768,
+        max_redirects=0,
+        return_redirect=True,
+        reject_compressed=False,
+    )
+    resp_headers = {k.lower(): v for k, v in raw_headers.items()}
+    return int(status), resp_headers, body_bytes.decode("utf-8", errors="ignore")
 
 
 def _require_target_url(context: dict[str, Any]) -> str:

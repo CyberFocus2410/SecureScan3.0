@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.core.safe_fetch import assert_safe_target_url
+from app.core.safe_fetch import assert_safe_target_url, safe_fetch_response
 from app.core.tools import find_cli_tool
 from app.evidence.schemas import redact_evidence_text
 from app.scanners.base import (
@@ -18,6 +18,7 @@ from app.scanners.base import (
     ScannerExecutionResult,
     ScannerMetadata,
 )
+from app.sandbox.base import SandboxUnavailableError, ScannerNetworkPolicyError
 from app.scanners.runner import execute_sandboxed_command, is_docker_sandbox_active, sandbox_tool_available
 from app.schemas.enums import Confidence, ScannerName, Severity
 from app.schemas.finding import FindingCreate, FindingRemediation
@@ -101,14 +102,32 @@ class HttpxProbeAdapter(BaseScannerAdapter):
                         source_tool="httpx_probe",
                         fallback=False,
                     )
+            except (ScannerNetworkPolicyError, SandboxUnavailableError) as exc:
+                return ScannerExecutionResult(
+                    scanner=ScannerName.CUSTOM,
+                    version=self.VERSION,
+                    status="NOT_VERIFIED",
+                    duration_ms=int((time.time() - start) * 1000),
+                    error_code="NETWORK_POLICY_BLOCKED",
+                    error_message=redact_evidence_text(str(exc)),
+                    source_tool="httpx_probe",
+                    fallback=False,
+                )
             except Exception as exc:
                 logger.warning("httpx CLI probe failed (%s); falling back to Python httpx", exc)
 
-        # Safe passive read-only Python httpx probe
+        # Safe passive read-only Python outbound probe via trusted DNS-pinned transport
         try:
-            with httpx.Client(timeout=8.0, follow_redirects=False) as client:
-                resp = client.get(target_url)
-            findings = self._analyze_headers(target_url, dict(resp.headers))
+            assert_safe_target_url(target_url)
+            _, _, resp_headers, _ = safe_fetch_response(
+                target_url,
+                timeout=8.0,
+                max_redirects=0,
+                return_redirect=True,
+                max_response_bytes=524_288,
+                reject_compressed=False,
+            )
+            findings = self._analyze_headers(target_url, dict(resp_headers))
             return ScannerExecutionResult(
                 scanner=ScannerName.CUSTOM,
                 version=httpx.__version__,

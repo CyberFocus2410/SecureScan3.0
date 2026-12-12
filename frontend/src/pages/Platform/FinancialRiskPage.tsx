@@ -6,7 +6,7 @@ import { fetchPlatformFinancialRisk } from '../../services/platformApi';
 export const FinancialRiskPage: React.FC = () => {
   const { data, isLoading } = useQuery({
     queryKey: ['platform-financial-risk'],
-    queryFn: fetchPlatformFinancialRisk,
+    queryFn: ({ signal }) => fetchPlatformFinancialRisk(signal),
   });
 
   return (

@@ -1,4 +1,5 @@
 """SecureScan AI FastAPI application entry point."""
+import logging
 import os
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ if _paths_to_add:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from app.core.config import settings
+from app.core.config import settings, validate_production_settings
 from app.core.errors import (
     SecureScanException,
     securescan_exception_handler,
@@ -63,6 +64,13 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 # Mount API v1 router
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)
+
+_prod_violations = validate_production_settings(settings)
+if _prod_violations:
+    logging.getLogger("securescan.config").error(
+        "Production safety configuration violation(s) detected: %s",
+        "; ".join(_prod_violations),
+    )
 
 
 @app.get("/")

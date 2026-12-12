@@ -5,6 +5,9 @@ export interface OpenApiPaths {
   '/': {
     GET: true;
   };
+  '/api/v1/admin/operations': {
+    GET: true;
+  };
   '/api/v1/admin/tools': {
     GET: true;
   };
@@ -188,6 +191,24 @@ export interface OpenApiPaths {
   '/api/v1/platform/atlas': {
     GET: true;
   };
+  '/api/v1/platform/atlas/blast-radius': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/compare': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/export': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/nodes/{node_id}/neighborhood': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/risk-paths': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/summary': {
+    GET: true;
+  };
   '/api/v1/platform/compliance': {
     GET: true;
   };
@@ -220,6 +241,43 @@ export interface OpenApiPaths {
     PUT: true;
   };
   '/api/v1/platform/swarm': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm/providers': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm/runs': {
+    GET: true;
+    POST: true;
+  };
+  '/api/v1/platform/swarm/runs/{run_id}': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm/runs/{run_id}/cancel': {
+    POST: true;
+  };
+  '/api/v1/platform/workspace/applications': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/assessments': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/bootstrap': {
+    POST: true;
+  };
+  '/api/v1/platform/workspace/dependencies': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/engineering': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/findings': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/integrations': {
+    GET: true;
+  };
+  '/api/v1/platform/workspace/performance': {
     GET: true;
   };
   '/api/v1/reports/{report_id}': {
@@ -287,6 +345,29 @@ export interface AIExplanation {
 
 export interface AdminSessionRevokeResponse {
   revoked_count: number;
+}
+
+export interface ApplicationRepoItem {
+  canonical_url: string;
+  default_branch: string;
+  detected_frameworks?: Array<string>;
+  detected_languages?: Array<string>;
+  github_owner: string;
+  github_repo: string;
+  id: string;
+  last_commit_sha?: string | null;
+  latest_audit_at?: string | null;
+  latest_audit_id?: string | null;
+  latest_audit_status?: string | null;
+}
+
+export interface ApplicationTargetItem {
+  created_at?: string | null;
+  host: string;
+  id: string;
+  url: string;
+  verification_method?: string | null;
+  verified: boolean;
 }
 
 export interface AtlasGraphEdgeItem {
@@ -364,6 +445,14 @@ export interface AuthenticatedPrincipalSummary {
   principal_type: string;
   subject: string | null;
   user_id: string;
+}
+
+export interface BootstrapWorkspaceResponse {
+  created: boolean;
+  organization_id: string;
+  organization_name: string;
+  project_id: string;
+  project_name: string;
 }
 
 export interface CanonicalEvidenceItem {
@@ -466,9 +555,11 @@ export interface EffectiveDateStatus {
 export interface EngineSummaryItem {
   category: string;
   engine_id: string;
+  limitations?: Array<string>;
   name: string;
   pinned_tools?: Array<string>;
   state: string;
+  tool_counts?: Record<string, unknown>;
 }
 
 export interface EnginesResponse {
@@ -601,6 +692,14 @@ export interface IdentityUnlinkResponse {
   unlinked: boolean;
 }
 
+export interface IntegrationItem {
+  category: string;
+  details: string;
+  id: string;
+  name: string;
+  state: string;
+}
+
 export interface LegacyClaimRequest {
   legacy_session_id: string;
   resource_id: string;
@@ -696,6 +795,15 @@ export interface PenaltyReferenceItem {
   related_act_section: string;
   schedule_item: number;
   statutory_ceiling: string;
+}
+
+export interface PerformanceTimingItem {
+  audit_id: string;
+  created_at?: string | null;
+  duration_ms: number;
+  findings_count: number;
+  scanner: string;
+  status: string;
 }
 
 export interface PlatformOverviewResponse {
@@ -831,6 +939,16 @@ export interface RoleAssignRequest {
   role_key: string;
 }
 
+export interface SbomComponentItem {
+  audit_id: string;
+  ecosystem: string;
+  id: string;
+  license?: string | null;
+  name: string;
+  purl?: string | null;
+  version: string;
+}
+
 export interface ScannerName {
 }
 
@@ -846,6 +964,17 @@ export interface ScannerRun {
   scanner: string;
   status: string;
   version: string;
+}
+
+export interface ScannerRunSummaryItem {
+  canonical_evidence_state?: string | null;
+  duration_ms: number;
+  error_code?: string | null;
+  findings_count: number;
+  id: string;
+  scanner: string;
+  status: string;
+  version?: string | null;
 }
 
 export interface ScopeConfigRequest {
@@ -932,11 +1061,37 @@ export interface SwarmAgentItem {
   subsystem: string;
 }
 
+export interface SwarmProvidersResponse {
+  local_only_mode?: boolean;
+  providers?: Array<Record<string, unknown>>;
+  silent_mock_fallback_allowed?: boolean;
+}
+
+export interface SwarmRunStartRequest {
+  assessment_id: string;
+  execution_mode?: string;
+  idempotency_key?: string | null;
+  model_id?: string | null;
+  organization_id: string;
+  project_id: string;
+  provider?: string | null;
+}
+
+export interface SwarmRunsListResponse {
+  limit: number;
+  offset: number;
+  organization_id: string;
+  project_id: string;
+  runs?: Array<Record<string, unknown>>;
+  total: number;
+}
+
 export interface SwarmSummaryResponse {
   agents: Array<SwarmAgentItem>;
   kill_switch_supported: boolean;
   mock_model_ready: boolean;
   persisted_approvals_count?: number;
+  persisted_tasks?: Array<Record<string, unknown>>;
   persisted_tasks_count?: number;
   total_agents: number;
 }
@@ -995,4 +1150,119 @@ export interface VerifyChallengeResponse {
   status: string;
   target_id: string;
   verified: boolean;
+}
+
+export interface WorkspaceApplicationsResponse {
+  capabilities: Record<string, unknown>;
+  organization_id: string;
+  project_id: string;
+  repositories: Array<ApplicationRepoItem>;
+  targets: Array<ApplicationTargetItem>;
+}
+
+export interface WorkspaceAssessmentItem {
+  commit_sha?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+  current_stage: string;
+  findings_count: number;
+  id: string;
+  intensity: string;
+  intensity_coverage?: Record<string, unknown> | null;
+  receipts_available: number;
+  repository_id?: string | null;
+  repository_name?: string | null;
+  scanner_runs?: Array<ScannerRunSummaryItem>;
+  scanner_runs_count: number;
+  status: string;
+  target_id?: string | null;
+}
+
+export interface WorkspaceAssessmentsResponse {
+  items: Array<WorkspaceAssessmentItem>;
+  limit: number;
+  offset: number;
+  organization_id: string;
+  project_id: string;
+  total: number;
+}
+
+export interface WorkspaceDependenciesResponse {
+  components: Array<SbomComponentItem>;
+  license_findings_count: number;
+  notice: string;
+  offline_intel: Record<string, unknown>;
+  organization_id: string;
+  project_id: string;
+  total_components: number;
+  vulnerability_findings_count: number;
+}
+
+export interface WorkspaceEngineeringResponse {
+  capabilities: Record<string, unknown>;
+  language_support_matrix: Array<Record<string, unknown>>;
+  latest_assessment_id?: string | null;
+  latest_engineering?: Record<string, unknown> | null;
+  notice: string;
+  organization_id: string;
+  project_id: string;
+  security_pass_implied?: boolean;
+}
+
+export interface WorkspaceFindingItem {
+  audit_id: string;
+  category: string;
+  confidence?: string | null;
+  corroborating_evidence_count?: number;
+  cwe_ids?: Array<string>;
+  end_line: number;
+  engine?: string | null;
+  evidence_digest?: string | null;
+  file_path: string;
+  how_to_fix?: string | null;
+  id: string;
+  native_severity?: string | null;
+  owasp_refs?: Array<string>;
+  priority?: string | null;
+  redacted_snippet?: string | null;
+  rule_id: string;
+  scanner_execution_ref?: string | null;
+  severity: string;
+  source_revision?: string | null;
+  start_line: number;
+  status: string;
+  title: string;
+  tool: string;
+  tool_version?: string | null;
+}
+
+export interface WorkspaceFindingsResponse {
+  category_counts: Record<string, unknown>;
+  engine_counts?: Record<string, unknown>;
+  items: Array<WorkspaceFindingItem>;
+  limit: number;
+  offset: number;
+  organization_id: string;
+  project_id: string;
+  severity_counts: Record<string, unknown>;
+  total: number;
+}
+
+export interface WorkspaceIntegrationsResponse {
+  capabilities: Record<string, unknown>;
+  integrations: Array<IntegrationItem>;
+  isolation_backend: string;
+  organization_id: string;
+  project_id: string;
+}
+
+export interface WorkspacePerformanceResponse {
+  average_duration_ms: number;
+  max_duration_ms: number;
+  organization_id: string;
+  project_id: string;
+  recent_runs: Array<PerformanceTimingItem>;
+  restricted_engines: Array<Record<string, unknown>>;
+  scope_notice: string;
+  total_runs: number;
 }

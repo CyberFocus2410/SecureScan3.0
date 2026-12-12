@@ -205,12 +205,11 @@ class IacConfigScanner(CybersecurityEngineAdapter):
                             unpinned_line = idx
                             unpinned_snippet = trimmed
 
-                    # Check USER
+                    # Check USER (final active USER in the image stage wins)
                     if trimmed.upper().startswith("USER "):
                         has_user_directive = True
                         user_val = trimmed[5:].strip().lower()
-                        if user_val in ("root", "0", "0:0"):
-                            user_is_root = True
+                        user_is_root = user_val in ("root", "0", "0:0")
 
                     # Check Secrets in ENV or ARG
                     if trimmed.upper().startswith("ENV ") or trimmed.upper().startswith("ARG "):

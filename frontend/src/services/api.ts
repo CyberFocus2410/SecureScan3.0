@@ -632,18 +632,52 @@ export async function listScopedRepositories(
   );
 }
 
+export type CapabilityState =
+  | 'REGISTERED'
+  | 'NOT_IMPLEMENTED'
+  | 'READINESS_ONLY'
+  | 'INSTALLED'
+  | 'READY'
+  | 'OPERATIONAL'
+  | 'VERIFIED'
+  | 'CREDENTIALS_REQUIRED'
+  | 'CONFIGURATION_REQUIRED'
+  | 'NOT_APPLICABLE'
+  | 'BLOCKED'
+  | 'ERROR';
+
+export interface ToolCapabilityDimensions {
+  registration: string;
+  installation: string;
+  implementation_completeness: string;
+  infrastructure_readiness: string;
+  credential_readiness: string;
+  target_applicability: string;
+  execution_status: string;
+  verification_coverage: string;
+}
+
 export interface ToolCatalogItem {
   roadmap_number: number;
   id: string;
   display_name: string;
+  engine_id?: string;
+  version?: string;
   category: string;
   mode: string;
   tier: string;
+  execution_backend?: string;
+  network_policy?: string;
+  offline_intel_dataset?: string | null;
   binary_name: string | null;
   image: string | null;
   required_env: string[];
   requires_verified_target: boolean;
   managed_by_core: boolean;
+  capability_state?: CapabilityState;
+  dimensions?: ToolCapabilityDimensions;
+  verification_coverage?: string;
+  limitations?: string[];
   status: 'LIVE' | 'NOT_VERIFIED' | 'NOT_IMPLEMENTED';
   reason: string;
 }
@@ -655,7 +689,22 @@ export interface ToolCatalogResponse {
     NOT_VERIFIED: number;
     NOT_IMPLEMENTED: number;
   };
-  categories: Record<string, { total: number; live: number; not_verified: number; not_implemented: number }>;
+  capability_counts?: Record<string, number>;
+  categories: Record<
+    string,
+    {
+      total: number;
+      live: number;
+      operational?: number;
+      verified?: number;
+      blocked?: number;
+      credentials_required?: number;
+      configuration_required?: number;
+      readiness_only?: number;
+      not_verified: number;
+      not_implemented: number;
+    }
+  >;
   tools: ToolCatalogItem[];
 }
 

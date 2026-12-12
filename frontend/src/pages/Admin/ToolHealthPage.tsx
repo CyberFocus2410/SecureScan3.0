@@ -8,6 +8,7 @@ export const ToolHealthPage: React.FC = () => {
   const [catalog, setCatalog] = React.useState<ToolCatalogResponse>();
   const [catalogError, setCatalogError] = React.useState<string>();
   const [categoryFilter, setCategoryFilter] = React.useState<string>('ALL');
+  const [stateFilter, setStateFilter] = React.useState<string>('ALL');
   const [error, setError] = React.useState<string>();
   const [isFetching, setFetching] = React.useState(false);
 
@@ -206,27 +207,43 @@ export const ToolHealthPage: React.FC = () => {
         </div>
       )}
 
-      {/* 105-Tool Catalog Matrix */}
+      {/* 105-Tool Authoritative Capability Matrix */}
       <div className="mt-8 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              SecureScan 3.0 Tool Catalog ({catalog ? `${catalog.counts.LIVE}/${catalog.total} Live` : 'Loading...'})
+              SecureScan 3.0 Authoritative Tool Capability Matrix (
+              {catalog
+                ? `${(catalog.capability_counts?.VERIFIED ?? 0) + (catalog.capability_counts?.OPERATIONAL ?? 0)}/${catalog.total} Operational`
+                : 'Loading...'}
+              )
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Live runtime inventory across sandbox containers, built-in analyzers, and credential-gated integrations.
+              Multi-dimensional capability posture across registration, installation, implementation completeness, egress policy, offline intelligence, and credentials.
             </p>
           </div>
           {catalog && (
             <div className="flex flex-wrap gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold">
-                {catalog.counts.LIVE} Live
+                {catalog.capability_counts?.VERIFIED ?? 0} Verified
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 font-semibold">
+                {catalog.capability_counts?.OPERATIONAL ?? 0} Operational
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 font-semibold">
+                {catalog.capability_counts?.INSTALLED ?? 0} Installed
               </span>
               <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-semibold">
-                {catalog.counts.NOT_VERIFIED} Not Verified
+                {catalog.capability_counts?.CONFIGURATION_REQUIRED ?? 0} Config Required
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-semibold">
-                {catalog.counts.NOT_IMPLEMENTED} Scheduled
+              <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 font-semibold">
+                {catalog.capability_counts?.CREDENTIALS_REQUIRED ?? 0} Credentials Required
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 font-semibold">
+                {catalog.capability_counts?.BLOCKED ?? 0} Blocked
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 font-semibold">
+                {catalog.capability_counts?.READINESS_ONLY ?? 0} Readiness Only
               </span>
             </div>
           )}
@@ -248,7 +265,7 @@ export const ToolHealthPage: React.FC = () => {
                     : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                All ({catalog.total})
+                All Categories ({catalog.total})
               </button>
               {Object.entries(catalog.categories).map(([cat, stats]) => (
                 <button
@@ -266,43 +283,75 @@ export const ToolHealthPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+            <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mr-1">Capability State:</span>
+              {(['ALL', 'VERIFIED', 'OPERATIONAL', 'INSTALLED', 'CONFIGURATION_REQUIRED', 'CREDENTIALS_REQUIRED', 'BLOCKED', 'READINESS_ONLY'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStateFilter(st)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
+                    stateFilter === st
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {st === 'ALL' ? 'All States' : `${st.replace(/_/g, ' ')} (${catalog.capability_counts?.[st] ?? 0})`}
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-500">
                   <tr>
-                    <th className="py-2.5 px-4 font-semibold">#</th>
-                    <th className="py-2.5 px-4 font-semibold">Tool</th>
-                    <th className="py-2.5 px-4 font-semibold">Category</th>
-                    <th className="py-2.5 px-4 font-semibold">Tier</th>
-                    <th className="py-2.5 px-4 font-semibold">Status</th>
-                    <th className="py-2.5 px-4 font-semibold">Details</th>
+                    <th className="py-2.5 px-3 font-semibold">#</th>
+                    <th className="py-2.5 px-3 font-semibold">Tool</th>
+                    <th className="py-2.5 px-3 font-semibold">Engine</th>
+                    <th className="py-2.5 px-3 font-semibold">Version</th>
+                    <th className="py-2.5 px-3 font-semibold">Backend</th>
+                    <th className="py-2.5 px-3 font-semibold">Capability State</th>
+                    <th className="py-2.5 px-3 font-semibold">Verification</th>
+                    <th className="py-2.5 px-3 font-semibold">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {catalog.tools
                     .filter((item) => categoryFilter === 'ALL' || item.category === categoryFilter)
-                    .map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                        <td className="py-2.5 px-4 font-mono text-slate-400">{item.roadmap_number}</td>
-                        <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-white whitespace-nowrap">{item.display_name}</td>
-                        <td className="py-2.5 px-4 text-slate-600 dark:text-slate-400 whitespace-nowrap">{item.category}</td>
-                        <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500">{item.tier}</td>
-                        <td className="py-2.5 px-4 whitespace-nowrap">
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                            item.status === 'LIVE'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                              : item.status === 'NOT_VERIFIED'
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-                          }`}>
-                            {item.status.replace(/_/g, ' ')}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-500 text-[11px] max-w-md truncate" title={item.reason}>
-                          {item.reason}
-                        </td>
-                      </tr>
-                    ))}
+                    .filter((item) => stateFilter === 'ALL' || (item.capability_state || item.status) === stateFilter)
+                    .map((item) => {
+                      const capState = item.capability_state || item.status;
+                      const badgeCls =
+                        capState === 'VERIFIED' || capState === 'OPERATIONAL' || capState === 'LIVE'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                          : capState === 'BLOCKED'
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                          : capState === 'READINESS_ONLY'
+                          ? 'bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
+                          : capState === 'CREDENTIALS_REQUIRED' || capState === 'CONFIGURATION_REQUIRED' || capState === 'NOT_VERIFIED'
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                          : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700';
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                          <td className="py-2.5 px-3 font-mono text-slate-400">{item.roadmap_number}</td>
+                          <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-white whitespace-nowrap">{item.display_name}</td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400">{item.engine_id || '—'}</td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">{item.version || '—'}</td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">{item.execution_backend || item.mode}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeCls}`}>
+                              {capState.replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                            {(item.verification_coverage || 'UNVERIFIED').replace(/_/g, ' ')}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-500 text-[11px] max-w-md truncate" title={item.reason}>
+                            {item.reason}
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>

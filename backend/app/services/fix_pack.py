@@ -257,7 +257,17 @@ def _rule_guidance(rule_id: str, title: str, file_path: str, finding: Dict[str, 
             "Replace literal secrets/URIs with `${ENV_VAR}` substitutions and validate compose/YAML syntax.",
         ]
     else:
-        verif = f"pytest -k {stem}" if file_path.endswith(".py") else f"npm test -- {stem}"
+        fp_lower = file_path.lower()
+        if fp_lower.endswith(".py"):
+            verif = f"pytest -k {stem}"
+        elif fp_lower.endswith((".js", ".jsx", ".ts", ".tsx")):
+            verif = f"npm test -- {stem}"
+        elif "dockerfile" in Path(fp_lower).name:
+            verif = f"trivy config {file_path}"
+        elif fp_lower.endswith((".md", ".txt", ".rst")):
+            verif = f"gitleaks detect --no-git --source {file_path} --redact"
+        else:
+            verif = f"git diff --check {file_path}"
         effort = 15
         replacement = finding.get("technical_fix") or finding.get("how_to_fix") or f"# Remediate {title} ({rule_id})"
         steps = [
@@ -267,13 +277,29 @@ def _rule_guidance(rule_id: str, title: str, file_path: str, finding: Dict[str, 
     return str(replacement).strip(), verif, effort, steps
 
 
+def _is_rule_matcher_line(line: str, file_path: str) -> bool:
+    """Return True when the line defines/tests a scanner or remediation pattern rather than vulnerable app code."""
+    fp_norm = file_path.replace("\\", "/").lower()
+    if any(seg in fp_norm for seg in ("remediation/", "fix_pack.py", "scanners/", "/tests/", "test_")):
+        return True
+    stripped = line.strip()
+    return any(
+        tok in stripped
+        for tok in (".replace(", "old_snippet=", "new_snippet=", "rationale=", "in text", "in new_line", "assert ", "re.search(")
+    )
+
+
 def _try_real_line_patch(lines: List[str], rule_id: str, file_path: str) -> Optional[List[str]]:
     """Apply deterministic, behavior-preserving security transforms when safe and exact."""
+    if _is_rule_matcher_line("", file_path):
+        return None
     rl = rule_id.lower()
     transformed = list(lines)
     changed = False
 
     for idx, line in enumerate(transformed):
+        if _is_rule_matcher_line(line, file_path):
+            continue
         new_line = line
         if ("md5" in rl or "weak-crypto" in rl or "b324" in rl) and "hashlib.md5(" in new_line:
             new_line = new_line.replace("hashlib.md5(", "hashlib.sha256(")

@@ -54,7 +54,10 @@ def test_execution_denied_before_upload_queue_import_or_scanner(db_session, monk
         installed.setattr("app.sandbox.bubblewrap.subprocess.run", probe)
         assert BubblewrapSandbox().is_available()
     probe.assert_called_once()
-    assert probe.call_args.args[0] == ["bwrap", "--version"]
+    probe_args = probe.call_args.args[0]
+    assert probe_args[0] == "bwrap"
+    assert "--unshare-net" in probe_args
+    assert "--ro-bind" in probe_args
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.setattr("starlette.requests.Request.form", forbidden)
     monkeypatch.setattr("redis.Redis.from_url", forbidden)

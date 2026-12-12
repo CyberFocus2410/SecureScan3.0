@@ -31,9 +31,24 @@ class AtlasEdgeLabel(StrEnum):
     NOT_VERIFIED = "not_verified"
 
 
+class AtlasObservationModality(StrEnum):
+    """Observation modality distinguishing static source from manifests, config, or runtime."""
+
+    STATIC_SOURCE = "static_source"
+    MANIFEST = "manifest"
+    CONFIGURATION = "configuration"
+    IMPORTED_ARTIFACT = "imported_artifact"
+    RUNTIME_OBSERVED = "runtime_observed"
+    INFERRED_STATIC = "inferred_static"
+
+
+ONTOLOGY_VERSION: str = "wp06.v1"
+
 VALID_EDGE_LABELS: frozenset[str] = frozenset(label.value for label in AtlasEdgeLabel)
 
+# Canonical WP-06 node ontology (backward-compatible with WO-05 node types)
 VALID_NODE_TYPES: frozenset[str] = frozenset({
+    # Legacy WO-05 types preserved verbatim
     "repository",
     "language",
     "framework",
@@ -46,12 +61,118 @@ VALID_NODE_TYPES: frozenset[str] = frozenset({
     "dependency",
     "external_service",
     "personal_data",
+    # Extended WP-06 ontology types (Task 03)
+    "application",
+    "source_revision",
+    "package",
+    "module",
+    "service",
+    "function",
+    "api_endpoint",
+    "api_handler",
+    "auth_mechanism",
+    "authz_mechanism",
+    "database",
+    "data_asset",
+    "config_artifact",
+    "deployment_artifact",
+    "test_artifact",
+    "security_finding",
+    "engineering_diagnostic",
+    "compliance_observation",
+    "trust_boundary",
 })
+
+# Canonical WP-06 typed relationships (upper-case canonical + legacy lowercase WO-05 aliases)
+CANONICAL_RELATION_TYPES: frozenset[str] = frozenset({
+    "CONTAINS",
+    "IMPORTS",
+    "DEPENDS_ON",
+    "DECLARES",
+    "DEFINES",
+    "ROUTES_TO",
+    "CALLS",
+    "READS_FROM",
+    "WRITES_TO",
+    "AUTHENTICATES_WITH",
+    "AUTHORIZES_WITH",
+    "PROCESSES_DATA",
+    "REFERENCES",
+    "DEPLOYED_WITH",
+    "TESTED_BY",
+    "AFFECTED_BY",
+    "CORROBORATES",
+    "CROSSES_BOUNDARY",
+})
+
+LEGACY_RELATION_TYPES: frozenset[str] = frozenset({
+    "analysis_incomplete",
+    "contains",
+    "contradicts",
+    "uses_language",
+    "uses_framework",
+    "uses_model",
+    "written_in",
+    "imports",
+    "depends_on",
+    "declares",
+    "declares_dependency",
+    "defines",
+    "defines_model",
+    "defines_route",
+    "exposes",
+    "implements",
+    "routes_to",
+    "calls",
+    "reads_from",
+    "writes_to",
+    "reads_table",
+    "writes_table",
+    "maps_to_table",
+    "persists_to",
+    "potential_egress_to",
+    "protected_by",
+    "authenticates_with",
+    "authorizes_with",
+    "processes_data",
+    "processes_pii",
+    "handles_personal_data",
+    "references",
+    "rejected_untrusted_path",
+    "rel",
+    "calls_external",
+    "deployed_with",
+    "tested_by",
+    "affected_by",
+    "corroborates",
+    "crosses_boundary",
+    "flows_to",
+})
+
+VALID_RELATION_TYPES: frozenset[str] = CANONICAL_RELATION_TYPES | LEGACY_RELATION_TYPES
+
+
+class AtlasGraphBudgets(BaseModel):
+    """Explicit resource limits for bounded Atlas extraction and traversal (WP-06 Task 01 & 17)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_nodes: int = Field(default=5000, ge=10, le=50000)
+    max_edges: int = Field(default=15000, ge=10, le=150000)
+    max_traversal_depth: int = Field(default=6, ge=1, le=12)
+    max_paths: int = Field(default=50, ge=1, le=200)
+    max_neighbors: int = Field(default=100, ge=1, le=500)
+    max_traversal_ms: int = Field(default=2000, ge=100, le=30000)
+
 
 _INFERENCE_EXTRACTORS: frozenset[str] = frozenset({
     "graph_inference",
     "heuristic_inference",
     "cross_file_inference",
+    "llm_inference",
+    "swarm_model",
+    "trust_boundary_inference",
+    "static_dataflow_inference",
 })
 
 
@@ -138,18 +259,42 @@ class AtlasEdgeData(BaseModel):
     def _redact_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
         return redact_payload(value)
 
+    @field_validator("relation_type")
+    @classmethod
+    def _validate_relation_type(cls, value: str) -> str:
+        cleaned = value.strip()
+        if cleaned not in VALID_RELATION_TYPES:
+            raise ValueError(
+                f"Unsupported Atlas relation_type '{cleaned}'; must be in canonical WP-06 ontology."
+            )
+        return cleaned
+
     @model_validator(mode="after")
     def _enforce_epistemic_integrity(self) -> "AtlasEdgeData":
         if self.label.value not in VALID_EDGE_LABELS:
             raise ValueError(f"Invalid Atlas edge label: {self.label}")
-        # Prevent inferred edges from ever masquerading as observed.
+        # Prevent inferred, heuristic, or model-generated edges from ever masquerading as observed (WP-06A Task 04).
         origin = str(self.metadata.get("origin", "")).lower()
-        if (
+        modality = str(self.metadata.get("modality", "")).lower()
+        ext_low = self.provenance.extractor.lower()
+        is_inference_extractor = (
             self.provenance.extractor in _INFERENCE_EXTRACTORS
-            or origin == "inferred"
+            or any(tok in ext_low for tok in ("inferred", "heuristic", "model", "llm", "swarm", "dataflow"))
+        )
+        if (
+            is_inference_extractor
+            or origin in ("inferred", "model", "llm", "heuristic")
+            or modality == AtlasObservationModality.INFERRED_STATIC.value
             or self.metadata.get("is_inferred") is True
+            or self.metadata.get("model_generated") is True
         ) and self.label == AtlasEdgeLabel.OBSERVED:
-            raise ValueError("Inferred edges must NEVER be labeled as 'observed'.")
+            raise ValueError("Inferred, heuristic, or model-generated edges must NEVER be labeled as 'observed'.")
+        if (
+            modality == AtlasObservationModality.RUNTIME_OBSERVED.value
+            and self.label == AtlasEdgeLabel.OBSERVED
+            and not (self.metadata.get("runtime_evidence_verified") is True and bool(self.metadata.get("runtime_evidence_id")))
+        ):
+            raise ValueError("Runtime-observed edges labeled 'observed' require verified runtime_evidence_id.")
         return self
 
     @property

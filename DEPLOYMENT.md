@@ -115,8 +115,10 @@ If you prefer serverless/managed platforms without managing Docker VMs:
    - `CORS_ORIGIN_REGEX`: `^https?:\/\/(localhost|127\.0\.0\.1|.*\.vercel\.app|(.*\.)?securescanbox\.xyz)(:\d+)?$`
    - `ENVIRONMENT`: `production`
    - `DEBUG`: `false`
-   - `SANDBOX_ALLOW_HOSTED_SUBPROCESS`: `true` *(Enables execution of pinned primary security tool CLIs inside Render's isolated PaaS container)*
-   - `SANDBOX_BACKEND`: `hosted-container`
+   - `SECURESCAN_PROCESS_ROLE`: `api` *(Control-plane API process; never executes untrusted repository code locally)*
+   - `EXECUTION_ENABLED`: `false` *(Set `true` ONLY when an isolated Docker/Bubblewrap worker node is attached to `REDIS_URL`)*
+   - `SANDBOX_ALLOW_HOSTED_SUBPROCESS`: `false` *(Mandatory fail-closed setting in production)*
+   - `SANDBOX_BACKEND`: `auto` *(Worker resolves verified `docker` or `bubblewrap` isolation)*
    - `WEBHOOK_SECRET`: `your_random_hmac_secret_key`
 
 > [!TIP]

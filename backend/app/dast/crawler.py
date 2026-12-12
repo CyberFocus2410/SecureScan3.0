@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse, urldefrag
 import httpx
 
-from app.core.safe_fetch import is_safe_url
+from app.core.safe_fetch import is_safe_url, safe_fetch_response
 from app.models.models import ScanScopeModel
 
 logger = logging.getLogger(__name__)
@@ -106,75 +106,84 @@ class ScopedCrawler:
         return True, "Permitted"
 
     def crawl(self) -> List[CrawledPage]:
-        """Executes breadth-first crawl within defined boundaries."""
+        """Executes breadth-first crawl within defined boundaries using validated non-implicit redirects."""
         queue: deque[Tuple[str, int]] = deque([(self.base_url, 0)])
         req_count = 0
 
-        with httpx.Client(
-            timeout=self.timeout,
-            follow_redirects=True,
-            headers={"User-Agent": "SecureScan-DAST-Crawler/2.0"}
-        ) as client:
-            while queue and req_count < self.max_requests:
-                current_url, depth = queue.popleft()
-                clean_url, _ = urldefrag(current_url)
+        while queue and req_count < self.max_requests:
+            current_url, depth = queue.popleft()
+            clean_url, _ = urldefrag(current_url)
 
-                if clean_url in self.visited_urls:
-                    continue
+            if clean_url in self.visited_urls:
+                continue
 
-                is_ok, reason = self.is_permitted_url(clean_url)
-                if not is_ok:
-                    continue
+            is_ok, reason = self.is_permitted_url(clean_url)
+            if not is_ok:
+                continue
 
-                if depth > self.max_depth:
-                    continue
+            if depth > self.max_depth:
+                continue
 
-                self.visited_urls.add(clean_url)
-                req_count += 1
+            self.visited_urls.add(clean_url)
+            req_count += 1
 
-                try:
-                    time.sleep(self.rate_delay)
-                    resp = client.get(clean_url)
+            try:
+                time.sleep(self.rate_delay)
+                status_code, raw_body, resp_headers, final_url = safe_fetch_response(
+                    clean_url,
+                    allowed_hosts=self.allowed_hosts,
+                    timeout=self.timeout,
+                    headers={"User-Agent": "SecureScan-DAST-Crawler/2.0"},
+                    max_response_bytes=2_000_000,
+                    max_redirects=3,
+                    hop_validator=self.is_permitted_url,
+                    reject_compressed=False,
+                )
 
-                    content_type = resp.headers.get("content-type", "").lower()
-                    text = resp.text if "text" in content_type or "json" in content_type or "javascript" in content_type else ""
+                lower_headers = {k.lower(): v for k, v in resp_headers.items()}
+                content_type = lower_headers.get("content-type", "").lower()
+                text = (
+                    raw_body.decode("utf-8", errors="ignore")
+                    if ("text" in content_type or "json" in content_type or "javascript" in content_type)
+                    else ""
+                )
 
-                    page = CrawledPage(
-                        url=str(resp.url),
-                        status_code=resp.status_code,
-                        content_type=content_type,
-                        text=text,
-                        headers=dict(resp.headers),
-                        depth=depth
-                    )
+                page = CrawledPage(
+                    url=final_url,
+                    status_code=status_code,
+                    content_type=content_type,
+                    text=text,
+                    headers=resp_headers,
+                    depth=depth,
+                )
 
-                    # Extract links, scripts, and endpoints if HTML/JS
-                    if "text/html" in content_type:
-                        for match in HREF_REGEX.finditer(text):
-                            href = match.group(1).strip()
-                            if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
-                                abs_link = urljoin(clean_url, href)
-                                page.discovered_links.add(abs_link)
-                                if abs_link not in self.visited_urls and depth + 1 <= self.max_depth:
-                                    queue.append((abs_link, depth + 1))
+                # Extract links, scripts, and endpoints if HTML/JS
+                if "text/html" in content_type:
+                    for match in HREF_REGEX.finditer(text):
+                        href = match.group(1).strip()
+                        if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                            abs_link = urljoin(final_url, href)
+                            page.discovered_links.add(abs_link)
+                            if abs_link not in self.visited_urls and depth + 1 <= self.max_depth:
+                                queue.append((abs_link, depth + 1))
 
-                        # Script files
-                        for s_match in SCRIPT_SRC_REGEX.finditer(text):
-                            s_src = s_match.group(1).strip()
-                            if s_src:
-                                abs_script = urljoin(clean_url, s_src)
-                                page.script_urls.add(abs_script)
-                                if abs_script not in self.visited_urls and depth + 1 <= self.max_depth:
-                                    queue.append((abs_script, depth + 1))
+                    # Script files
+                    for s_match in SCRIPT_SRC_REGEX.finditer(text):
+                        s_src = s_match.group(1).strip()
+                        if s_src:
+                            abs_script = urljoin(final_url, s_src)
+                            page.script_urls.add(abs_script)
+                            if abs_script not in self.visited_urls and depth + 1 <= self.max_depth:
+                                queue.append((abs_script, depth + 1))
 
-                    # API routes discovered in text
-                    for api_match in API_ROUTE_REGEX.finditer(text):
-                        api_p = api_match.group(1).strip()
-                        page.api_endpoints.add(api_p)
+                # API routes discovered in text
+                for api_match in API_ROUTE_REGEX.finditer(text):
+                    api_p = api_match.group(1).strip()
+                    page.api_endpoints.add(api_p)
 
-                    self.crawled_pages.append(page)
+                self.crawled_pages.append(page)
 
-                except Exception as exc:
-                    logger.debug("Crawling error for %s: %s", clean_url, exc)
+            except Exception as exc:
+                logger.debug("Crawling error for %s: %s", clean_url, exc)
 
         return self.crawled_pages

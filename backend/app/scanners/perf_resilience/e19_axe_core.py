@@ -14,6 +14,7 @@ import subprocess
 from typing import Any, Callable
 from uuid import uuid4
 
+from app.core.config import is_production_environment
 from app.core.domain_enums import EvidenceTier
 from app.core.tools import find_cli_tool
 from app.evidence.normalizers import NormalizedAdapterResult
@@ -317,6 +318,18 @@ class AxeCoreAdapter(BasePerfResilienceAdapter):
                         execution_ref=exec_ref,
                     )
             else:
+                if is_production_environment():
+                    return self.not_verified_result(
+                        organization_id=organization_id,
+                        project_id=project_id,
+                        scan_id=scan_id,
+                        asset_id=asset_id,
+                        repo_revision=repo_revision,
+                        environment=environment,
+                        scope=scope,
+                        reason="Direct host axe-core subprocess execution is disabled in production; isolated sandbox runner required.",
+                        execution_ref=exec_ref,
+                    )
                 cli_path = find_cli_tool("axe") or find_cli_tool("axe-core")
                 if not cli_path:
                     return self.not_verified_result(

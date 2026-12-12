@@ -23,6 +23,11 @@ __all__ = [
 
 def get_sandbox_engine(force_backend: Optional[str] = None) -> SandboxEngine:
     """Select an installed backend independently of assessment authorization."""
+    is_prod = (getattr(settings, "ENVIRONMENT", "") or "").strip().lower() in ("production", "prod")
+    if is_prod and getattr(settings, "SANDBOX_ALLOW_HOSTED_SUBPROCESS", False):
+        raise SandboxUnavailableError(
+            "SANDBOX_ALLOW_HOSTED_SUBPROCESS cannot be enabled in production. Fail-closed policy enforced."
+        )
     backend_choice = (force_backend or getattr(settings, "SANDBOX_BACKEND", "auto")).lower()
     if backend_choice not in {"docker", "bubblewrap", "auto"}:
         raise SandboxUnavailableError(f"Sandbox backend '{backend_choice}' is disabled.")

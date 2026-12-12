@@ -403,6 +403,7 @@ def test_migration_012_to_013_sqlite_and_postgres(tmp_path):
                 "atlas_nodes",
                 "atlas_edges",
                 "swarm_tasks",
+                "swarm_execution_leases",
                 "swarm_approvals",
                 "risk_scenarios",
                 "remediation_proposals",

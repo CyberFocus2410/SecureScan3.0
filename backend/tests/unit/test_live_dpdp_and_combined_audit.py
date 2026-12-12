@@ -31,10 +31,10 @@ def test_live_site_dpdp_auditor_extracts_signals_and_blocks_ssrf(monkeypatch):
         "getaddrinfo",
         lambda host, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
     )
-    mock_client = MagicMock()
-    mock_client.__enter__.return_value = mock_client
-    mock_client.get.return_value = MagicMock(status_code=404, headers={}, text="")
-    monkeypatch.setattr("app.dpdp.live_site_audit.httpx.Client", lambda **kwargs: mock_client)
+    monkeypatch.setattr(
+        "app.dpdp.live_site_audit.safe_fetch_response",
+        lambda url, **_kwargs: (404, b"", {}, str(url)),
+    )
 
     pages = [
         SimpleNamespace(

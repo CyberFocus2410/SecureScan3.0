@@ -4,7 +4,10 @@ FROM python:3.11-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DEBIAN_FRONTEND=noninteractive \
-    SANDBOX_BACKEND=bubblewrap \
+    SANDBOX_BACKEND=auto \
+    SANDBOX_ALLOW_HOSTED_SUBPROCESS=false \
+    SCANNER_NETWORK_POLICY_MODE=deny \
+    SECURESCAN_PROCESS_ROLE=worker \
     ENVIRONMENT=production
 
 WORKDIR /app
@@ -31,9 +34,9 @@ COPY tools.lock /app/tools.lock
 
 RUN groupadd -g 1000 securescan && \
     useradd -u 1000 -g securescan -s /bin/bash -m securescan && \
-    mkdir -p /tmp/worktrees /tmp/reports && \
-    chown -R securescan:securescan /app /policies /tmp/worktrees /tmp/reports
+    mkdir -p /tmp/worktrees /tmp/reports /tmp/evidence /var/securescan/worktrees /var/securescan/reports /var/securescan/evidence && \
+    chown -R securescan:securescan /app /policies /tmp/worktrees /tmp/reports /tmp/evidence /var/securescan
 
 USER securescan
 
-CMD ["python", "-m", "app.workers.audit_worker"]
+CMD ["python", "-m", "app.workers.supervisor"]

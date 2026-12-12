@@ -3,15 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Activity, Shield } from 'lucide-react';
 import { useOptionalWorkspace } from '../../auth/WorkspaceContext';
 import { fetchMonitoringSummary } from '../../services/platformApi';
+import { tenantQueryKey } from '../../services/queryKeys';
 
 export const MonitoringPage: React.FC = () => {
   const workspace = useOptionalWorkspace();
+  const userId = workspace?.activeUserId ?? null;
   const orgId = workspace?.activeOrgId ?? '';
   const projectId = workspace?.activeProjectId ?? '';
 
   const { data, isLoading } = useQuery({
-    queryKey: ['platform-monitoring', orgId, projectId],
-    queryFn: () => fetchMonitoringSummary(orgId, projectId),
+    queryKey: tenantQueryKey(userId, orgId, projectId, 'platform-monitoring'),
+    queryFn: ({ signal }) => fetchMonitoringSummary(orgId, projectId, signal),
     enabled: Boolean(orgId && projectId),
   });
 

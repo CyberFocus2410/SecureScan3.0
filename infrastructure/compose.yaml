@@ -23,15 +23,25 @@ services:
     image: redis:7.4.1-alpine
     container_name: securescan-redis
     restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}
 
   api:
     build:
@@ -39,20 +49,38 @@ services:
       dockerfile: infrastructure/docker/backend.Dockerfile
     container_name: securescan-api
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}@postgres:5432/${POSTGRES_DB:-securescan}
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}@redis:6379/0
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}
       ENVIRONMENT: production
+      SECURESCAN_PROCESS_ROLE: api
+      EXECUTION_ENABLED: ${EXECUTION_ENABLED:-false}
+      SANDBOX_ALLOW_HOSTED_SUBPROCESS: "false"
+      SCANNER_NETWORK_POLICY_MODE: ${SCANNER_NETWORK_POLICY_MODE:-deny}
+      SCANNER_EGRESS_PROXY_URL: ${SCANNER_EGRESS_PROXY_URL:-}
+      SANDBOX_BACKEND: auto
+      EVIDENCE_STORAGE_DIR: /var/securescan/evidence
+      REPORTS_STORAGE_DIR: /var/securescan/reports
+      WORKTREE_STORAGE_DIR: /var/securescan/worktrees
       AS_OF_DATE: "2026-11-14"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - worktrees_data:/var/securescan/worktrees
+      - evidence_data:/var/securescan/evidence
+      - reports_data:/var/securescan/reports
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/live || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -63,15 +91,41 @@ services:
       dockerfile: infrastructure/docker/worker.Dockerfile
     container_name: securescan-worker
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["python", "-m", "app.workers.supervisor"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-securescan}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting Compose}@postgres:5432/${POSTGRES_DB:-securescan}
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}@redis:6379/0
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Compose}
+      ENVIRONMENT: production
+      SECURESCAN_PROCESS_ROLE: worker
+      EXECUTION_ENABLED: ${EXECUTION_ENABLED:-false}
+      SANDBOX_BACKEND: ${SANDBOX_BACKEND:-auto}
+      SANDBOX_ALLOW_HOSTED_SUBPROCESS: "false"
+      SCANNER_NETWORK_POLICY_MODE: ${SCANNER_NETWORK_POLICY_MODE:-deny}
+      SCANNER_EGRESS_PROXY_URL: ${SCANNER_EGRESS_PROXY_URL:-}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-securescan-012b-static:local}
+      EVIDENCE_STORAGE_DIR: /var/securescan/evidence
+      REPORTS_STORAGE_DIR: /var/securescan/reports
+      WORKTREE_STORAGE_DIR: /var/securescan/worktrees
       AS_OF_DATE: "2026-11-14"
+    volumes:
+      - worktrees_data:/var/securescan/worktrees
+      - evidence_data:/var/securescan/evidence
+      - reports_data:/var/securescan/reports
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from app.workers.worker_beacon import list_worker_heartbeats; assert list_worker_heartbeats(), 'worker heartbeat missing'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   web:
     build:
@@ -111,4 +165,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  worktrees_data:
+  evidence_data:
+  reports_data:
 

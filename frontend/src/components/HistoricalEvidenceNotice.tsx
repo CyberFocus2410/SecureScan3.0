@@ -1,10 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
+import { useOptionalWorkspace } from '../auth/WorkspaceContext';
 import { getAudit } from '../services/api';
+import { tenantQueryKey } from '../services/queryKeys';
 
 export function HistoricalEvidenceNotice({ auditId, evidenceStatus }: { auditId?: string; evidenceStatus?: string }) {
+  const workspace = useOptionalWorkspace();
   const { data, isError } = useQuery({
-    queryKey: ['audit-evidence', auditId],
-    queryFn: () => getAudit(auditId!),
+    queryKey: tenantQueryKey(
+      workspace?.activeUserId,
+      workspace?.activeOrgId,
+      workspace?.activeProjectId,
+      'audit-evidence',
+      auditId ?? '',
+    ),
+    queryFn: ({ signal }) => getAudit(auditId!, signal),
     enabled: Boolean(auditId) && !evidenceStatus,
     retry: false,
   });
