@@ -382,6 +382,15 @@ class ToolOperationResult(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+_ATLAS_SWARM_OPERATIONS: frozenset[str] = frozenset({
+    "atlas_graph_summary",
+    "atlas_node_neighborhood",
+    "atlas_defensive_risk_paths",
+    "atlas_blast_radius",
+    "atlas_compare_revisions",
+})
+
+
 def execute_typed_swarm_tool(
     db: Session,
     *,
@@ -394,6 +403,8 @@ def execute_typed_swarm_tool(
     governor: SwarmResourceGovernor,
     prepared_context: PreparedAgentContext,
     arguments: dict[str, Any] | None = None,
+    lease_handle: Any | None = None,
+    lease_check: Callable[[], Any] | None = None,
 ) -> ToolOperationResult:
     """Enforce RBAC + tenant scope + agent allowlist + capability gate + budget on narrow typed ops."""
     op = (operation or "").strip().lower()
@@ -432,10 +443,36 @@ def execute_typed_swarm_tool(
 
     if agent_id not in AGENT_PERMISSION_MATRIX:
         raise ToolPermissionDeniedError(f"UNKNOWN_AGENT: '{agent_id}' is not registered.")
+    profile = AGENT_PERMISSION_MATRIX[agent_id]
     if op == "propose_remediation_fixpack" and agent_id != "A22":
         raise ToolPermissionDeniedError(f"AGENT_ALLOWLIST_DENIED: Only A22 may invoke '{op}', got '{agent_id}'.")
     if op == "generate_assurance_report" and agent_id != "A24":
         raise ToolPermissionDeniedError(f"AGENT_ALLOWLIST_DENIED: Only A24 may invoke '{op}', got '{agent_id}'.")
+    if op in _ATLAS_SWARM_OPERATIONS:
+        if "query_atlas_graph" not in profile.allowed_tools:
+            raise ToolPermissionDeniedError(
+                f"AGENT_ALLOWLIST_DENIED: Agent '{agent_id}' is not permitted to invoke Atlas operation '{op}'."
+            )
+        # Mandatory active Swarm execution ownership for Atlas operations (WP-06A Task 13)
+        if lease_handle is not None:
+            from app.swarm.fencing import SwarmFencedPersistence, SwarmLeaseFencingError
+
+            try:
+                SwarmFencedPersistence.assert_active_lease(db, lease_handle)
+                if lease_handle.organization_id != organization_id or lease_handle.project_id != project_id:
+                    raise ToolPermissionDeniedError(
+                        "SWARM_LEASE_SCOPE_MISMATCH: Lease tenant/project does not match Atlas query scope."
+                    )
+            except SwarmLeaseFencingError as exc:
+                raise ToolPermissionDeniedError(f"SWARM_LEASE_REVOKED: {exc}") from exc
+        elif lease_check is not None:
+            res = lease_check()
+            if res is False:
+                raise ToolPermissionDeniedError("SWARM_LEASE_REVOKED: Active Swarm execution lease check failed.")
+        else:
+            raise ToolPermissionDeniedError(
+                "SWARM_LEASE_REQUIRED: Active persisted Swarm execution ownership (lease_handle) is required for Atlas operations."
+            )
 
     governor.reserve_tool_call()
 
@@ -1568,7 +1605,7 @@ def plan_and_execute_swarm_run(
                 tool_res = execute_typed_swarm_tool(
                     db, principal=principal, organization_id=organization_id, project_id=project_id,
                     assessment_id=assessment_id, agent_id="A01", operation="read_capability_states",
-                    governor=governor, prepared_context=context,
+                    governor=governor, prepared_context=context, lease_check=_assert_lease,
                 )
                 tool_activity.append(tool_res.model_dump())
 
@@ -1585,7 +1622,7 @@ def plan_and_execute_swarm_run(
                 tool_res = execute_typed_swarm_tool(
                     db, principal=principal, organization_id=organization_id, project_id=project_id,
                     assessment_id=assessment_id, agent_id=step.agent_id, operation=op_map[step.agent_id],
-                    governor=governor, prepared_context=context,
+                    governor=governor, prepared_context=context, lease_check=_assert_lease,
                 )
                 tool_activity.append(tool_res.model_dump())
 
@@ -1708,7 +1745,7 @@ def plan_and_execute_swarm_run(
                 tool_res = execute_typed_swarm_tool(
                     db, principal=principal, organization_id=organization_id, project_id=project_id,
                     assessment_id=assessment_id, agent_id="A22", operation="propose_remediation_fixpack",
-                    governor=governor, prepared_context=context,
+                    governor=governor, prepared_context=context, lease_check=_assert_lease,
                 )
                 tool_activity.append(tool_res.model_dump())
                 remediation_proposals = run_a22_remediation_proposals(context)
@@ -1728,7 +1765,7 @@ def plan_and_execute_swarm_run(
                 tool_res = execute_typed_swarm_tool(
                     db, principal=principal, organization_id=organization_id, project_id=project_id,
                     assessment_id=assessment_id, agent_id="A24", operation="generate_assurance_report",
-                    governor=governor, prepared_context=context,
+                    governor=governor, prepared_context=context, lease_check=_assert_lease,
                 )
                 tool_activity.append(tool_res.model_dump())
                 step_summary = "Synthesized evidence-backed Swarm assurance report."

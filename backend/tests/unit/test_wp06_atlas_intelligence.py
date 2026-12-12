@@ -225,12 +225,12 @@ def test_wp06_benchmark_extraction_dataflow_trust_boundaries_findings_and_cycles
         # Verify bounded extraction recorded malformed & oversized files cleanly
         assert any(e["path"] == "app/broken.py" for e in df_stats["parser_errors"])
         assert any(u["path"] == "app/huge.py" for u in df_stats["unsupported_files"])
-        assert df_stats["observed_flows"] >= 1  # request -> db.execute / logger.info
-        assert df_stats["inferred_flows"] >= 1  # getattr dynamic dispatch + JS fetch
+        assert df_stats["observed_flows"] == 0  # WP-06A: heuristic static data-flow is strictly INFERRED
+        assert df_stats["inferred_flows"] >= 2  # db.execute, logger.info, getattr dynamic dispatch, JS fetch
         assert len(tb_list) >= 3
         assert all(t["label"] == "inferred" for t in tb_list)
         assert assoc["associated_findings"] == 2  # Both findings preserved separately!
-        assert len(corrs) >= 1 and corrs[0]["confirmed_combined_exploitation"] is False
+        assert corrs == []  # Unrelated F401 (line 1, quality) & SQLi (line 9, sast) must NOT be falsely correlated
         assert elapsed_ms < 10_000.0
 
         # Add cyclic dependency to verify cycle-safe traversal
@@ -297,8 +297,8 @@ def test_wp06_revision_comparison_tenant_isolation_swarm_gateway_and_apis(tmp_pa
 
         g1 = index_repository(r1, revision="rev-v1", organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id).graph
         g2 = index_repository(r2, revision="rev-v2", organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id).graph
-        persist_atlas_with_fence(db, g1, organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id, revision="rev-v1")
-        persist_atlas_with_fence(db, g2, organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id, revision="rev-v2")
+        persist_atlas_with_fence(db, g1, organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id, revision="rev-v1", lease_check=lambda: True)
+        persist_atlas_with_fence(db, g2, organization_id=data["org_a"].id, project_id=data["proj_a"].id, repository_id=data["repo_a"].id, revision="rev-v2", lease_check=lambda: True)
 
         # Historical rev-v1 nodes remain untouched when rev-v2 is persisted (Task 16)
         v1_count = db.query(AtlasNode).filter(AtlasNode.revision == "rev-v1").count()
@@ -315,13 +315,18 @@ def test_wp06_revision_comparison_tenant_isolation_swarm_gateway_and_apis(tmp_pa
         with pytest.raises(AuthorizationDeniedError):
             compare_revisions(db, principal=data["p_b"], organization_id=data["org_a"].id, project_id=data["proj_a"].id, base_revision="rev-v1", target_revision="rev-v2")
 
-        # Swarm Tool Gateway read-only Atlas operations (Task 19)
+        # Swarm Tool Gateway read-only Atlas operations (Task 19 + WP-06A Task 13 lease ownership)
+        from app.swarm.fencing import SwarmFencedPersistence
+        _, lease_handle = SwarmFencedPersistence.acquire_new_run_and_lease(
+            db, run_id=str(uuid.uuid4()), organization_id=data["org_a"].id, project_id=data["proj_a"].id,
+            worker_id="wp06-test-worker", initial_payload={"assessment_id": data["audit_a"].id}, created_by_user_id=data["p_a"].user_id,
+        )
         ctx = prepare_agent_context(db, organization_id=data["org_a"].id, project_id=data["proj_a"].id, assessment_id=data["audit_a"].id)
         gov = SwarmResourceGovernor()
         res_sum = execute_typed_swarm_tool(
             db, principal=data["p_a"], organization_id=data["org_a"].id, project_id=data["proj_a"].id,
             assessment_id=data["audit_a"].id, agent_id="A02", operation="atlas_graph_summary",
-            governor=gov, prepared_context=ctx,
+            governor=gov, prepared_context=ctx, lease_handle=lease_handle,
         )
         assert res_sum.admitted is True and res_sum.data["ontology_version"] == ONTOLOGY_VERSION
 

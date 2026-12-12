@@ -44,16 +44,23 @@ from app.models.models import AuditModel, FindingModel
 _REQUEST_SOURCE_NAMES = frozenset({
     "request", "req", "body", "payload", "params", "query", "form", "headers", "cookies", "user_input",
 })
+_DB_RECEIVER_NAMES = frozenset({
+    "db", "session", "cursor", "cur", "conn", "connection", "engine", "tx", "transaction", "sql", "knex", "prisma", "orm",
+})
 _DB_SINK_NAMES = frozenset({
     "execute", "executemany", "raw", "query", "filter", "add", "commit", "insert", "update", "delete", "find", "findOne",
 })
-_EXT_SINK_NAMES = frozenset({
-    "get", "post", "put", "delete", "patch", "request", "fetch", "send", "publish",
-})
+_LOG_RECEIVER_NAMES = frozenset({"logger", "logging", "log", "audit_log"})
 _LOG_SINK_NAMES = frozenset({
-    "info", "warning", "error", "debug", "exception", "critical", "log", "print",
+    "info", "warning", "error", "debug", "exception", "critical", "log",
 })
 _DYNAMIC_DISPATCH_NAMES = frozenset({"getattr", "setattr", "eval", "exec", "__import__", "import_module"})
+_SCA_CATEGORIES = frozenset({"sca", "dependency", "dependencies", "sbom", "supply_chain", "license"})
+_SCA_ENGINES = frozenset({"E07", "E11"})
+_SCA_SCANNERS = frozenset({
+    "osv-scanner", "trivy", "grype", "pip-audit", "npm-audit", "cargo-audit",
+    "govulncheck", "bundler-audit", "dependency-check", "syft", "license-policy",
+})
 
 
 def _canonical_resource_id(node_key: str) -> str:
@@ -94,12 +101,20 @@ def extract_bounded_static_dataflow(
     revision: str = "HEAD",
     max_files: int = 200,
     max_file_bytes: int = 262_144,
+    max_total_bytes: int = 8 * 1024 * 1024,
     max_ast_nodes: int = 25_000,
     budgets: AtlasGraphBudgets | None = None,
 ) -> dict[str, Any]:
-    """Extract bounded static source-level data-flow edges without executing any repository code."""
+    """Extract bounded static source-level data-flow edges without executing any repository code.
+
+    All heuristic static data-flow edges are strictly labeled INFERRED (inferred_static modality)
+    and require recognized receiver identity and statement-ordered taint propagation.
+    """
     b = budgets or AtlasGraphBudgets()
+    started = time.monotonic()
+    deadline_ms = max(b.max_traversal_ms * 5, 5000)
     root_resolved = root_dir.resolve()
+    total_bytes_read = 0
     stats: dict[str, Any] = {
         "files_inspected": 0,
         "observed_flows": 0,
@@ -108,7 +123,7 @@ def extract_bounded_static_dataflow(
         "parser_errors": [],
         "truncated": False,
         "limitations": [
-            "Bounded intraprocedural static data-flow only; dynamic dispatch and cross-service runtime flows remain inferred or unknown."
+            "Bounded intraprocedural static data-flow only; all data-flow edges are labeled INFERRED (inferred_static); dynamic dispatch and cross-service runtime flows remain inferred or unknown."
         ],
     }
 
@@ -131,15 +146,37 @@ def extract_bounded_static_dataflow(
         graph.add_edge(edge)
         return True
 
+    def _receiver_name(func_node: ast.AST) -> str:
+        if isinstance(func_node, ast.Attribute):
+            if isinstance(func_node.value, ast.Name):
+                return func_node.value.id.lower()
+            if isinstance(func_node.value, ast.Attribute):
+                return func_node.value.attr.lower()
+        return ""
+
+    def _iter_stmts_in_order(stmts: list[ast.stmt]):
+        for st in stmts:
+            yield st
+            for body_attr in ("body", "orelse", "finalbody"):
+                child = getattr(st, body_attr, None)
+                if isinstance(child, list):
+                    yield from _iter_stmts_in_order(child)
+            if isinstance(st, ast.Try):
+                for h in st.handlers:
+                    yield from _iter_stmts_in_order(h.body)
+
     processed = 0
     for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        if (time.monotonic() - started) * 1000 > deadline_ms:
+            stats["truncated"] = True
+            break
         dirnames[:] = sorted(
             d for d in dirnames
             if d not in {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
             and not (Path(dirpath) / d).is_symlink()
         )
         for fname in sorted(filenames):
-            if processed >= max_files:
+            if processed >= max_files or (time.monotonic() - started) * 1000 > deadline_ms:
                 stats["truncated"] = True
                 break
             fpath = Path(dirpath) / fname
@@ -160,6 +197,10 @@ def extract_bounded_static_dataflow(
             if len(raw) > max_file_bytes:
                 stats["unsupported_files"].append({"path": rel, "reason": "exceeds_max_file_bytes"})
                 continue
+            if total_bytes_read + len(raw) > max_total_bytes:
+                stats["truncated"] = True
+                break
+            total_bytes_read += len(raw)
             processed += 1
             stats["files_inspected"] += 1
             text = raw.decode("utf-8", errors="replace")
@@ -171,7 +212,7 @@ def extract_bounded_static_dataflow(
                         node_key=file_key,
                         node_type="source_file",
                         name=rel,
-                        provenance=_make_prov(rel, "1-1", "wp06_dataflow", revision, f"{rel}:{len(raw)}"),
+                        provenance=_make_prov(rel, "1-1", "wp06_python_ast", revision, f"{rel}:{len(raw)}"),
                         metadata={"modality": AtlasObservationModality.STATIC_SOURCE.value},
                     )
                 ):
@@ -192,8 +233,9 @@ def extract_bounded_static_dataflow(
                     if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         continue
                     tainted: set[str] = {
-                        a.arg for a in fn.args.args if a.arg.lower() in _REQUEST_SOURCE_NAMES or "input" in a.arg.lower() or "email" in a.arg.lower() or "user" in a.arg.lower()
+                        a.arg for a in fn.args.args if a.arg.lower() in _REQUEST_SOURCE_NAMES
                     }
+                    inmem_containers: set[str] = set()
                     fn_key = f"function:{rel}:{fn.name}"
                     fn_line = f"{fn.lineno}-{getattr(fn, 'end_lineno', fn.lineno)}"
                     if not _safe_add_node(
@@ -216,19 +258,36 @@ def extract_bounded_static_dataflow(
                             metadata={"modality": AtlasObservationModality.STATIC_SOURCE.value},
                         )
                     )
-                    for sub in ast.walk(fn):
-                        if isinstance(sub, ast.Assign):
-                            rhs_names = {n.id for n in ast.walk(sub.value) if isinstance(n, ast.Name)}
-                            if rhs_names & tainted or rhs_names & _REQUEST_SOURCE_NAMES:
-                                for tgt in sub.targets:
-                                    if isinstance(tgt, ast.Name):
+                    for stmt in _iter_stmts_in_order(fn.body):
+                        if isinstance(stmt, ast.Assign):
+                            # Track in-memory container bindings (set(), list(), dict()) so seen.add() is never treated as DB write
+                            is_builtin_container = isinstance(stmt.value, (ast.Set, ast.List, ast.Dict, ast.Tuple)) or (
+                                isinstance(stmt.value, ast.Call)
+                                and isinstance(stmt.value.func, ast.Name)
+                                and stmt.value.func.id in {"set", "list", "dict", "tuple"}
+                            )
+                            rhs_names = {n.id for n in ast.walk(stmt.value) if isinstance(n, ast.Name)}
+                            for tgt in stmt.targets:
+                                if isinstance(tgt, ast.Name):
+                                    if is_builtin_container:
+                                        inmem_containers.add(tgt.id.lower())
+                                    else:
+                                        inmem_containers.discard(tgt.id.lower())
+                                    if rhs_names & tainted or rhs_names & _REQUEST_SOURCE_NAMES:
                                         tainted.add(tgt.id)
-                        elif isinstance(sub, ast.Call):
+                                    else:
+                                        tainted.discard(tgt.id)
+
+                        # Inspect calls within this statement in statement order
+                        for sub in ast.walk(stmt):
+                            if not isinstance(sub, ast.Call):
+                                continue
                             call_name = ""
                             if isinstance(sub.func, ast.Name):
                                 call_name = sub.func.id
                             elif isinstance(sub.func, ast.Attribute):
                                 call_name = sub.func.attr
+                            recv = _receiver_name(sub.func)
                             arg_names = {n.id for a in sub.args for n in ast.walk(a) if isinstance(n, ast.Name)}
                             arg_names |= {n.id for kw in sub.keywords for n in ast.walk(kw.value) if isinstance(n, ast.Name)}
                             ln = f"{getattr(sub, 'lineno', fn.lineno)}-{getattr(sub, 'lineno', fn.lineno)}"
@@ -252,19 +311,24 @@ def extract_bounded_static_dataflow(
                                             label=AtlasEdgeLabel.INFERRED,
                                             provenance=_make_prov(rel, ln, "static_dataflow_inference", revision, f"dyn:{fn_key}:{ln}"),
                                             confidence="LOW",
-                                            metadata={"is_inferred": True, "reason": "Dynamic dispatch cannot be resolved statically."},
+                                            metadata={"is_inferred": True, "modality": AtlasObservationModality.INFERRED_STATIC.value, "reason": "Dynamic dispatch cannot be resolved statically."},
                                         )
                                     ):
                                         stats["inferred_flows"] += 1
-                            elif call_name in _DB_SINK_NAMES and (arg_names & tainted or arg_names & _REQUEST_SOURCE_NAMES):
-                                sink_key = f"database:static_sink:{call_name}"
+                            elif (
+                                call_name in _DB_SINK_NAMES
+                                and recv in _DB_RECEIVER_NAMES
+                                and recv not in inmem_containers
+                                and (arg_names & tainted or arg_names & _REQUEST_SOURCE_NAMES)
+                            ):
+                                sink_key = f"database:static_sink:{recv}.{call_name}"
                                 if _safe_add_node(
                                     AtlasNodeData(
                                         node_key=sink_key,
                                         node_type="database",
-                                        name=f"db_sink:{call_name}",
-                                        provenance=_make_prov(rel, ln, "wp06_dataflow", revision, f"{sink_key}:{ln}"),
-                                        metadata={"sink_type": "database", "modality": AtlasObservationModality.STATIC_SOURCE.value},
+                                        name=f"db_sink:{recv}.{call_name}",
+                                        provenance=_make_prov(rel, ln, "static_dataflow_inference", revision, f"{sink_key}:{ln}"),
+                                        metadata={"sink_type": "database", "receiver": recv, "modality": AtlasObservationModality.INFERRED_STATIC.value},
                                     )
                                 ):
                                     if _safe_add_edge(
@@ -272,21 +336,31 @@ def extract_bounded_static_dataflow(
                                             source_key=fn_key,
                                             target_key=sink_key,
                                             relation_type="WRITES_TO" if call_name in {"add", "insert", "update", "delete", "commit", "execute"} else "READS_FROM",
-                                            label=AtlasEdgeLabel.OBSERVED,
-                                            provenance=_make_prov(rel, ln, "wp06_dataflow", revision, f"df:{fn_key}:{sink_key}:{ln}"),
-                                            metadata={"modality": AtlasObservationModality.STATIC_SOURCE.value, "tainted_vars": sorted(arg_names & (tainted | _REQUEST_SOURCE_NAMES))[:5]},
+                                            label=AtlasEdgeLabel.INFERRED,
+                                            provenance=_make_prov(rel, ln, "static_dataflow_inference", revision, f"df:{fn_key}:{sink_key}:{ln}"),
+                                            confidence="MEDIUM",
+                                            metadata={
+                                                "is_inferred": True,
+                                                "modality": AtlasObservationModality.INFERRED_STATIC.value,
+                                                "receiver": recv,
+                                                "tainted_vars": sorted(arg_names & (tainted | _REQUEST_SOURCE_NAMES))[:5],
+                                            },
                                         )
                                     ):
-                                        stats["observed_flows"] += 1
-                            elif call_name in _LOG_SINK_NAMES and (arg_names & tainted):
-                                log_key = f"data_asset:log_sink:{call_name}"
+                                        stats["inferred_flows"] += 1
+                            elif (
+                                call_name in _LOG_SINK_NAMES
+                                and recv in _LOG_RECEIVER_NAMES
+                                and (arg_names & tainted)
+                            ):
+                                log_key = f"data_asset:log_sink:{recv}.{call_name}"
                                 if _safe_add_node(
                                     AtlasNodeData(
                                         node_key=log_key,
                                         node_type="data_asset",
-                                        name=f"log_sink:{call_name}",
-                                        provenance=_make_prov(rel, ln, "wp06_dataflow", revision, f"{log_key}:{ln}"),
-                                        metadata={"sink_type": "logging", "modality": AtlasObservationModality.STATIC_SOURCE.value},
+                                        name=f"log_sink:{recv}.{call_name}",
+                                        provenance=_make_prov(rel, ln, "static_dataflow_inference", revision, f"{log_key}:{ln}"),
+                                        metadata={"sink_type": "logging", "receiver": recv, "modality": AtlasObservationModality.INFERRED_STATIC.value},
                                     )
                                 ):
                                     if _safe_add_edge(
@@ -294,12 +368,13 @@ def extract_bounded_static_dataflow(
                                             source_key=fn_key,
                                             target_key=log_key,
                                             relation_type="PROCESSES_DATA",
-                                            label=AtlasEdgeLabel.OBSERVED,
-                                            provenance=_make_prov(rel, ln, "wp06_dataflow", revision, f"log:{fn_key}:{ln}"),
-                                            metadata={"modality": AtlasObservationModality.STATIC_SOURCE.value},
+                                            label=AtlasEdgeLabel.INFERRED,
+                                            provenance=_make_prov(rel, ln, "static_dataflow_inference", revision, f"log:{fn_key}:{ln}"),
+                                            confidence="MEDIUM",
+                                            metadata={"is_inferred": True, "modality": AtlasObservationModality.INFERRED_STATIC.value, "receiver": recv},
                                         )
                                     ):
-                                        stats["observed_flows"] += 1
+                                        stats["inferred_flows"] += 1
             else:
                 # Safe bounded JS/TS static call & API client reference extraction
                 for idx_line, line in enumerate(text.splitlines()[:2000], start=1):
@@ -455,22 +530,43 @@ def associate_findings_to_graph(
                     "rule_id": f.rule_id,
                     "engine": getattr(f, "engine", "E06"),
                     "tool": getattr(f, "tool", f.scanner_name),
+                    "category": str(getattr(f, "category", "") or "").lower(),
                     "severity": f.severity,
                     "file_path": rel_path,
+                    "start_line": int(f.start_line or 1),
+                    "end_line": int(f.end_line or f.start_line or 1),
                     "line_range": ln,
+                    "revision": revision,
                     "modality": AtlasObservationModality.STATIC_SOURCE.value,
                 },
             )
         )
         target_key = file_nodes_by_path.get(rel_path)
         method = "exact_file_location"
-        if target_key is None:
-            # Check exact dependency match
-            title_low = f"{f.title} {f.rule_id}".lower()
+        is_sca_finding = (
+            str(getattr(f, "category", "") or "").lower() in _SCA_CATEGORIES
+            or str(getattr(f, "engine", "") or "").upper() in _SCA_ENGINES
+            or str(getattr(f, "scanner_name", "") or "").lower() in _SCA_SCANNERS
+        )
+        if target_key is None and is_sca_finding:
+            # Structured SCA package identity match only (never arbitrary substring matching on non-SCA findings).
+            pkg_candidates: set[str] = set()
+            for attr in ("package_name", "purl", "component_name"):
+                val = getattr(f, attr, None)
+                if val:
+                    pkg_candidates.add(str(val).strip().lower())
+            # Also check exact token boundary match in rule_id/title ONLY for SCA findings with >= 3-char package names
+            title_low = f"{f.rule_id or ''} {f.title or ''}".lower()
             for dep_name, d_key in dep_nodes_by_name.items():
-                if dep_name and dep_name in title_low:
+                norm_dep = dep_name.split("==")[0].split(">=")[0].split("@")[0].strip().lower()
+                if not norm_dep:
+                    continue
+                if norm_dep in pkg_candidates or (
+                    len(norm_dep) >= 3
+                    and re.search(rf"(?<![a-z0-9_.-]){re.escape(norm_dep)}(?![a-z0-9_.-])", title_low)
+                ):
                     target_key = d_key
-                    method = "package_identity"
+                    method = "structured_sca_package_identity"
                     break
         if target_key is None and rel_path and rel_path != ".":
             target_key = f"file:{rel_path}"
@@ -500,7 +596,12 @@ def associate_findings_to_graph(
 
 
 def correlate_graph_findings(graph: AtlasKnowledgeGraph) -> list[dict[str, Any]]:
-    """Defensive graph-assisted finding correlation (never claims confirmed combined exploitation)."""
+    """Defensive graph-assisted finding correlation requiring factual correspondence.
+
+    Sharing a file alone does NOT establish corroboration. Findings are corroborated only when
+    they share the same component AND revision AND have compatible category/rule family AND
+    overlapping/proximate source line ranges (within 5 lines). Never claims confirmed exploitation.
+    """
     by_target: dict[str, list[dict[str, Any]]] = {}
     for e in graph.edges:
         if e.relation_type in ("AFFECTED_BY", "affected_by"):
@@ -510,30 +611,66 @@ def correlate_graph_findings(graph: AtlasKnowledgeGraph) -> list[dict[str, Any]]
             by_target.setdefault(e.source_key, []).append(
                 {
                     "finding_id": f_node.metadata.get("finding_id", f_node.node_key),
-                    "rule_id": f_node.metadata.get("rule_id"),
-                    "severity": f_node.metadata.get("severity"),
-                    "engine": f_node.metadata.get("engine"),
+                    "rule_id": str(f_node.metadata.get("rule_id") or ""),
+                    "category": str(f_node.metadata.get("category") or "").lower(),
+                    "severity": str(f_node.metadata.get("severity") or "").upper(),
+                    "engine": str(f_node.metadata.get("engine") or ""),
+                    "tool": str(f_node.metadata.get("tool") or ""),
+                    "start_line": int(f_node.metadata.get("start_line") or 1),
+                    "end_line": int(f_node.metadata.get("end_line") or f_node.metadata.get("start_line") or 1),
+                    "revision": str(f_node.metadata.get("revision") or f_node.provenance.revision or "HEAD"),
                 }
             )
+
+    def _factually_corresponds(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        if a["revision"] != b["revision"]:
+            return False
+        # Require overlapping or proximate lines (<= 5 lines apart)
+        if max(a["start_line"], b["start_line"]) > min(a["end_line"], b["end_line"]) + 5:
+            return False
+        # Require compatible category (non-empty match) or shared rule prefix
+        cat_a, cat_b = a["category"], b["category"]
+        if cat_a and cat_b and cat_a == cat_b:
+            return True
+        rule_a, rule_b = a["rule_id"].lower(), b["rule_id"].lower()
+        if rule_a and rule_b and (rule_a == rule_b or rule_a.split(".")[0] == rule_b.split(".")[0]):
+            return True
+        return False
+
     correlations: list[dict[str, Any]] = []
     for target_key, items in sorted(by_target.items()):
         if len(items) < 2:
             continue
-        sevs = {str(i.get("severity") or "").upper() for i in items}
-        engines = sorted({str(i.get("engine") or "") for i in items})
-        correlations.append(
-            {
-                "component_key": target_key,
-                "finding_ids": [i["finding_id"] for i in items],
-                "finding_count": len(items),
-                "engines": engines,
-                "severities": sorted(sevs),
-                "has_conflicting_severity": len(sevs) > 1,
-                "correlation_type": "multi_observation_component",
-                "confirmed_combined_exploitation": False,
-                "advisory_only": True,
-            }
-        )
+        # Partition into connected clusters of factually corresponding findings
+        visited_idx: set[int] = set()
+        for i in range(len(items)):
+            if i in visited_idx:
+                continue
+            cluster = [items[i]]
+            visited_idx.add(i)
+            for j in range(i + 1, len(items)):
+                if j in visited_idx:
+                    continue
+                if any(_factually_corresponds(c, items[j]) for c in cluster):
+                    cluster.append(items[j])
+                    visited_idx.add(j)
+            if len(cluster) < 2:
+                continue
+            sevs = {c["severity"] for c in cluster if c["severity"]}
+            engines = sorted({c["engine"] for c in cluster if c["engine"]})
+            correlations.append(
+                {
+                    "component_key": target_key,
+                    "finding_ids": [c["finding_id"] for c in cluster],
+                    "finding_count": len(cluster),
+                    "engines": engines,
+                    "severities": sorted(sevs),
+                    "has_conflicting_severity": len(sevs) > 1,
+                    "correlation_type": "corroborated_observation",
+                    "confirmed_combined_exploitation": False,
+                    "advisory_only": True,
+                }
+            )
     return correlations
 
 
@@ -553,15 +690,18 @@ def persist_atlas_with_fence(
     assessment_id: str | None = None,
     lease_check: Callable[[], bool] | None = None,
     budgets: AtlasGraphBudgets | None = None,
+    commit: bool = True,
 ) -> tuple[int, int]:
-    """Persist revision-scoped immutable Atlas nodes & edges under transactional lease fencing."""
+    """Persist revision-scoped immutable Atlas nodes & edges under mandatory transactional lease fencing."""
     b = budgets or AtlasGraphBudgets()
     if len(graph.nodes) > b.max_nodes:
         raise AtlasGraphError(f"ATLAS_NODE_BUDGET_EXCEEDED: {len(graph.nodes)} > {b.max_nodes}")
     if len(graph.edges) > b.max_edges:
         raise AtlasGraphError(f"ATLAS_EDGE_BUDGET_EXCEEDED: {len(graph.edges)} > {b.max_edges}")
 
-    if lease_check is not None and not bool(lease_check()):
+    if lease_check is None:
+        raise PermissionError("ATLAS_LEASE_FENCING_VIOLATION: Authoritative lease_check is required for Atlas persistence.")
+    if not bool(lease_check()):
         raise PermissionError("ATLAS_LEASE_FENCING_VIOLATION: Stale execution lease rejected before Atlas persistence.")
 
     rev = (revision or "HEAD").strip() or "HEAD"
@@ -651,14 +791,19 @@ def persist_atlas_with_fence(
                 )
                 persisted_edges += 1
 
-        # Final lease fence re-validation immediately before commit
-        if lease_check is not None and not bool(lease_check()):
-            db.rollback()
+        # Final lease fence re-validation immediately before commit/publish
+        if not bool(lease_check()):
+            if commit:
+                db.rollback()
             raise PermissionError("ATLAS_LEASE_FENCING_VIOLATION: Lease revoked prior to Atlas commit.")
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         return persisted_nodes, persisted_edges
     except Exception:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise
 
 
@@ -958,45 +1103,54 @@ def analyze_blast_radius(
         raise KeyError("Target Atlas node not found in authorized project scope.")
 
     direct_observed: list[dict[str, Any]] = []
-    potential_impact: list[dict[str, Any]] = []
+    potential_downstream: list[dict[str, Any]] = []
+    upstream_dependents: list[dict[str, Any]] = []
     related_apis: list[str] = []
     related_data: list[str] = []
     related_findings: list[str] = []
     related_tests: list[str] = []
     truncated = False
 
-    visited = {start_key}
-    queue = deque([(start_key, 0, False)])
-    while queue:
-        curr, d, has_inferred = queue.popleft()
+    def _record_related(nd: dict[str, Any]) -> None:
+        ntype = nd.get("node_type")
+        if ntype in ("route", "api_endpoint"):
+            related_apis.append(str(nd.get("name")))
+        elif ntype in ("personal_data", "db_table", "data_asset", "database"):
+            related_data.append(str(nd.get("name")))
+        elif ntype in ("security_finding", "engineering_diagnostic"):
+            related_findings.append(str(nd.get("name")))
+        elif ntype == "test_artifact":
+            related_tests.append(str(nd.get("name")))
+
+    # 1. Strictly directional DOWNSTREAM traversal (successors only; never reverses via predecessors)
+    visited_down = {start_key}
+    q_down = deque([(start_key, 0, False)])
+    while q_down:
+        curr, d, has_inferred = q_down.popleft()
         if (time.monotonic() - started) * 1000 > b.max_traversal_ms:
             truncated = True
             break
         if d >= b.max_traversal_depth:
             continue
-        adj_pairs = [(curr, nb, "downstream") for nb in sorted(g.successors(curr))] + [
-            (nb, curr, "upstream") for nb in sorted(g.predecessors(curr))
-        ]
-        for u, v, direction in adj_pairs:
-            nb = v if direction == "downstream" else u
-            if nb in visited:
+        for nb in sorted(g.successors(curr)):
+            if nb in visited_down:
                 continue
-            if len(visited) >= b.max_neighbors:
+            if len(visited_down) >= b.max_neighbors:
                 truncated = True
                 break
-            ed = g.get_edge_data(u, v) or {}
+            ed = g.get_edge_data(curr, nb) or {}
             first_attrs = next(iter(ed.values()), None)
             if first_attrs is None:
                 continue
             lbl = str(first_attrs.get("label", "inferred"))
             next_inf = has_inferred or lbl != "observed"
-            visited.add(nb)
+            visited_down.add(nb)
             nd = g.nodes[nb]
             entry = {
                 "node_key": nb,
                 "node_type": nd.get("node_type"),
                 "name": nd.get("name"),
-                "direction": direction,
+                "direction": "downstream",
                 "hop_distance": d + 1,
                 "edge_label": lbl,
                 "relation_type": first_attrs.get("relation_type"),
@@ -1004,24 +1158,62 @@ def analyze_blast_radius(
             if d == 0 and not next_inf:
                 direct_observed.append(entry)
             else:
-                potential_impact.append(entry)
-            ntype = nd.get("node_type")
-            if ntype in ("route", "api_endpoint"):
-                related_apis.append(str(nd.get("name")))
-            elif ntype in ("personal_data", "db_table", "data_asset", "database"):
-                related_data.append(str(nd.get("name")))
-            elif ntype in ("security_finding", "engineering_diagnostic"):
-                related_findings.append(str(nd.get("name")))
-            elif ntype == "test_artifact":
-                related_tests.append(str(nd.get("name")))
-            queue.append((nb, d + 1, next_inf))
+                potential_downstream.append(entry)
+            _record_related(nd)
+            q_down.append((nb, d + 1, next_inf))
+
+    # 2. Strictly directional UPSTREAM dependent traversal (predecessors only along dependency/invocation edges; never reverses via successors)
+    _UPSTREAM_IMPACT_RELATIONS = {
+        "DEPENDS_ON", "depends_on", "declares_dependency",
+        "IMPORTS", "imports", "CALLS", "calls", "ROUTES_TO", "routes_to",
+        "READS_FROM", "reads_from", "WRITES_TO", "writes_to",
+    }
+    visited_up = {start_key}
+    q_up = deque([(start_key, 0, False)])
+    while q_up:
+        curr, d, has_inferred = q_up.popleft()
+        if (time.monotonic() - started) * 1000 > b.max_traversal_ms:
+            truncated = True
+            break
+        if d >= b.max_traversal_depth:
+            continue
+        for nb in sorted(g.predecessors(curr)):
+            if nb in visited_up:
+                continue
+            if len(visited_up) >= b.max_neighbors:
+                truncated = True
+                break
+            ed = g.get_edge_data(nb, curr) or {}
+            first_attrs = next(iter(ed.values()), None)
+            if first_attrs is None:
+                continue
+            rel_t = str(first_attrs.get("relation_type") or "")
+            if rel_t not in _UPSTREAM_IMPACT_RELATIONS:
+                continue
+            lbl = str(first_attrs.get("label", "inferred"))
+            next_inf = has_inferred or lbl != "observed"
+            visited_up.add(nb)
+            nd = g.nodes[nb]
+            entry = {
+                "node_key": nb,
+                "node_type": nd.get("node_type"),
+                "name": nd.get("name"),
+                "direction": "upstream_dependent",
+                "hop_distance": d + 1,
+                "edge_label": lbl,
+                "relation_type": rel_t,
+            }
+            upstream_dependents.append(entry)
+            _record_related(nd)
+            q_up.append((nb, d + 1, next_inf))
 
     return {
         "organization_id": organization_id,
         "project_id": project_id,
         "target_node_key": start_key,
         "direct_observed_associations": direct_observed,
-        "potential_downstream_impact": potential_impact,
+        "potential_downstream_impact": potential_downstream,
+        "upstream_dependents": upstream_dependents,
         "related_apis": sorted(set(related_apis)),
         "related_data_assets": sorted(set(related_data)),
         "related_findings": sorted(set(related_findings)),
@@ -1030,7 +1222,7 @@ def analyze_blast_radius(
         "truncated": truncated,
         "confirmed_impact_implied": False,
         "coverage_limitations": [
-            "Reachable graph nodes represent potential impact scope, NOT confirmed affected runtime resources."
+            "Reachable graph nodes represent directional potential impact scope, NOT confirmed affected runtime resources."
         ],
     }
 
@@ -1044,10 +1236,38 @@ def compare_revisions(
     base_revision: str,
     target_revision: str,
 ) -> dict[str, Any]:
-    """Authorized revision-to-revision graph comparison within a single project (Task 16)."""
+    """Authorized revision-to-revision graph comparison within a single project (WP-06A Task 12)."""
     _authorize_atlas_query(db, principal=principal, organization_id=organization_id, project_id=project_id, permission=Permission.PROJECT_READ)
-    base_nodes, base_edges, _ = _load_scoped_graph(db, organization_id=organization_id, project_id=project_id, revision=base_revision)
-    tgt_nodes, tgt_edges, _ = _load_scoped_graph(db, organization_id=organization_id, project_id=project_id, revision=target_revision)
+    base_rev = (base_revision or "").strip()
+    tgt_rev = (target_revision or "").strip()
+    if not base_rev or not tgt_rev:
+        raise ValueError("ATLAS_INVALID_REVISION: Both base_revision and target_revision are required.")
+
+    known_node_revs = {
+        r[0]
+        for r in db.query(AtlasNode.revision)
+        .filter(AtlasNode.organization_id == organization_id, AtlasNode.project_id == project_id)
+        .distinct()
+        .all()
+        if r[0]
+    }
+    known_audit_revs = {
+        r[0]
+        for r in db.query(AuditModel.commit_sha)
+        .filter(AuditModel.organization_id == organization_id, AuditModel.project_id == project_id)
+        .distinct()
+        .all()
+        if r[0]
+    }
+    known_revs = known_node_revs | known_audit_revs
+    missing_revs = [rev for rev in (base_rev, tgt_rev) if rev not in known_revs]
+    if missing_revs:
+        raise KeyError(
+            f"ATLAS_REVISION_NOT_FOUND: Revision(s) {', '.join(missing_revs)} not found in authorized project scope."
+        )
+
+    base_nodes, base_edges, _ = _load_scoped_graph(db, organization_id=organization_id, project_id=project_id, revision=base_rev)
+    tgt_nodes, tgt_edges, _ = _load_scoped_graph(db, organization_id=organization_id, project_id=project_id, revision=tgt_rev)
 
     base_by_cid = {_canonical_resource_id(n.node_key): n for n in base_nodes}
     tgt_by_cid = {_canonical_resource_id(n.node_key): n for n in tgt_nodes}

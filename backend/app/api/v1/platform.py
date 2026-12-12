@@ -681,7 +681,7 @@ def get_platform_atlas(
         project_id=project_id,
         nodes=[
             AtlasGraphNodeItem(
-                node_id=n.node_id,
+                node_id=n.id,
                 node_type=n.node_type,
                 name=n.name,
                 source_file=n.source_file,
@@ -690,10 +690,10 @@ def get_platform_atlas(
         ],
         edges=[
             AtlasGraphEdgeItem(
-                edge_id=e.edge_id,
+                edge_id=e.id,
                 source_node_id=e.source_node_id,
                 target_node_id=e.target_node_id,
-                relationship=e.relationship,
+                relationship=e.relation_type,
                 label=e.label,
                 source_file=e.source_file,
                 line_range=e.line_range,
@@ -817,14 +817,19 @@ def get_platform_atlas_compare(
     from app.atlas.intelligence import compare_revisions
 
     _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
-    return compare_revisions(
-        db,
-        principal=principal,
-        organization_id=organization_id,
-        project_id=project_id,
-        base_revision=base_revision,
-        target_revision=target_revision,
-    )
+    try:
+        return compare_revisions(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            base_revision=base_revision,
+            target_revision=target_revision,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/atlas/export")

@@ -273,15 +273,28 @@ class AtlasEdgeData(BaseModel):
     def _enforce_epistemic_integrity(self) -> "AtlasEdgeData":
         if self.label.value not in VALID_EDGE_LABELS:
             raise ValueError(f"Invalid Atlas edge label: {self.label}")
-        # Prevent inferred or model-generated edges from ever masquerading as observed (Task 01 #8).
+        # Prevent inferred, heuristic, or model-generated edges from ever masquerading as observed (WP-06A Task 04).
         origin = str(self.metadata.get("origin", "")).lower()
-        if (
+        modality = str(self.metadata.get("modality", "")).lower()
+        ext_low = self.provenance.extractor.lower()
+        is_inference_extractor = (
             self.provenance.extractor in _INFERENCE_EXTRACTORS
-            or origin in ("inferred", "model", "llm")
+            or any(tok in ext_low for tok in ("inferred", "heuristic", "model", "llm", "swarm", "dataflow"))
+        )
+        if (
+            is_inference_extractor
+            or origin in ("inferred", "model", "llm", "heuristic")
+            or modality == AtlasObservationModality.INFERRED_STATIC.value
             or self.metadata.get("is_inferred") is True
             or self.metadata.get("model_generated") is True
         ) and self.label == AtlasEdgeLabel.OBSERVED:
-            raise ValueError("Inferred or model-generated edges must NEVER be labeled as 'observed'.")
+            raise ValueError("Inferred, heuristic, or model-generated edges must NEVER be labeled as 'observed'.")
+        if (
+            modality == AtlasObservationModality.RUNTIME_OBSERVED.value
+            and self.label == AtlasEdgeLabel.OBSERVED
+            and not (self.metadata.get("runtime_evidence_verified") is True and bool(self.metadata.get("runtime_evidence_id")))
+        ):
+            raise ValueError("Runtime-observed edges labeled 'observed' require verified runtime_evidence_id.")
         return self
 
     @property

@@ -1064,6 +1064,14 @@ def execute_scan_pipeline(
                 state="IN_PROGRESS",
                 message="Running multi-agent security, DAST, DPDP, risk, and remediation Swarm team",
             )
+            def _synthesis_lease_check() -> bool:
+                try:
+                    _assert_valid_lease_fence(db, audit_id, lease_mgr, sched_job, lease)
+                    return True
+                except PermissionError:
+                    return False
+
+            from app.execution.context import get_current_execution_context
             swarm_counts = materialize_platform_3_0_artifacts(
                 db,
                 audit=audit,
@@ -1073,6 +1081,8 @@ def execute_scan_pipeline(
                 target_url=target_url,
                 dast_summary=dast_summary,
                 dpdp_summary=dpdp_summary,
+                lease_check=_synthesis_lease_check,
+                execution_context=get_current_execution_context(),
             )
             log_audit_event(
                 db,
