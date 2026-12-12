@@ -349,13 +349,16 @@ def test_a23_failed_scanner_partial_audit_and_structured_correspondence(tmp_path
             project_id=data_partial["proj_a"].id,
             assessment_id=data_partial["audit"].id,
             proposed_claims=[
-                # Valid narrow observation in PARTIAL audit -> SUPPORTED with explicit qualification
+                # Valid narrow atomic observation in PARTIAL audit -> PARTIALLY_SUPPORTED with explicit qualification
                 {
                     "claim_id": "narrow-partial",
                     "agent_id": "A12",
                     "claim_category": "static_security_finding",
+                    "finding_id": data_partial["f1"].id,
+                    "engine": "E06",
                     "file_path": "app/auth.py",
                     "rule_id": "python.lang.security.audit.sqli",
+                    "source_revision": "rev-alpha-111",
                     "evidence_refs": [data_partial["f1"].id],
                 },
                 # Mismatched file_path -> REJECTED
@@ -494,7 +497,7 @@ def test_wp05r_blocker02_repro_viewer_and_auditor_denied_start_and_cancel_api_an
         )
         assert r_cancel_v.status_code == 403
 
-        # 6. Owner can cancel
+        # 6. Owner cancel request succeeds cleanly (completed terminal state remains immutable per WP-05B Task 03)
         r_cancel_ok = client.post(
             f"/api/v1/platform/swarm/runs/{run_id}/cancel?organization_id={data['org_a'].id}&project_id={data['proj_a'].id}",
             headers={
@@ -504,7 +507,8 @@ def test_wp05r_blocker02_repro_viewer_and_auditor_denied_start_and_cancel_api_an
             },
         )
         assert r_cancel_ok.status_code == 200
-        assert r_cancel_ok.json()["status"] == "cancelled"
+        assert r_cancel_ok.json()["status"] == "completed"
+        assert r_cancel_ok.json()["cancelled"] is False
         db.close()
     finally:
         fastapi_app.dependency_overrides.clear()

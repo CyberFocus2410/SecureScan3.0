@@ -517,6 +517,7 @@ def start_swarm_run(
 ) -> dict[str, Any]:
     """Start a bounded, tenant-scoped WP-05 Swarm investigation run (explicit mode, no silent mock fallback)."""
     from app.swarm.context_memory import TenantContextAccessError
+    from app.swarm.fencing import SwarmLeaseFencingError, default_worker_id
     from app.swarm.gateway import QuotaExceededSwarmError, ToolPermissionDeniedError
     from app.swarm.intelligence import plan_and_execute_swarm_run
     from app.swarm.llm import ProviderUnavailableError
@@ -534,12 +535,13 @@ def start_swarm_run(
             requested_provider=body.provider,
             requested_model=body.model_id,
             idempotency_key=body.idempotency_key,
+            worker_id=default_worker_id(),
         )
     except ToolPermissionDeniedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except TenantContextAccessError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PermissionError as exc:
+    except (SwarmLeaseFencingError, PermissionError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ProviderUnavailableError as exc:
         raise HTTPException(status_code=503, detail=f"{exc.error_class.value}: {exc}") from exc

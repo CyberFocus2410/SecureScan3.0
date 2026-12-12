@@ -550,7 +550,17 @@ def test_a21_correlation_corroboration_contradictions_and_a23_independent_verifi
             project_id=data["proj_a"].id,
             assessment_id=data["audit"].id,
             proposed_claims=[
-                {"claim_id": "c-ok", "agent_id": "A12", "claim_category": "static_security_finding", "file_path": "app/auth.py", "evidence_refs": [data["ev1"].id, data["f1"].id]},
+                {
+                    "claim_id": "c-ok",
+                    "agent_id": "A12",
+                    "claim_category": "static_security_finding",
+                    "finding_id": data["f1"].id,
+                    "engine": "E06",
+                    "rule_id": "python.sql.injection",
+                    "file_path": "app/auth.py",
+                    "source_revision": "rev-wp05-abc",
+                    "evidence_refs": [data["ev1"].id, data["f1"].id],
+                },
                 {"claim_id": "c-miss", "agent_id": "A12", "evidence_refs": ["nonexistent-ev-999"]},
                 {"claim_id": "c-empty", "agent_id": "A12", "evidence_refs": []},
                 {"claim_id": "c-contra", "agent_id": "A12", "evidence_refs": [data["f1"].id], "contradicted": True},
@@ -583,8 +593,8 @@ def test_end_to_end_swarm_run_idempotency_stale_lease_cancel_and_api_rbac(tmp_pa
         db = Session()
         data = _seed_tenant_assessment(db)
 
-        # Stale lease rejected
-        with pytest.raises(PermissionError, match="LEASE_FENCING_VIOLATION"):
+        # Missing required lease rejected (WP-05B: no permissive lease_valid boolean bypass)
+        with pytest.raises(PermissionError, match="LEASE_REQUIRED"):
             plan_and_execute_swarm_run(
                 db,
                 principal=data["p_a"],
@@ -592,7 +602,8 @@ def test_end_to_end_swarm_run_idempotency_stale_lease_cancel_and_api_rbac(tmp_pa
                 project_id=data["proj_a"].id,
                 assessment_id=data["audit"].id,
                 execution_mode="deterministic_fixture",
-                lease_valid=False,
+                require_existing_lease=True,
+                lease_handle=None,
             )
 
         # Idempotent deterministic_fixture run
@@ -619,11 +630,12 @@ def test_end_to_end_swarm_run_idempotency_stale_lease_cancel_and_api_rbac(tmp_pa
         assert r1["security_pass_implied"] is False
         assert len(r1["tasks"]) < 24  # Adaptive subset, not all 24 blindly
 
-        # Durable cancellation
+        # Irreversible terminal state: completed run cannot be overwritten to cancelled (WP-05B Task 03)
         c_res = cancel_swarm_run(
             db, principal=data["p_a"], organization_id=data["org_a"].id, project_id=data["proj_a"].id, run_id=r1["run_id"]
         )
-        assert c_res["status"] == "cancelled"
+        assert c_res["status"] == "completed"
+        assert c_res["cancelled"] is False
 
         ck = session_cookie_name(settings)
         client = TestClient(fastapi_app)

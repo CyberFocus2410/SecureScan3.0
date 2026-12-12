@@ -31,7 +31,13 @@ from app.evidence.schemas import redact_evidence_text
 from app.execution.app_isolation import engineering_capabilities
 from app.execution.context import ExecutionContext, get_current_execution_context
 from app.models.models import AuditModel, EvidenceModel, FindingModel, ScannerRunModel
-from app.models.persistence import SwarmTaskModel
+from app.models.persistence import SwarmExecutionLeaseModel, SwarmTaskModel
+from app.swarm.fencing import (
+    SwarmExecutionLeaseHandle,
+    SwarmFencedPersistence,
+    SwarmLeaseFencingError,
+    default_worker_id,
+)
 from app.swarm.context_memory import (
     InterAgentMessage,
     PreparedAgentContext,
@@ -577,8 +583,22 @@ _RUNTIME_PERF_PATTERNS = (
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
+class AtomicStaticFindingClaim(BaseModel):
+    """Strict typed atomic factual claim schema for static finding verification (WP-05B Task 09)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    finding_id: str = Field(..., min_length=1)
+    engine: str = Field(..., min_length=1)
+    rule_id: str = Field(..., min_length=1)
+    file_path: str = Field(..., min_length=1)
+    source_revision: str = Field(..., min_length=1)
+    scanner_tool: str | None = None
+    evidence_id: str | None = None
+
+
 class IndependentVerificationRecord(BaseModel):
-    """A23 layered deterministic + semantic verification outcome (WP-05A BLOCKER-01)."""
+    """A23 layered deterministic + semantic verification outcome (WP-05B Tasks 08-10)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -588,10 +608,23 @@ class IndependentVerificationRecord(BaseModel):
     outcome: VerificationOutcome
     deterministic_check_passed: bool
     semantic_verified: bool = False
+    verified_statement: str | None = None
+    unverified_prose: str | None = None
     verified_evidence_ids: list[str] = Field(default_factory=list)
     missing_evidence_ids: list[str] = Field(default_factory=list)
     qualifications: list[str] = Field(default_factory=list)
     rationale: str
+
+
+def _render_verified_static_statement(finding: FindingModel, *, source_revision: str) -> str:
+    """Deterministic template rendering strictly from verified persisted FindingModel fields (Task 10)."""
+    tool = str(getattr(finding, "tool", None) or finding.scanner_name or "scanner")
+    engine = str(getattr(finding, "engine", None) or "unknown")
+    rev = source_revision or "unknown"
+    return (
+        f"Scanner {tool} ({engine}) reported rule '{finding.rule_id}' in "
+        f"'{finding.file_path}' at revision '{rev}' (finding {finding.id})."
+    )
 
 
 def run_a23_independent_verification(
@@ -803,25 +836,55 @@ def run_a23_independent_verification(
             )
             continue
 
-        # Layer 9: Structured factual correspondence & claim-category compatibility
-        has_structured_check = bool(expected_file or expected_rule or cat in ("static_security_finding", "code_quality_diagnostic", "dependency_vulnerability"))
-        if expected_file and not any(str(f.file_path) == str(expected_file) for f in linked_findings):
+        # Layer 9: Strict typed atomic factual correspondence (WP-05B Tasks 08-10)
+        # NEVER promote arbitrary prose via filename/rule substring anchors or claim_category alone.
+        claimed_finding_id = str(claim.get("finding_id") or "").strip() or None
+        claimed_engine = str(claim.get("engine") or "").strip() or None
+        claimed_file = str(expected_file or "").strip() or None
+        claimed_rule = str(expected_rule or "").strip() or None
+
+        # Any explicitly supplied structured attribute that contradicts linked evidence fails immediately.
+        if claimed_finding_id and not any(str(f.id) == claimed_finding_id for f in linked_findings):
             results.append(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
-                    rationale=f"Referenced evidence does not match claimed file_path '{expected_file}'.",
+                    rationale=f"Referenced evidence does not match claimed finding_id '{claimed_finding_id}'.",
                 )
             )
             continue
-        if expected_rule and not any(str(f.rule_id) == str(expected_rule) for f in linked_findings):
+        if claimed_file and not any(str(f.file_path) == claimed_file for f in linked_findings):
             results.append(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
-                    rationale=f"Referenced evidence does not match claimed rule_id '{expected_rule}'.",
+                    rationale=f"Referenced evidence does not match claimed file_path '{claimed_file}'.",
+                )
+            )
+            continue
+        if claimed_rule and not any(str(f.rule_id) == claimed_rule for f in linked_findings):
+            results.append(
+                IndependentVerificationRecord(
+                    claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
+                    outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
+                    verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
+                    rationale=f"Referenced evidence does not match claimed rule_id '{claimed_rule}'.",
+                )
+            )
+            continue
+        if claimed_engine and not any(str(getattr(f, "engine", "")).upper() == claimed_engine.upper() for f in linked_findings):
+            results.append(
+                IndependentVerificationRecord(
+                    claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
+                    outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
+                    verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
+                    rationale=f"Referenced evidence does not match claimed engine '{claimed_engine}'.",
                 )
             )
             continue
@@ -830,6 +893,7 @@ def run_a23_independent_verification(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
                     rationale="Code quality claim references non-E02 evidence.",
                 )
@@ -840,68 +904,97 @@ def run_a23_independent_verification(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="INSUFFICIENT_EVIDENCE", deterministic_check_passed=False,
+                    unverified_prose=summary.strip() or None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
                     rationale="Static security claim references only non-security evidence.",
                 )
             )
             continue
 
-        # Layer 10: Assessment completion qualification & conservative semantic check
-        if audit_status in ("FAILED", "CANCELLED"):
-            if has_structured_check and linked_findings:
-                qualifications.append(f"Narrowly scoped observation qualified because parent assessment status is {audit_status}.")
-                results.append(
-                    IndependentVerificationRecord(
-                        claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
-                        outcome="PARTIALLY_SUPPORTED", deterministic_check_passed=True,
-                        verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
-                        qualifications=qualifications,
-                        rationale=f"Narrow structured finding verified, qualified by assessment status={audit_status}.",
-                    )
+        # Require ALL atomic static finding attributes explicitly present & matching a single FindingModel (Task 09)
+        matched_atomic_finding: FindingModel | None = None
+        if (
+            cat in ("static_security_finding", "code_quality_diagnostic", "dependency_vulnerability")
+            and claimed_file
+            and claimed_rule
+            and claimed_engine
+            and claimed_rev
+        ):
+            for fm in linked_findings:
+                if claimed_finding_id and str(fm.id) != claimed_finding_id:
+                    continue
+                if (
+                    str(fm.file_path) == claimed_file
+                    and str(fm.rule_id) == claimed_rule
+                    and str(getattr(fm, "engine", "")).upper() == claimed_engine.upper()
+                ):
+                    matched_atomic_finding = fm
+                    break
+
+        # Layer 10: Separate verified atomic facts from unverified free-form prose (Task 10)
+        if matched_atomic_finding is None:
+            results.append(
+                IndependentVerificationRecord(
+                    claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
+                    outcome="NOT_VERIFIED", deterministic_check_passed=False,
+                    verified_statement=None,
+                    unverified_prose=summary.strip() or None,
+                    verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
+                    qualifications=[
+                        "Incomplete atomic structured claim or unverified free-form assertion; semantic verifier restricted under H-016."
+                    ],
+                    rationale="Claim lacks complete verified atomic structured fields (file_path, rule_id, engine, source_revision); cannot mark SUPPORTED.",
                 )
-            else:
-                results.append(
-                    IndependentVerificationRecord(
-                        claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
-                        outcome="NOT_VERIFIED", deterministic_check_passed=False,
-                        verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
-                        rationale=f"Assessment status is {audit_status}; broad or unstructured claims cannot be verified.",
-                    )
-                )
+            )
             continue
 
-        # Arbitrary free-form natural language without structured correspondence remains NOT_VERIFIED without a semantic verifier
-        if not has_structured_check and not claim.get("structured_verified", False):
-            # Check if summary references an actual linked finding's file or rule or tool
-            anchors = set()
-            for f in linked_findings:
-                if f.file_path:
-                    anchors.add(str(f.file_path).lower())
-                if f.rule_id:
-                    anchors.add(str(f.rule_id).lower())
-            if not any(a in summary_lower for a in anchors):
-                results.append(
-                    IndependentVerificationRecord(
-                        claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
-                        outcome="NOT_VERIFIED", deterministic_check_passed=False,
-                        verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
-                        qualifications=["No semantic verifier model configured and claim lacks structured correspondence."],
-                        rationale="Arbitrary natural-language claim cannot be marked SUPPORTED solely from evidence ID existence.",
-                    )
+        verified_stmt = _render_verified_static_statement(matched_atomic_finding, source_revision=expected_rev)
+        extra_prose = summary.strip()
+        # Even when structured attributes match, appended arbitrary prose MUST NOT inherit SUPPORTED (Task 10)
+        if extra_prose and extra_prose != verified_stmt:
+            results.append(
+                IndependentVerificationRecord(
+                    claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
+                    outcome="NOT_VERIFIED", deterministic_check_passed=False,
+                    verified_statement=None,
+                    unverified_prose=extra_prose,
+                    verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
+                    qualifications=[
+                        "Appended free-form prose cannot inherit verification status from structured finding attributes without semantic verification (H-016)."
+                    ],
+                    rationale="Structured attributes matched finding, but additional unverified prose prevented marking claim SUPPORTED.",
                 )
-                continue
+            )
+            continue
+
+        if audit_status in ("FAILED", "CANCELLED"):
+            qualifications.append(f"Narrowly scoped atomic observation qualified because parent assessment status is {audit_status}.")
+            results.append(
+                IndependentVerificationRecord(
+                    claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
+                    outcome="PARTIALLY_SUPPORTED", deterministic_check_passed=True,
+                    verified_statement=verified_stmt,
+                    unverified_prose=None,
+                    verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
+                    qualifications=qualifications,
+                    rationale=f"Atomic structured finding verified, qualified by assessment status={audit_status}.",
+                )
+            )
+            continue
 
         if audit_status == "PARTIAL":
-            qualifications.append("Assessment completed with PARTIAL coverage; conclusion scoped to verified evidence only.")
+            qualifications.append("Assessment completed with PARTIAL coverage; conclusion scoped to verified atomic evidence only.")
 
         if missing_ids or audit_status == "PARTIAL":
             results.append(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="PARTIALLY_SUPPORTED", deterministic_check_passed=True,
+                    verified_statement=verified_stmt,
+                    unverified_prose=None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=missing_ids,
                     qualifications=qualifications,
-                    rationale=f"{len(verified_ids)} reference(s) verified with qualifications ({len(missing_ids)} missing, audit={audit_status}).",
+                    rationale=f"Atomic structured finding verified with qualifications ({len(missing_ids)} missing refs, audit={audit_status}).",
                 )
             )
         else:
@@ -909,9 +1002,11 @@ def run_a23_independent_verification(
                 IndependentVerificationRecord(
                     claim_id=cid, proposing_agent_id=proposer, claim_category=cat,
                     outcome="SUPPORTED", deterministic_check_passed=True,
+                    verified_statement=verified_stmt,
+                    unverified_prose=None,
                     verified_evidence_ids=verified_ids, missing_evidence_ids=[],
                     qualifications=qualifications,
-                    rationale=f"All {len(verified_ids)} reference(s) independently verified across ownership, revision, integrity, and factual correspondence.",
+                    rationale=f"Atomic structured finding ({matched_atomic_finding.id}) independently verified across ownership, revision, integrity, and schema correspondence.",
                 )
             )
     return results
@@ -957,11 +1052,14 @@ def run_a24_assurance_report(
     remediation_proposals: list[dict[str, Any]],
     limitations: list[str],
 ) -> dict[str, Any]:
-    """A24 Reporting Agent: evidence-backed synthesis preserving A23 rejections cleanly."""
-    supported = [v for v in verifications if v.outcome == "SUPPORTED"]
-    partial = [v for v in verifications if v.outcome == "PARTIALLY_SUPPORTED"]
+    """A24 Reporting Agent: evidence-backed synthesis preserving A23 rejections cleanly (WP-05B Task 13)."""
+    supported = [v for v in verifications if v.outcome == "SUPPORTED" and v.verified_statement and not v.unverified_prose]
+    partial = [v for v in verifications if v.outcome == "PARTIALLY_SUPPORTED" and v.verified_statement and not v.unverified_prose]
     contradicted = [v for v in verifications if v.outcome == "CONTRADICTED"]
-    unverified = [v for v in verifications if v.outcome in ("INSUFFICIENT_EVIDENCE", "NOT_VERIFIED", "ERROR")]
+    unverified = [
+        v for v in verifications
+        if v.outcome in ("INSUFFICIENT_EVIDENCE", "NOT_VERIFIED", "ERROR") or (v not in supported and v not in partial and v not in contradicted)
+    ]
 
     return {
         "report_id": f"swarm-rep-{run_id[:12]}",
@@ -1233,22 +1331,26 @@ def plan_and_execute_swarm_run(
     budget_limits: SwarmBudgetLimits | None = None,
     backend_override: ModelBackend | None = None,
     idempotency_key: str | None = None,
-    lease_valid: bool = True,
+    worker_id: str | None = None,
+    lease_handle: SwarmExecutionLeaseHandle | None = None,
+    require_existing_lease: bool = False,
+    lease_ttl_seconds: float = 300.0,
     lease_validator: Callable[[], bool] | None = None,
     execution_context: ExecutionContext | None = None,
 ) -> dict[str, Any]:
-    """Execute a complete, mid-run lease-fenced, pre-reserved WP-05A Swarm investigation run."""
+    """Execute a complete, transactionally lease-fenced, pre-reserved WP-05B Swarm investigation run.
+
+    Every execution MUST hold an authoritative persisted SwarmExecutionLeaseHandle in
+    `swarm_execution_leases`. No permissive `lease_valid=True` boolean bypass exists (Tasks 01-05).
+    """
     _require_swarm_execute_auth(
         db, principal=principal, organization_id=organization_id, project_id=project_id, resource_id=assessment_id
     )
 
-    def _assert_lease() -> None:
-        if not lease_valid:
-            raise PermissionError("LEASE_FENCING_VIOLATION: Stale execution lease rejected.")
-        if lease_validator is not None and not bool(lease_validator()):
-            raise PermissionError("LEASE_FENCING_VIOLATION: Authoritative lease revoked mid-run.")
-
-    _assert_lease()
+    if require_existing_lease and lease_handle is None:
+        raise SwarmLeaseFencingError(
+            "LEASE_REQUIRED: Production Swarm execution requires an authoritative SwarmExecutionLeaseHandle."
+        )
 
     if idempotency_key:
         existing_runs = (
@@ -1291,61 +1393,47 @@ def plan_and_execute_swarm_run(
         prov_name = backend.provider_name
         model_id = requested_model or backend.default_model
 
-    run_id = str(uuid.uuid4())
     exec_ctx = execution_context or get_current_execution_context()
+    effective_worker_id = (worker_id or default_worker_id()).strip()
 
-    # MAJOR-01: Genuine model-proposed plan in model_driven mode; deterministic_rule in fixture mode
-    if execution_mode == "model_driven" and backend is not None:
-        plan_steps = propose_model_driven_plan(
-            backend=backend,
-            governor=governor,
-            context=context,
-            organization_id=organization_id,
-            project_id=project_id,
-            run_id=run_id,
-            model_id=model_id,
-            limits=limits,
-            lease_check=_assert_lease,
-        )
-        plan_source = "model_proposed_validated"
+    # Acquire or verify authoritative persisted lease BEFORE A01 planning or ANY provider/tool invocation (Task 01)
+    if lease_handle is not None:
+        if lease_handle.organization_id != organization_id or lease_handle.project_id != project_id:
+            raise SwarmLeaseFencingError("LEASE_SCOPE_MISMATCH: Lease handle does not match authorized tenant/project.")
+        SwarmFencedPersistence.assert_active_lease(db, lease_handle)
+        active_lease = lease_handle
+        run_id = lease_handle.run_id
     else:
-        plan_steps = build_adaptive_plan(context, limits=limits)
-        plan_source = "deterministic_rule"
-
-    plan_provenance = {
-        "plan_source": plan_source,
-        "execution_mode": execution_mode,
-        "provider": prov_name,
-        "model_id": model_id,
-        "schema_version": "wp05a.v1",
-        "validated": True,
-    }
-
-    _assert_lease()
-    run_row = SwarmTaskModel(
-        id=run_id,
-        organization_id=organization_id,
-        project_id=project_id,
-        agent_id="A01",
-        task_type="swarm_run",
-        status="running",
-        payload_json={
+        run_id = str(uuid.uuid4())
+        initial_payload = {
             "run_id": run_id,
             "assessment_id": assessment_id,
             "execution_mode": execution_mode,
-            "plan_source": plan_source,
-            "plan_provenance": plan_provenance,
             "provider": prov_name,
             "model_id": model_id,
+            "worker_id": effective_worker_id,
             "idempotency_key": idempotency_key,
             "execution_context": exec_ctx.to_limits_metadata() if exec_ctx else None,
-            "plan": [s.model_dump() for s in plan_steps],
-        },
-        result_json={},
-        created_by_user_id=principal.user_id if principal else None,
-    )
-    db.add(run_row)
-    db.commit()
+            "plan": [],
+        }
+        _, active_lease = SwarmFencedPersistence.acquire_new_run_and_lease(
+            db,
+            run_id=run_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            worker_id=effective_worker_id,
+            initial_payload=initial_payload,
+            created_by_user_id=principal.user_id if principal else None,
+            ttl_seconds=lease_ttl_seconds,
+        )
+
+    def _assert_lease() -> None:
+        # Always verify persisted DB lease state; optional lease_validator can only tighten, never bypass.
+        SwarmFencedPersistence.assert_active_lease(db, active_lease)
+        if lease_validator is not None and not bool(lease_validator()):
+            raise SwarmLeaseFencingError("LEASE_FENCING_VIOLATION: Authoritative lease revoked mid-run.")
+
+    _assert_lease()
 
     memory_store = SwarmMemoryStore()
     comm_bus = SwarmCommunicationBus()
@@ -1353,19 +1441,66 @@ def plan_and_execute_swarm_run(
     tool_activity: list[dict[str, Any]] = []
     proposed_claims: list[dict[str, Any]] = []
     limitations: list[str] = []
+    plan_source = "model_proposed_validated" if (execution_mode == "model_driven" and backend is not None) else "deterministic_rule"
+    plan_steps: list[PlannedAgentStep] = []
 
     try:
+        # MAJOR-01: Genuine model-proposed plan in model_driven mode; deterministic_rule in fixture mode
+        if execution_mode == "model_driven" and backend is not None:
+            plan_steps = propose_model_driven_plan(
+                backend=backend,
+                governor=governor,
+                context=context,
+                organization_id=organization_id,
+                project_id=project_id,
+                run_id=run_id,
+                model_id=model_id,
+                limits=limits,
+                lease_check=_assert_lease,
+            )
+            plan_source = "model_proposed_validated"
+        else:
+            plan_steps = build_adaptive_plan(context, limits=limits)
+            plan_source = "deterministic_rule"
+
+        plan_provenance = {
+            "plan_source": plan_source,
+            "execution_mode": execution_mode,
+            "provider": prov_name,
+            "model_id": model_id,
+            "worker_id": active_lease.worker_id,
+            "attempt": active_lease.attempt,
+            "schema_version": "wp05b.v1",
+            "validated": True,
+        }
+
+        SwarmFencedPersistence.fenced_update_plan(
+            db,
+            active_lease,
+            payload_json={
+                "run_id": run_id,
+                "assessment_id": assessment_id,
+                "execution_mode": execution_mode,
+                "plan_source": plan_source,
+                "plan_provenance": plan_provenance,
+                "provider": prov_name,
+                "model_id": model_id,
+                "worker_id": active_lease.worker_id,
+                "attempt": active_lease.attempt,
+                "idempotency_key": idempotency_key,
+                "execution_context": exec_ctx.to_limits_metadata() if exec_ctx else None,
+                "plan": [s.model_dump() for s in plan_steps],
+            },
+        )
+
         for step in plan_steps:
             _assert_lease()
-            db.refresh(run_row)
-            if run_row.status == "cancelled":
-                governor.cancel("Cancelled by authorized user")
-                raise QuotaExceededSwarmError("SWARM_CANCELLED: Run cancelled by user.")
-
             governor.reserve_task()
             step_status = "completed"
             step_summary = ""
             step_evidence_refs: list[str] = []
+            step_memory_fn = None
+            step_comm_fn = None
 
             if step.agent_id == "A01":
                 step_summary = f"Validated {plan_source} DAG with {len(plan_steps)} steps for assessment {assessment_id}."
@@ -1431,7 +1566,7 @@ def plan_and_execute_swarm_run(
                     governor.reconcile_inference(
                         res_id, measured_input_tokens=resp.prompt_tokens, measured_output_tokens=resp.completion_tokens
                     )
-                    # Re-validate lease AFTER inference and BEFORE persisting late results (BLOCKER-04)
+                    # Re-validate authoritative persisted lease AFTER slow inference returns (Task 04)
                     _assert_lease()
                     try:
                         parsed = json.loads(resp.raw_text)
@@ -1452,39 +1587,56 @@ def plan_and_execute_swarm_run(
                         f"authorized record(s) for {step.purpose}."
                     )
 
-                claim_cat = "code_quality_diagnostic" if step.agent_id == "A05" else "static_security_finding"
-                first_f = context.findings_summary[0] if context.findings_summary else {}
-                proposed_claims.append(
-                    {
-                        "claim_id": f"claim-{step.agent_id.lower()}-{run_id[:6]}",
-                        "agent_id": step.agent_id,
-                        "claim_category": claim_cat,
-                        "summary": step_summary,
-                        "evidence_refs": step_evidence_refs,
-                        "file_path": first_f.get("file_path") if step_evidence_refs else None,
-                    }
+                # Emit typed atomic structured finding claim (NO unverified prose mixed in) + separate hypothesis (Task 10)
+                matched_f = None
+                if step_evidence_refs and context.findings_summary:
+                    for f_item in context.findings_summary:
+                        if str(f_item.get("finding_id")) in step_evidence_refs:
+                            matched_f = f_item
+                            break
+                    if matched_f is None:
+                        matched_f = context.findings_summary[0]
+                if matched_f is not None:
+                    f_eng = str(matched_f.get("engine") or "E06")
+                    claim_cat = "code_quality_diagnostic" if f_eng.upper() == "E02" else "static_security_finding"
+                    proposed_claims.append(
+                        {
+                            "claim_id": f"claim-{step.agent_id.lower()}-atomic-{run_id[:6]}",
+                            "agent_id": step.agent_id,
+                            "claim_category": claim_cat,
+                            "finding_id": str(matched_f["finding_id"]),
+                            "engine": f_eng,
+                            "rule_id": str(matched_f.get("rule_id") or ""),
+                            "file_path": str(matched_f.get("file_path") or ""),
+                            "source_revision": context.source_revision,
+                            "evidence_refs": step_evidence_refs,
+                        }
+                    )
+                if execution_mode == "model_driven" and step_summary:
+                    proposed_claims.append(
+                        {
+                            "claim_id": f"claim-{step.agent_id.lower()}-prose-{run_id[:6]}",
+                            "agent_id": step.agent_id,
+                            "claim_category": "model_hypothesis",
+                            "summary": step_summary,
+                            "evidence_refs": step_evidence_refs,
+                        }
+                    )
+
+                _mem_entry = SwarmMemoryEntry(
+                    organization_id=organization_id, project_id=project_id, assessment_id=assessment_id,
+                    run_id=run_id, task_id=step.node_id, agent_id=step.agent_id,
+                    scope="current_run", entry_type="observation",
+                    summary=step_summary, evidence_refs=step_evidence_refs,
                 )
-                _assert_lease()
-                memory_store.write(
-                    db,
-                    SwarmMemoryEntry(
-                        organization_id=organization_id, project_id=project_id, assessment_id=assessment_id,
-                        run_id=run_id, task_id=step.node_id, agent_id=step.agent_id,
-                        scope="current_run", entry_type="observation",
-                        summary=step_summary, evidence_refs=step_evidence_refs,
-                    ),
-                    lease_valid=True,
+                _comm_msg = InterAgentMessage(
+                    organization_id=organization_id, project_id=project_id, run_id=run_id,
+                    from_agent_id=step.agent_id, to_agent_id="A21",
+                    message_type="dependency_output", summary=step_summary[:300],
+                    evidence_refs=step_evidence_refs,
                 )
-                comm_bus.emit(
-                    db,
-                    InterAgentMessage(
-                        organization_id=organization_id, project_id=project_id, run_id=run_id,
-                        from_agent_id=step.agent_id, to_agent_id="A21",
-                        message_type="dependency_output", summary=step_summary[:300],
-                        evidence_refs=step_evidence_refs,
-                    ),
-                    lease_valid=True,
-                )
+                step_memory_fn = lambda _e=_mem_entry: memory_store.write(db, _e, lease_valid=True)
+                step_comm_fn = lambda _m=_comm_msg: comm_bus.emit(db, _m, lease_valid=True)
 
             elif step.agent_id == "A21":
                 correlations = run_a21_correlation(context)
@@ -1535,20 +1687,24 @@ def plan_and_execute_swarm_run(
                     "model_id": model_id,
                 }
             )
-            db.add(
-                SwarmTaskModel(
-                    id=str(uuid.uuid4()),
-                    organization_id=organization_id,
-                    project_id=project_id,
-                    agent_id=step.agent_id,
-                    task_type="agent_task",
-                    status=step_status,
-                    payload_json={"run_id": run_id, "node_id": step.node_id, "depends_on": step.depends_on},
-                    result_json=task_results[-1],
-                    created_by_user_id=principal.user_id if principal else None,
-                )
+            step_task_row = SwarmTaskModel(
+                id=str(uuid.uuid4()),
+                organization_id=organization_id,
+                project_id=project_id,
+                agent_id=step.agent_id,
+                task_type="agent_task",
+                status=step_status,
+                payload_json={"run_id": run_id, "node_id": step.node_id, "depends_on": step.depends_on},
+                result_json=task_results[-1],
+                created_by_user_id=principal.user_id if principal else None,
             )
-            db.commit()
+            SwarmFencedPersistence.fenced_persist_step(
+                db,
+                active_lease,
+                task_row=step_task_row,
+                memory_write_fn=step_memory_fn,
+                comm_emit_fn=step_comm_fn,
+            )
 
         correlations_final = run_a21_correlation(context)
         remediation_final = run_a22_remediation_proposals(context)
@@ -1575,6 +1731,8 @@ def plan_and_execute_swarm_run(
             "plan_provenance": plan_provenance,
             "provider": prov_name,
             "model_id": model_id,
+            "worker_id": active_lease.worker_id,
+            "attempt": active_lease.attempt,
             "plan": [s.model_dump() for s in plan_steps],
             "tasks": task_results,
             "tool_activity": tool_activity,
@@ -1588,38 +1746,59 @@ def plan_and_execute_swarm_run(
         }
 
         _assert_lease()
-        run_row.status = "completed"
-        run_row.result_json = final_payload
-        db.commit()
+        SwarmFencedPersistence.fenced_finalize_run(
+            db,
+            active_lease,
+            next_status="completed",
+            result_json=final_payload,
+        )
         return final_payload
 
-    except PermissionError as lease_exc:
-        # Stale/revoked lease MUST rollback and NEVER overwrite authoritative run state (BLOCKER-04)
+    except SwarmLeaseFencingError:
+        # Stale/revoked lease MUST rollback, NEVER overwrite terminal state, and preserve factual consumption accounting (Task 04)
         db.rollback()
-        raise lease_exc
+        SwarmFencedPersistence.fenced_record_cancelled_accounting(
+            db,
+            run_id=run_id,
+            organization_id=organization_id,
+            project_id=project_id,
+            resource_usage=governor.snapshot(),
+        )
+        raise
     except Exception as exc:
         db.rollback()
-        err_status = "cancelled" if governor.cancelled else "failed"
+        err_status: Literal["cancelled", "failed"] = "cancelled" if governor.cancelled else "failed"
         err_msg = redact_evidence_text(f"{type(exc).__name__}: {exc}")[:400]
-        # Only update terminal error state if lease is still valid
-        if lease_valid and (lease_validator is None or bool(lease_validator())):
-            run_row.status = err_status
-            run_row.result_json = {
-                "run_id": run_id,
-                "organization_id": organization_id,
-                "project_id": project_id,
-                "assessment_id": assessment_id,
-                "status": err_status,
-                "execution_mode": execution_mode,
-                "plan_source": plan_source,
-                "provider": prov_name,
-                "model_id": model_id,
-                "error": err_msg,
-                "tasks": task_results,
-                "resource_usage": governor.snapshot(),
-                "security_pass_implied": False,
-            }
-            db.commit()
+        err_payload = {
+            "run_id": run_id,
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "assessment_id": assessment_id,
+            "status": err_status,
+            "execution_mode": execution_mode,
+            "plan_source": plan_source,
+            "provider": prov_name,
+            "model_id": model_id,
+            "error": err_msg,
+            "tasks": task_results,
+            "resource_usage": governor.snapshot(),
+            "security_pass_implied": False,
+        }
+        try:
+            SwarmFencedPersistence.fenced_finalize_run(
+                db,
+                active_lease,
+                next_status=err_status,
+                result_json=err_payload,
+            )
+        except SwarmLeaseFencingError:
+            SwarmFencedPersistence.fenced_record_cancelled_accounting(
+                db,
+                run_id=run_id,
+                organization_id=organization_id,
+                project_id=project_id,
+                resource_usage=governor.snapshot(),
+            )
         raise
 
 
@@ -1631,25 +1810,13 @@ def cancel_swarm_run(
     project_id: str,
     run_id: str,
 ) -> dict[str, Any]:
-    """Durably cancel a tenant-scoped Swarm run; requires Permission.ASSESSMENT_EXECUTE (BLOCKER-02)."""
+    """Atomically cancel an eligible Swarm run and revoke its active lease; requires Permission.ASSESSMENT_EXECUTE (Tasks 03 & 04)."""
     _require_swarm_execute_auth(
         db, principal=principal, organization_id=organization_id, project_id=project_id, resource_id=run_id
     )
-    row = (
-        db.query(SwarmTaskModel)
-        .filter(
-            SwarmTaskModel.id == run_id,
-            SwarmTaskModel.organization_id == organization_id,
-            SwarmTaskModel.project_id == project_id,
-            SwarmTaskModel.task_type == "swarm_run",
-        )
-        .first()
+    return SwarmFencedPersistence.atomic_cancel_run(
+        db,
+        run_id=run_id,
+        organization_id=organization_id,
+        project_id=project_id,
     )
-    if row is None:
-        raise KeyError(f"Swarm run '{run_id}' not found in project scope.")
-    row.status = "cancelled"
-    res = dict(row.result_json or {})
-    res["status"] = "cancelled"
-    row.result_json = res
-    db.commit()
-    return {"run_id": run_id, "status": "cancelled"}
