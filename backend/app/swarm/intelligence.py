@@ -349,6 +349,12 @@ ALLOWED_TYPED_SWARM_OPERATIONS: frozenset[str] = frozenset({
     "read_engineering_diagnostics",
     "propose_remediation_fixpack",
     "generate_assurance_report",
+    # WP-06 Task 19: Bounded read-only Atlas graph operations (no graph mutations allowed)
+    "atlas_graph_summary",
+    "atlas_node_neighborhood",
+    "atlas_defensive_risk_paths",
+    "atlas_blast_radius",
+    "atlas_compare_revisions",
 })
 
 PROHIBITED_SWARM_OPERATIONS: frozenset[str] = frozenset({
@@ -447,6 +453,61 @@ def execute_typed_swarm_tool(
         return ToolOperationResult(
             operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
             data=prepared_context.atlas_summary,
+        )
+    if op == "atlas_graph_summary":
+        from app.atlas.intelligence import get_atlas_summary
+        return ToolOperationResult(
+            operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
+            data=get_atlas_summary(
+                db, principal=principal, organization_id=organization_id, project_id=project_id,
+                revision=args.get("revision"),
+            ),
+        )
+    if op == "atlas_node_neighborhood":
+        from app.atlas.intelligence import get_node_neighborhood
+        nid = str(args.get("node_id") or "").strip()
+        if not nid:
+            raise ToolPermissionDeniedError("INVALID_ARGUMENT: 'node_id' is required for atlas_node_neighborhood.")
+        return ToolOperationResult(
+            operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
+            data=get_node_neighborhood(
+                db, principal=principal, organization_id=organization_id, project_id=project_id,
+                node_id=nid, depth=int(args.get("depth", 1)), limit=int(args.get("limit", 30)),
+            ),
+        )
+    if op == "atlas_defensive_risk_paths":
+        from app.atlas.intelligence import analyze_defensive_risk_paths
+        return ToolOperationResult(
+            operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
+            data=analyze_defensive_risk_paths(
+                db, principal=principal, organization_id=organization_id, project_id=project_id,
+                revision=args.get("revision"),
+            ),
+        )
+    if op == "atlas_blast_radius":
+        from app.atlas.intelligence import analyze_blast_radius
+        tkey = str(args.get("target_node_key") or "").strip()
+        if not tkey:
+            raise ToolPermissionDeniedError("INVALID_ARGUMENT: 'target_node_key' is required for atlas_blast_radius.")
+        return ToolOperationResult(
+            operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
+            data=analyze_blast_radius(
+                db, principal=principal, organization_id=organization_id, project_id=project_id,
+                target_node_key=tkey, revision=args.get("revision"),
+            ),
+        )
+    if op == "atlas_compare_revisions":
+        from app.atlas.intelligence import compare_revisions
+        b_rev = str(args.get("base_revision") or "").strip()
+        t_rev = str(args.get("target_revision") or "").strip()
+        if not b_rev or not t_rev:
+            raise ToolPermissionDeniedError("INVALID_ARGUMENT: 'base_revision' and 'target_revision' are required.")
+        return ToolOperationResult(
+            operation=op, agent_id=agent_id, admitted=True, reason="ADMITTED",
+            data=compare_revisions(
+                db, principal=principal, organization_id=organization_id, project_id=project_id,
+                base_revision=b_rev, target_revision=t_rev,
+            ),
         )
     if op == "read_capability_states":
         return ToolOperationResult(

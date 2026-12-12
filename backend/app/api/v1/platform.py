@@ -705,6 +705,145 @@ def get_platform_atlas(
     )
 
 
+@router.get("/atlas/summary")
+def get_platform_atlas_summary(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded WP-06 Atlas summary, ontology version, available revisions, and limitations."""
+    from app.atlas.intelligence import get_atlas_summary
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    return get_atlas_summary(
+        db, principal=principal, organization_id=organization_id, project_id=project_id, revision=revision
+    )
+
+
+@router.get("/atlas/nodes/{node_id}/neighborhood")
+def get_platform_atlas_node_neighborhood(
+    node_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    depth: int = Query(default=1, ge=1, le=3),
+    limit: int = Query(default=50, ge=1, le=100),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Expand bounded neighborhood around a validated tenant-scoped Atlas node."""
+    from app.atlas.intelligence import get_node_neighborhood
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return get_node_neighborhood(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            node_id=node_id,
+            depth=depth,
+            limit=limit,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/atlas/risk-paths")
+def get_platform_atlas_risk_paths(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    max_depth: int = Query(default=5, ge=1, le=8),
+    max_paths: int = Query(default=25, ge=1, le=50),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded defensive POTENTIAL_PATH risk paths (never confirmed exploitation)."""
+    from app.atlas.graph import AtlasGraphBudgets
+    from app.atlas.intelligence import analyze_defensive_risk_paths
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    return analyze_defensive_risk_paths(
+        db,
+        principal=principal,
+        organization_id=organization_id,
+        project_id=project_id,
+        revision=revision,
+        budgets=AtlasGraphBudgets(max_traversal_depth=max_depth, max_paths=max_paths),
+    )
+
+
+@router.get("/atlas/blast-radius")
+def get_platform_atlas_blast_radius(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    target_node_key: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    max_depth: int = Query(default=4, ge=1, le=8),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return bounded upstream/downstream potential blast-radius impact from a target node."""
+    from app.atlas.graph import AtlasGraphBudgets
+    from app.atlas.intelligence import analyze_blast_radius
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    try:
+        return analyze_blast_radius(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            target_node_key=target_node_key,
+            revision=revision,
+            budgets=AtlasGraphBudgets(max_traversal_depth=max_depth),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/atlas/compare")
+def get_platform_atlas_compare(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    base_revision: str = Query(..., min_length=1),
+    target_revision: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compare two immutable Atlas graph revisions within the same authorized project."""
+    from app.atlas.intelligence import compare_revisions
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
+    return compare_revisions(
+        db,
+        principal=principal,
+        organization_id=organization_id,
+        project_id=project_id,
+        base_revision=base_revision,
+        target_revision=target_revision,
+    )
+
+
+@router.get("/atlas/export")
+def get_platform_atlas_export(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    revision: Optional[str] = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Export machine-readable, tenant-scoped, secret-redacted Atlas intelligence report."""
+    from app.atlas.intelligence import export_atlas_report
+
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    return export_atlas_report(
+        db, principal=principal, organization_id=organization_id, project_id=project_id, revision=revision
+    )
+
+
 @router.get("/evidence", response_model=CanonicalEvidenceResponse)
 def get_platform_evidence(
     organization_id: str = Query(..., min_length=1),

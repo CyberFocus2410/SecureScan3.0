@@ -114,13 +114,30 @@ def materialize_platform_3_0_artifacts(
     # 2. Repository Intelligence & Atlas (only when source tree exists on disk)
     if target_dir is not None and target_dir.exists():
         try:
+            from app.atlas.intelligence import (
+                associate_findings_to_graph,
+                discover_trust_boundaries,
+                extract_bounded_static_dataflow,
+            )
+
+            rev = audit.commit_sha or "HEAD"
             idx_res = index_repository(
                 target_dir,
-                revision=audit.commit_sha or "HEAD",
+                revision=rev,
                 organization_id=org_id,
                 project_id=proj_id,
                 repository_id=repo.id,
                 max_files=1000,
+            )
+            extract_bounded_static_dataflow(target_dir, idx_res.graph, revision=rev)
+            discover_trust_boundaries(idx_res.graph, revision=rev)
+            associate_findings_to_graph(
+                db,
+                idx_res.graph,
+                organization_id=org_id,
+                project_id=proj_id,
+                assessment_id=audit.id,
+                revision=rev,
             )
             n_nodes, n_edges = idx_res.graph.persist_to_db(
                 db,

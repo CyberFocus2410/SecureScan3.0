@@ -191,6 +191,24 @@ export interface OpenApiPaths {
   '/api/v1/platform/atlas': {
     GET: true;
   };
+  '/api/v1/platform/atlas/blast-radius': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/compare': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/export': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/nodes/{node_id}/neighborhood': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/risk-paths': {
+    GET: true;
+  };
+  '/api/v1/platform/atlas/summary': {
+    GET: true;
+  };
   '/api/v1/platform/compliance': {
     GET: true;
   };

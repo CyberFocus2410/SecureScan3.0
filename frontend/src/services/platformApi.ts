@@ -205,3 +205,88 @@ export function cancelSwarmRun(
     method: 'POST',
   });
 }
+
+export interface AtlasSummaryResponse {
+  organization_id: string;
+  project_id: string;
+  ontology_version: string;
+  revision?: string | null;
+  available_revisions: string[];
+  total_nodes: number;
+  total_edges: number;
+  node_counts_by_type: Record<string, number>;
+  edge_counts_by_label: Record<string, number>;
+  non_promotion_notice: string;
+  coverage_limitations: string[];
+}
+
+export function fetchAtlasSummary(
+  organizationId: string,
+  projectId: string,
+  revision?: string | null,
+  signal?: AbortSignal,
+): Promise<AtlasSummaryResponse> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  if (revision) qs.set('revision', revision);
+  return secureRequest<AtlasSummaryResponse>(`/platform/atlas/summary?${qs.toString()}`, { signal });
+}
+
+export function fetchAtlasNodeNeighborhood(
+  organizationId: string,
+  projectId: string,
+  nodeId: string,
+  depth = 1,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId, depth: String(depth) });
+  return secureRequest<Record<string, unknown>>(`/platform/atlas/nodes/${encodeURIComponent(nodeId)}/neighborhood?${qs.toString()}`, { signal });
+}
+
+export function fetchAtlasRiskPaths(
+  organizationId: string,
+  projectId: string,
+  revision?: string | null,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  if (revision) qs.set('revision', revision);
+  return secureRequest<Record<string, unknown>>(`/platform/atlas/risk-paths?${qs.toString()}`, { signal });
+}
+
+export function fetchAtlasBlastRadius(
+  organizationId: string,
+  projectId: string,
+  targetNodeKey: string,
+  revision?: string | null,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId, target_node_key: targetNodeKey });
+  if (revision) qs.set('revision', revision);
+  return secureRequest<Record<string, unknown>>(`/platform/atlas/blast-radius?${qs.toString()}`, { signal });
+}
+
+export function fetchAtlasCompare(
+  organizationId: string,
+  projectId: string,
+  baseRevision: string,
+  targetRevision: string,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({
+    organization_id: organizationId,
+    project_id: projectId,
+    base_revision: baseRevision,
+    target_revision: targetRevision,
+  });
+  return secureRequest<Record<string, unknown>>(`/platform/atlas/compare?${qs.toString()}`, { signal });
+}
+
+export function fetchAtlasExport(
+  organizationId: string,
+  projectId: string,
+  revision?: string | null,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  if (revision) qs.set('revision', revision);
+  return secureRequest<Record<string, unknown>>(`/platform/atlas/export?${qs.toString()}`);
+}
