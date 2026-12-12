@@ -1160,6 +1160,7 @@ export interface WorkspaceFindingItem {
   corroborating_evidence_count?: number;
   cwe_ids?: Array<string>;
   end_line: number;
+  engine?: string | null;
   evidence_digest?: string | null;
   file_path: string;
   how_to_fix?: string | null;
@@ -1181,6 +1182,7 @@ export interface WorkspaceFindingItem {
 
 export interface WorkspaceFindingsResponse {
   category_counts: Record<string, unknown>;
+  engine_counts?: Record<string, unknown>;
   items: Array<WorkspaceFindingItem>;
   limit: number;
   offset: number;

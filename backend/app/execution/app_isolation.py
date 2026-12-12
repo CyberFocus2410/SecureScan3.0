@@ -51,6 +51,28 @@ class EngineDisposition(StrEnum):
 
 _APPROVED_APP_RUNTIMES = frozenset({"firecracker", "gvisor", "kata"})
 
+# Distinct per-backend isolation contracts (Firecracker, gVisor, Kata never share a generic claim).
+BACKEND_ISOLATION_CONTRACTS: dict[str, dict[str, Any]] = {
+    "firecracker": {
+        "isolation_model": "hardware_kvm_microvm",
+        "required_host_prereqs": ["/dev/kvm", "verified_guest_kernel", "verified_readonly_rootfs", "jailer"],
+        "executor_implemented": False,
+    },
+    "gvisor": {
+        "isolation_model": "userspace_kernel_sentry",
+        "required_host_prereqs": ["runsc_oci_runtime", "docker_or_containerd_runsc_handler", "functional_sentry_smoke_test"],
+        "executor_implemented": False,
+    },
+    "kata": {
+        "isolation_model": "hardware_vm_oci_runtime",
+        "required_host_prereqs": ["/dev/kvm", "kata_runtime_oci_handler", "guest_image_verified", "functional_vm_smoke_test"],
+        "executor_implemented": False,
+    },
+}
+
+# Registered functional microVM executors: empty until a real backend is implemented & functionally verified.
+_REGISTERED_APP_EXECUTORS: dict[str, Any] = {}
+
 
 class AppIsolationProfile(BaseModel):
     """Dedicated trust-boundary specification for arbitrary application execution (E03-E05)."""
@@ -76,7 +98,13 @@ class AppIsolationProfile(BaseModel):
 def probe_dedicated_app_runtime() -> tuple[bool, str, str]:
     """Fail-closed probe for a dedicated microVM / hardened application runtime (Firecracker/gVisor/Kata).
 
-    Ordinary Docker containers or host subprocesses NEVER satisfy this prerequisite.
+    WP-04A BLOCKER-02 invariants:
+    - Ordinary Docker containers or host subprocesses NEVER satisfy this prerequisite.
+    - Binary presence (`shutil.which`) and `--version` exit 0 NEVER establish readiness.
+    - APP_EXECUTION_ENABLED=true and APP_EXECUTION_RUNTIME=<runtime> alone NEVER establish readiness.
+    - Requires BOTH a real registered executor implementation for the selected backend AND a
+      passing backend-specific functional isolation probe (disposable env, non-root, no docker
+      socket, no control-plane creds, network=none, resource limits, teardown).
     """
     enabled = (os.environ.get("APP_EXECUTION_ENABLED", "") or "").strip().lower() in ("1", "true", "yes")
     if not enabled:
@@ -94,23 +122,35 @@ def probe_dedicated_app_runtime() -> tuple[bool, str, str]:
             f"Unsupported APP_EXECUTION_RUNTIME='{runtime or 'unset'}'; requires one of {sorted(_APPROVED_APP_RUNTIMES)}.",
         )
 
-    binary_map = {"firecracker": "firecracker", "gvisor": "runsc", "kata": "kata-runtime"}
-    binary = binary_map[runtime]
-    if not shutil.which(binary):
+    contract = BACKEND_ISOLATION_CONTRACTS.get(runtime, {})
+    executor = _REGISTERED_APP_EXECUTORS.get(runtime)
+    if not contract.get("executor_implemented") or executor is None:
         return (
             False,
             "unverified",
-            f"Dedicated application runtime binary '{binary}' not installed on host; E03-E05 remain unavailable.",
+            (
+                f"Dedicated runtime '{runtime}' ({contract.get('isolation_model', 'unknown')}) has no "
+                "implemented and functionally verified microVM executor; binary presence or --version alone "
+                "cannot authorize E03-E05 application execution (H-015)."
+            ),
         )
 
+    # Future path when a real executor is registered: must pass functional isolation verification
+    probe_fn = getattr(executor, "verify_functional_isolation", None)
+    if not callable(probe_fn):
+        return (
+            False,
+            "unverified",
+            f"Registered executor for '{runtime}' lacks mandatory verify_functional_isolation() check.",
+        )
     try:
-        proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5, check=False)
-        if proc.returncode != 0:
-            return False, "unverified", f"Runtime probe '{binary} --version' exited {proc.returncode}."
+        ok, detail = probe_fn()
+        if not ok:
+            return False, "unverified", f"Functional isolation probe failed for '{runtime}': {detail}"
     except Exception as exc:
-        return False, "unverified", f"Runtime probe failed: {exc}"
+        return False, "unverified", f"Functional isolation probe error for '{runtime}': {type(exc).__name__}"
 
-    return True, runtime, f"Dedicated runtime '{runtime}' verified."
+    return True, runtime, f"Dedicated runtime '{runtime}' executor and functional isolation verified."
 
 
 def engineering_capabilities(*, require_local_sandbox: bool = False) -> dict[str, dict[str, Any]]:
@@ -140,7 +180,7 @@ def engineering_capabilities(*, require_local_sandbox: bool = False) -> dict[str
             ),
             "isolation": "wp01_offline_docker_sandbox" if static_ready else "unavailable",
             "reason": (
-                "Isolated offline static quality analysis (Ruff --isolated, Python AST, ESLint --no-eslintrc) ready."
+                "Isolated offline static quality analysis (Ruff --isolated --no-cache, Python AST, Node --check syntax, static tsconfig.json) ready."
                 if static_ready
                 else "WP-01 static isolation sandbox unavailable."
             ),

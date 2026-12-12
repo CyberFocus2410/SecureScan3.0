@@ -39,8 +39,9 @@ from app.execution.app_isolation import (
     engineering_capabilities,
     inspect_dependency_cache,
 )
+from app.execution.context import ExecutionContext
 from app.models.atlas import AtlasEdge, AtlasNode
-from app.models.models import EvidenceModel, FindingModel
+from app.models.models import EvidenceModel, FindingModel, ScannerRunModel
 from app.scanners.engineering.e03_build import (
     BuildFailureClass,
     _diagnose_node_manifests,
@@ -52,12 +53,30 @@ def _digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def parse_junit_xml_results(xml_text: str) -> TestSuiteSummary:
-    """Safely parse JUnit XML via defusedxml into structured TestSuiteSummary."""
+MAX_JUNIT_XML_BYTES = 2 * 1024 * 1024  # 2 MiB default bound (WP-04A Task 07)
+MAX_JUNIT_TESTCASES = 50_000
+
+
+def parse_junit_xml_results(
+    xml_text: str,
+    *,
+    max_bytes: int = MAX_JUNIT_XML_BYTES,
+    max_testcases: int = MAX_JUNIT_TESTCASES,
+) -> TestSuiteSummary:
+    """Safely parse bounded JUnit XML via defusedxml into structured TestSuiteSummary."""
+    if not isinstance(xml_text, str) or not xml_text.strip():
+        raise ValueError("JUNIT_XML_EMPTY: JUnit XML payload is empty.")
+    encoded_len = len(xml_text.encode("utf-8"))
+    if encoded_len > max_bytes:
+        raise ValueError(f"JUNIT_XML_TOO_LARGE: Payload {encoded_len} bytes exceeds {max_bytes}-byte limit.")
+
     root = DefusedET.fromstring(xml_text)
+    if root.tag not in ("testsuite", "testsuites"):
+        raise ValueError(f"UNSUPPORTED_JUNIT_ROOT: Expected <testsuite> or <testsuites>, got <{root.tag}>.")
+
     suites = [root] if root.tag == "testsuite" else list(root.findall(".//testsuite"))
     if not suites and root.tag == "testsuites":
-        suites = list(root)
+        suites = [child for child in root if child.tag == "testsuite"]
 
     total = failed = skipped = errors = 0
     for suite in suites:
@@ -65,10 +84,14 @@ def parse_junit_xml_results(xml_text: str) -> TestSuiteSummary:
         f = int(suite.attrib.get("failures", 0))
         e = int(suite.attrib.get("errors", 0))
         s = int(suite.attrib.get("skipped", 0))
+        if t < 0 or f < 0 or e < 0 or s < 0:
+            raise ValueError("INVALID_JUNIT_COUNTS: Negative test counts are prohibited.")
         total += t
         failed += f
         errors += e
         skipped += s
+        if total > max_testcases:
+            raise ValueError(f"JUNIT_TESTCASE_BUDGET_EXCEEDED: {total} test cases exceed budget {max_testcases}.")
     passed = max(0, total - failed - errors - skipped)
     return TestSuiteSummary(
         total_tests=total,
@@ -570,6 +593,49 @@ def persist_engineering_evidence_and_atlas(
             db.add_all([finding, ev])
             persisted += 1
 
+        # Record ScannerRunModel per engineering stage for audit/provenance traceability (WP-04A Task 10)
+        run_status = (
+            "COMPLETED"
+            if stage.outcome in (
+                EngineeringOutcome.COMPLETED_CLEAN,
+                EngineeringOutcome.COMPLETED_WITH_FINDINGS,
+                EngineeringOutcome.BUILD_SUCCEEDED,
+                EngineeringOutcome.RUNTIME_STARTED,
+                EngineeringOutcome.TESTS_PASSED,
+            )
+            else (
+                "FAILED"
+                if stage.outcome in (
+                    EngineeringOutcome.ERROR,
+                    EngineeringOutcome.TIMEOUT,
+                    EngineeringOutcome.BUILD_FAILED,
+                    EngineeringOutcome.RUNTIME_FAILED,
+                    EngineeringOutcome.TESTS_FAILED,
+                )
+                else "NOT_VERIFIED"
+            )
+        )
+        db.add(
+            ScannerRunModel(
+                id=str(uuid.uuid4()),
+                audit_id=assessment_id,
+                scanner=f"engineering_{stage.engine_id.lower()}",
+                version=stage.tool_version,
+                status=run_status,
+                duration_ms=int(stage.resources.duration_ms or 0),
+                findings_count=len(stage.diagnostics),
+                error_code=stage.failure_classification,
+                provenance={
+                    "engine_id": stage.engine_id,
+                    "operation": stage.operation,
+                    "outcome": stage.outcome.value,
+                    "execution_environment": stage.execution_environment,
+                    "execution_receipt_ref": stage.execution_receipt_ref,
+                    "security_pass_implied": False,
+                },
+            )
+        )
+
     # Persist Atlas engineering context (observed manifests/entrypoints/tests + inferred frameworks)
     if organization_id and project_id:
         rev = summary.source_revision or "HEAD"
@@ -689,6 +755,7 @@ def run_engineering_pipeline(
     source_revision: str = "HEAD",
     intensity: str = "STANDARD",
     use_docker_e02: bool = True,
+    execution_context: ExecutionContext | None = None,
     dep_cache_root: Path | None = None,
     e03_executor: Optional[Callable[[list[str], Path], dict[str, Any]]] = None,
     e04_executor: Optional[Callable[[str, Path], dict[str, Any]]] = None,
@@ -708,6 +775,7 @@ def run_engineering_pipeline(
         project_id=project_id,
         source_revision=source_revision,
         use_docker=use_docker_e02,
+        execution_context=execution_context,
     )
     stages.append(e02)
     if e02.outcome in (EngineeringOutcome.COMPLETED_CLEAN, EngineeringOutcome.COMPLETED_WITH_FINDINGS):

@@ -164,6 +164,7 @@ class WorkspaceFindingItem(BaseModel):
     file_path: str
     start_line: int
     end_line: int
+    engine: Optional[str] = None
     tool: str
     tool_version: Optional[str] = None
     redacted_snippet: Optional[str] = None
@@ -185,6 +186,7 @@ class WorkspaceFindingsResponse(BaseModel):
     offset: int
     severity_counts: dict[str, int]
     category_counts: dict[str, int]
+    engine_counts: dict[str, int] = Field(default_factory=dict)
     items: list[WorkspaceFindingItem]
 
 
@@ -752,6 +754,7 @@ def get_workspace_findings(
             offset=offset,
             severity_counts={},
             category_counts={},
+            engine_counts={},
             items=[],
         )
 
@@ -777,9 +780,12 @@ def get_workspace_findings(
     all_matching = q.all()
     sev_counts: dict[str, int] = {}
     cat_counts: dict[str, int] = {}
+    eng_counts: dict[str, int] = {}
     for fm in all_matching:
         sev_counts[fm.severity] = sev_counts.get(fm.severity, 0) + 1
         cat_counts[fm.category] = cat_counts.get(fm.category, 0) + 1
+        eng_key = str(getattr(fm, "engine", None) or "E06")
+        eng_counts[eng_key] = eng_counts.get(eng_key, 0) + 1
 
     page_rows = all_matching[offset : offset + limit]
     f_ids = [f.id for f in page_rows]
@@ -807,6 +813,7 @@ def get_workspace_findings(
                 file_path=f.file_path,
                 start_line=int(f.start_line or 1),
                 end_line=int(f.end_line or 1),
+                engine=getattr(f, "engine", None) or primary_rd.get("engine_id"),
                 tool=getattr(f, "tool", None) or f.scanner_name,
                 tool_version=getattr(f, "tool_version", None) or f.scanner_version,
                 redacted_snippet=redact_text(f.redacted_snippet or (evs[0].redacted_excerpt if evs else "") or ""),
@@ -828,6 +835,7 @@ def get_workspace_findings(
         offset=offset,
         severity_counts=sev_counts,
         category_counts=cat_counts,
+        engine_counts=eng_counts,
         items=items,
     )
 

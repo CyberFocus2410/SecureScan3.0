@@ -588,23 +588,31 @@ def execute_scan_pipeline(
         }
         db.commit()
 
-        # WP-04 Engineering Assurance stages (Discovery -> E02 -> E03 -> E04 -> E05)
-        # Runs independently so engineering failures never abort cybersecurity scanning.
-        if worktree_dir and Path(worktree_dir).is_dir():
+        # WP-04/WP-04A Engineering Assurance stages (Discovery -> E02 -> E03 -> E04 -> E05)
+        # Uses resolved target_dir (supports worktree_dir=None API/RQ git-clone & ZIP-upload audits),
+        # propagates authoritative ExecutionContext, enforces lease fencing before persistence,
+        # and records explicit engineering failures without aborting independent security findings.
+        if not is_web_only and target_dir and Path(target_dir).is_dir():
+            worker_logger = logging.getLogger("securescan.worker")
             try:
                 from app.engineering.orchestrator import (
                     persist_engineering_evidence_and_atlas,
                     run_engineering_pipeline,
                 )
+                from app.execution.context import get_current_execution_context
 
+                exec_ctx = get_current_execution_context()
                 eng_summary = run_engineering_pipeline(
-                    Path(worktree_dir),
+                    Path(target_dir),
                     assessment_id=audit_id,
                     organization_id=audit.organization_id,
                     project_id=audit.project_id,
                     source_revision=audit.commit_sha or "HEAD",
                     intensity=scan_intensity,
+                    execution_context=exec_ctx,
                 )
+                # Authoritative lease fence MUST pass before persisting any engineering findings or Atlas rows.
+                _assert_valid_lease_fence(db, audit_id, lease_mgr, sched_job, lease)
                 persist_engineering_evidence_and_atlas(
                     db,
                     assessment_id=audit_id,
@@ -618,8 +626,36 @@ def execute_scan_pipeline(
                     "engineering": eng_summary.model_dump(),
                 }
                 db.commit()
+            except (_StaleLeaseFencedError, _AuditCancelledError):
+                raise
             except Exception as eng_exc:
-                logger.warning(f"[Audit {audit_id}] WP-04 engineering pipeline warning: {eng_exc}")
+                db.rollback()
+                err_msg = redact_text(f"{type(eng_exc).__name__}: {eng_exc}")[:300]
+                worker_logger.warning("[Audit %s] WP-04 engineering pipeline error: %s", audit_id, err_msg)
+                audit.coverage_json = {
+                    **(audit.coverage_json or {}),
+                    "engineering": {
+                        "assessment_id": audit_id,
+                        "status": "ERROR",
+                        "error": err_msg,
+                        "security_pass_implied": False,
+                        "limitations": [f"Engineering assurance stage failed cleanly without aborting security scan: {err_msg}"],
+                    },
+                }
+                db.add(
+                    ScannerRunModel(
+                        id=str(uuid4()),
+                        audit_id=audit_id,
+                        scanner="engineering_pipeline",
+                        version="4.1.0",
+                        status="FAILED",
+                        duration_ms=0,
+                        findings_count=0,
+                        error_code=type(eng_exc).__name__,
+                        provenance={"engine_id": "E02-E05", "error": err_msg, "security_pass_implied": False},
+                    )
+                )
+                db.commit()
 
         log_audit_event(
             db,

@@ -60,9 +60,18 @@ export const CodeIntelligencePage: React.FC = () => {
 
   const repos = appsQ.data?.repositories ?? [];
   const languages = Array.from(new Set(repos.flatMap((r) => r.detected_languages)));
-  const frameworks = Array.from(new Set(repos.flatMap((r) => r.detected_frameworks)));
   const nodes = atlasQ.data?.nodes ?? [];
   const findings = findingsQ.data?.items ?? [];
+  const engineCounts = findingsQ.data?.engine_counts ?? {};
+  const e02QualityCount =
+    typeof engineCounts.E02 === 'number'
+      ? engineCounts.E02
+      : findings.filter((f) => f.engine === 'E02').length;
+  const e06SastCount =
+    Object.entries(engineCounts)
+      .filter(([eng]) => eng !== 'E02')
+      .reduce((acc, [, n]) => acc + (typeof n === 'number' ? n : 0), 0) ||
+    findings.filter((f) => f.engine !== 'E02').length;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
@@ -86,9 +95,9 @@ export const CodeIntelligencePage: React.FC = () => {
 
       <MetricGrid>
         <MetricCard label="Languages Detected" value={languages.length} hint={languages.slice(0, 4).join(', ') || 'None yet'} />
-        <MetricCard label="Frameworks" value={frameworks.length} hint={frameworks.slice(0, 4).join(', ') || 'None yet'} />
         <MetricCard label="Atlas Components" value={nodes.length} hint="Observed AST/config nodes" />
-        <MetricCard label="SAST Findings" value={findingsQ.data?.total ?? 0} tone="warning" />
+        <MetricCard label="Code Quality (E02)" value={e02QualityCount} tone="default" hint="Non-security quality diagnostics" />
+        <MetricCard label="SAST Findings (E06)" value={e06SastCount} tone="warning" hint="Security vulnerabilities only" />
       </MetricGrid>
 
       <SectionCard title="Source-Code Findings" subtitle="Untrusted source snippets are redacted and escaped as plain text.">
