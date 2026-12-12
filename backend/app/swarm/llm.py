@@ -13,13 +13,60 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 import json
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
 from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+
+MAX_MODEL_OUTPUT_BYTES = 256 * 1024  # 256 KiB bound on raw model response (WP-05 Task 16/19)
+
+
+class ProviderErrorClass(StrEnum):
+    TIMEOUT = "TIMEOUT"
+    RATE_LIMITED = "RATE_LIMITED"
+    UNAVAILABLE = "UNAVAILABLE"
+    AUTH_ERROR = "AUTH_ERROR"
+    INVALID_OUTPUT = "INVALID_OUTPUT"
+    OVERSIZED_OUTPUT = "OVERSIZED_OUTPUT"
+    UNAPPROVED_DESTINATION = "UNAPPROVED_DESTINATION"
+    CANCELLED = "CANCELLED"
+
+
+class ProviderUnavailableError(RuntimeError):
+    """Raised when a configured model provider is unavailable or misconfigured (never silently mocked)."""
+
+    def __init__(self, message: str, *, error_class: ProviderErrorClass = ProviderErrorClass.UNAVAILABLE) -> None:
+        super().__init__(message)
+        self.error_class = error_class
+
+
+class ProviderReadinessState(StrEnum):
+    OPERATIONAL_VERIFIED = "OPERATIONAL_VERIFIED"
+    IMPLEMENTED_RESTRICTED = "IMPLEMENTED_RESTRICTED"
+    FIXTURE_VERIFIED = "FIXTURE_VERIFIED"
+    CONFIGURATION_REQUIRED = "CONFIGURATION_REQUIRED"
+    BLOCKED = "BLOCKED"
+
+
+class ProviderStatus(BaseModel):
+    """Distinguishes configured, reachable, and inference-verified readiness (WP-05 Task 03)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    disposition: ProviderReadinessState
+    configured: bool
+    reachable: bool
+    inference_verified: bool
+    is_local: bool
+    model_id: str | None = None
+    available_models: list[str] = Field(default_factory=list)
+    reason: str
+    requires_remote_transfer_auth: bool = False
 
 from app.core.delegation import AgentDelegationToken
 from app.evidence.schemas import EvidenceState, redact_evidence_text, sha256_hex
@@ -169,21 +216,68 @@ class OpenAICompatibleBackend(ModelBackend):
         }
 
         if self._client is not None:
-            resp = self._client.post(endpoint, headers=headers, json=body, timeout=self.timeout_seconds)
+            try:
+                resp = self._client.post(endpoint, headers=headers, json=body, timeout=self.timeout_seconds)
+            except httpx.TimeoutException as exc:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' inference timed out after {self.timeout_seconds}s.",
+                    error_class=ProviderErrorClass.TIMEOUT,
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' HTTP transport failure: {type(exc).__name__}.",
+                    error_class=ProviderErrorClass.UNAVAILABLE,
+                ) from exc
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                resp = client.post(endpoint, headers=headers, json=body)
-        resp.raise_for_status()
+            try:
+                with httpx.Client(timeout=self.timeout_seconds, follow_redirects=False, trust_env=False) as client:
+                    resp = client.post(endpoint, headers=headers, json=body)
+            except httpx.TimeoutException as exc:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' inference timed out after {self.timeout_seconds}s.",
+                    error_class=ProviderErrorClass.TIMEOUT,
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' HTTP transport failure: {type(exc).__name__}.",
+                    error_class=ProviderErrorClass.UNAVAILABLE,
+                ) from exc
+
+        if resp.status_code == 429:
+            raise ProviderUnavailableError(
+                f"Provider '{self.provider_name}' rate limited (HTTP 429).",
+                error_class=ProviderErrorClass.RATE_LIMITED,
+            )
+        if resp.status_code in (401, 403):
+            raise ProviderUnavailableError(
+                f"Provider '{self.provider_name}' authentication failed (HTTP {resp.status_code}).",
+                error_class=ProviderErrorClass.AUTH_ERROR,
+            )
+        if resp.status_code >= 400:
+            raise ProviderUnavailableError(
+                f"Provider '{self.provider_name}' returned HTTP {resp.status_code}.",
+                error_class=ProviderErrorClass.UNAVAILABLE,
+            )
+        if len(resp.content) > MAX_MODEL_OUTPUT_BYTES:
+            raise ProviderUnavailableError(
+                f"Provider '{self.provider_name}' response exceeded {MAX_MODEL_OUTPUT_BYTES} bytes.",
+                error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+            )
         payload = resp.json()
         choices = payload.get("choices") or []
         if not choices or "message" not in choices[0]:
             raise ModelOutputValidationError("OpenAI-compatible response missing choices[0].message.")
-        content = choices[0]["message"].get("content", "")
+        content = str(choices[0]["message"].get("content", ""))
+        if len(content.encode("utf-8")) > MAX_MODEL_OUTPUT_BYTES:
+            raise ProviderUnavailableError(
+                f"Provider '{self.provider_name}' content exceeded {MAX_MODEL_OUTPUT_BYTES} bytes.",
+                error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+            )
         usage = payload.get("usage") or {}
         return ModelResponse(
             model_id=str(payload.get("model") or request.model_id),
             provider=self.provider_name,
-            raw_text=str(content),
+            raw_text=content,
             prompt_tokens=int(usage.get("prompt_tokens", 0)),
             completion_tokens=int(usage.get("completion_tokens", 0)),
         )
@@ -515,6 +609,11 @@ class ModelGateway:
         )
 
         resp = self.backend.generate(req)
+        if len(resp.raw_text.encode("utf-8")) > MAX_MODEL_OUTPUT_BYTES:
+            raise ProviderUnavailableError(
+                f"Model output exceeded {MAX_MODEL_OUTPUT_BYTES}-byte safety limit.",
+                error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+            )
 
         actual_total = resp.prompt_tokens + resp.completion_tokens
         if actual_total > estimated_tokens:
@@ -558,23 +657,314 @@ class ModelGateway:
             raise ModelOutputValidationError(str(exc)) from exc
 
 
-def get_configured_llm_backend() -> ModelBackend:
-    """Return OpenAICompatibleBackend when SWARM_LLM_PROVIDER is configured, else MockModelBackend."""
+def _normalize_base_url(base_url: str) -> str:
+    cleaned = base_url.strip().rstrip("/")
+    if cleaned.endswith("/v1"):
+        cleaned = cleaned[:-3]
+    return cleaned
+
+
+def probe_ollama_readiness(
+    *,
+    base_url: str = "http://127.0.0.1:11434",
+    model_id: str | None = None,
+    timeout_seconds: float = 2.0,
+    policy: ApprovedProviderPolicy | None = None,
+) -> ProviderStatus:
+    """Distinguish Ollama configured vs reachable vs inference_verified (WP-05 Task 03).
+
+    A reachable Ollama daemon with zero pulled models is NEVER OPERATIONAL_VERIFIED.
+    """
+    pol = policy or ApprovedProviderPolicy()
+    norm_url = _normalize_base_url(base_url)
+    try:
+        pol.validate_endpoint("ollama", norm_url)
+    except UnapprovedProviderError as exc:
+        return ProviderStatus(
+            provider="ollama",
+            disposition=ProviderReadinessState.BLOCKED,
+            configured=False,
+            reachable=False,
+            inference_verified=False,
+            is_local=True,
+            model_id=model_id,
+            reason=str(exc),
+        )
+
+    try:
+        with httpx.Client(timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
+            resp = client.get(f"{norm_url}/api/tags")
+        if resp.status_code != 200:
+            return ProviderStatus(
+                provider="ollama",
+                disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+                configured=True,
+                reachable=False,
+                inference_verified=False,
+                is_local=True,
+                model_id=model_id,
+                reason=f"Local Ollama endpoint returned HTTP {resp.status_code}.",
+            )
+        data = resp.json()
+        models = [str(m.get("name")) for m in (data.get("models") or []) if isinstance(m, dict) and m.get("name")]
+        if not models:
+            return ProviderStatus(
+                provider="ollama",
+                disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+                configured=True,
+                reachable=True,
+                inference_verified=False,
+                is_local=True,
+                model_id=model_id,
+                available_models=[],
+                reason="Local Ollama daemon is reachable on 127.0.0.1:11434, but zero local models are pulled.",
+            )
+        target_model = model_id if (model_id and model_id in models) else models[0]
+        return ProviderStatus(
+            provider="ollama",
+            disposition=ProviderReadinessState.IMPLEMENTED_RESTRICTED,
+            configured=True,
+            reachable=True,
+            inference_verified=False,
+            is_local=True,
+            model_id=target_model,
+            available_models=models[:20],
+            reason=f"Local Ollama reachable with {len(models)} model(s); inference verification occurs on bounded live call.",
+        )
+    except Exception as exc:
+        return ProviderStatus(
+            provider="ollama",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=True,
+            reachable=False,
+            inference_verified=False,
+            is_local=True,
+            model_id=model_id,
+            reason=f"Local Ollama unreachable ({type(exc).__name__}).",
+        )
+
+
+def list_provider_readiness(*, probe_local: bool = True) -> list[ProviderStatus]:
+    """Return authoritative readiness for all supported WP-05 model providers (never leaks API keys)."""
+    from app.core.config import settings
+
+    active_provider = (getattr(settings, "SWARM_LLM_PROVIDER", "mock") or "mock").strip().lower()
+    base_url = getattr(settings, "SWARM_LLM_BASE_URL", None) or "http://127.0.0.1:11434"
+    model_id = getattr(settings, "SWARM_LLM_MODEL", None) or "llama3.1"
+    has_api_key = bool((getattr(settings, "SWARM_LLM_API_KEY", None) or "").strip())
+    has_gemini_key = bool((getattr(settings, "GEMINI_API_KEY", None) or "").strip())
+
+    ollama_status = (
+        probe_ollama_readiness(base_url=base_url if active_provider == "ollama" else "http://127.0.0.1:11434", model_id=model_id)
+        if probe_local
+        else ProviderStatus(
+            provider="ollama",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=active_provider == "ollama",
+            reachable=False,
+            inference_verified=False,
+            is_local=True,
+            model_id=model_id,
+            reason="Local Ollama probe skipped.",
+        )
+    )
+
+    statuses = [
+        ollama_status,
+        ProviderStatus(
+            provider="openai_compatible",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=active_provider == "openai_compatible" and bool(getattr(settings, "SWARM_LLM_BASE_URL", None)),
+            reachable=False,
+            inference_verified=False,
+            is_local=False,
+            model_id=model_id if active_provider == "openai_compatible" else None,
+            reason="Requires server-allowlisted HTTPS endpoint and explicit remote transfer authorization.",
+            requires_remote_transfer_auth=True,
+        ),
+        ProviderStatus(
+            provider="gemini",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=has_gemini_key,
+            reachable=False,
+            inference_verified=False,
+            is_local=False,
+            model_id=None,
+            reason="Remote Gemini integration requires explicit tenant remote-transfer authorization and verified inference (API key alone is insufficient).",
+            requires_remote_transfer_auth=True,
+        ),
+        ProviderStatus(
+            provider="anthropic",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=active_provider == "anthropic" and has_api_key,
+            reachable=False,
+            inference_verified=False,
+            is_local=False,
+            model_id=None,
+            reason="Optional remote Anthropic provider not configured or authorized for remote customer data transfer.",
+            requires_remote_transfer_auth=True,
+        ),
+        ProviderStatus(
+            provider="openrouter",
+            disposition=ProviderReadinessState.CONFIGURATION_REQUIRED,
+            configured=active_provider == "openrouter" and has_api_key,
+            reachable=False,
+            inference_verified=False,
+            is_local=False,
+            model_id=None,
+            reason="Optional remote OpenRouter provider not configured or authorized for remote customer data transfer.",
+            requires_remote_transfer_auth=True,
+        ),
+        ProviderStatus(
+            provider="mock",
+            disposition=ProviderReadinessState.FIXTURE_VERIFIED,
+            configured=True,
+            reachable=True,
+            inference_verified=False,
+            is_local=True,
+            model_id="deterministic-fixture-v1",
+            available_models=["deterministic-fixture-v1"],
+            reason="Explicit deterministic test/fixture provider only. Never substituted silently after real inference failure.",
+            requires_remote_transfer_auth=False,
+        ),
+    ]
+    return statuses
+
+
+class RoutingPolicy(BaseModel):
+    """Governance policy for model routing (WP-05 Task 04)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    local_only_mode: bool = True
+    remote_transfer_authorized: bool = False
+    allow_silent_local_to_cloud_fallback: Literal[False] = False
+    allow_silent_mock_fallback: Literal[False] = False
+    max_token_budget: int = Field(default=64_000, ge=256)
+    max_cost_budget_usd: float = Field(default=0.0, ge=0.0)
+    max_latency_budget_ms: int = Field(default=30_000, ge=500)
+
+
+class RoutingDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved: bool
+    provider: str
+    model_id: str | None = None
+    execution_mode: Literal["model_driven", "deterministic_fixture"] = "model_driven"
+    reason: str
+
+
+class ModelRouter:
+    """Server-controlled model router preventing unapproved remote data transfer and silent fallbacks."""
+
+    def __init__(
+        self,
+        *,
+        provider_policy: ApprovedProviderPolicy | None = None,
+        routing_policy: RoutingPolicy | None = None,
+    ) -> None:
+        self.provider_policy = provider_policy or ApprovedProviderPolicy()
+        self.routing_policy = routing_policy or RoutingPolicy()
+
+    def route(
+        self,
+        *,
+        requested_provider: str,
+        base_url: str | None,
+        model_id: str,
+        privacy_classification: Literal["local_only", "remote_approved"] = "local_only",
+        estimated_tokens: int = 1000,
+    ) -> RoutingDecision:
+        prov = (requested_provider or "").strip().lower()
+        if prov == "mock":
+            return RoutingDecision(
+                approved=True,
+                provider="mock",
+                model_id="deterministic-fixture-v1",
+                execution_mode="deterministic_fixture",
+                reason="Explicitly requested deterministic_fixture mode.",
+            )
+
+        if estimated_tokens > self.routing_policy.max_token_budget:
+            return RoutingDecision(
+                approved=False,
+                provider=prov,
+                model_id=model_id,
+                reason=f"Estimated tokens ({estimated_tokens}) exceed routing max_token_budget ({self.routing_policy.max_token_budget}).",
+            )
+
+        is_local = prov in self.provider_policy.approved_local_providers
+        if not is_local:
+            if self.routing_policy.local_only_mode or privacy_classification == "local_only":
+                return RoutingDecision(
+                    approved=False,
+                    provider=prov,
+                    model_id=model_id,
+                    reason="REMOTE_TRANSFER_DENIED: local_only_mode or privacy_classification prohibits remote inference; silent local-to-cloud fallback is disabled.",
+                )
+            if not self.routing_policy.remote_transfer_authorized:
+                return RoutingDecision(
+                    approved=False,
+                    provider=prov,
+                    model_id=model_id,
+                    reason="REMOTE_TRANSFER_DENIED: Explicit tenant remote_transfer_authorized=True is required.",
+                )
+
+        try:
+            self.provider_policy.validate_endpoint(prov, base_url)
+        except UnapprovedProviderError as exc:
+            return RoutingDecision(
+                approved=False,
+                provider=prov,
+                model_id=model_id,
+                reason=f"UNAPPROVED_PROVIDER: {exc}",
+            )
+
+        return RoutingDecision(
+            approved=True,
+            provider=prov,
+            model_id=model_id,
+            execution_mode="model_driven",
+            reason=f"Routed to server-approved provider '{prov}' ({model_id}).",
+        )
+
+
+def get_configured_llm_backend(*, allow_explicit_mock: bool = True) -> ModelBackend:
+    """Return configured ModelBackend with ZERO silent fallback to MockModelBackend (WP-05 Task 03)."""
     from app.core.config import settings
 
     provider = (getattr(settings, "SWARM_LLM_PROVIDER", "mock") or "mock").strip().lower()
     if provider == "mock":
+        if not allow_explicit_mock:
+            raise ProviderUnavailableError(
+                "SWARM_LLM_PROVIDER is set to 'mock'; real model inference is not configured.",
+                error_class=ProviderErrorClass.UNAVAILABLE,
+            )
         return MockModelBackend()
 
-    base_url = getattr(settings, "SWARM_LLM_BASE_URL", None)
-    if not base_url and provider == "ollama":
-        base_url = "http://127.0.0.1:11434/v1"
-    if not base_url:
-        return MockModelBackend()
+    raw_base_url = getattr(settings, "SWARM_LLM_BASE_URL", None)
+    if not raw_base_url and provider == "ollama":
+        raw_base_url = "http://127.0.0.1:11434"
+    if not raw_base_url:
+        raise ProviderUnavailableError(
+            f"SWARM_LLM_PROVIDER='{provider}' is missing required SWARM_LLM_BASE_URL (silent mock fallback prohibited).",
+            error_class=ProviderErrorClass.UNAVAILABLE,
+        )
+
+    norm_url = _normalize_base_url(raw_base_url)
+    policy = ApprovedProviderPolicy()
+    try:
+        policy.validate_endpoint(provider, norm_url)
+    except UnapprovedProviderError as exc:
+        raise ProviderUnavailableError(str(exc), error_class=ProviderErrorClass.UNAPPROVED_DESTINATION) from exc
 
     api_key = getattr(settings, "SWARM_LLM_API_KEY", None)
+    default_model = getattr(settings, "SWARM_LLM_MODEL", None) or "llama3.1"
     return OpenAICompatibleBackend(
-        provider=provider,
-        base_url=base_url,
+        provider_name=provider,
+        base_url=norm_url,
+        default_model=default_model,
         api_key=api_key,
+        policy=policy,
     )

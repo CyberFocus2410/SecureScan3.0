@@ -422,8 +422,17 @@ def get_platform_swarm(
                 "agent_id": t.agent_id,
                 "task_type": getattr(t, "task_type", "triage"),
                 "status": t.status,
-                "execution_mode": "deterministic_mock",
-                "summary": str(getattr(t, "summary", None) or getattr(t, "output_summary", None) or ""),
+                "execution_mode": str(
+                    (t.result_json or {}).get("execution_mode")
+                    or (t.payload_json or {}).get("execution_mode")
+                    or "deterministic_mock"
+                ),
+                "summary": str(
+                    (t.result_json or {}).get("summary")
+                    or getattr(t, "summary", None)
+                    or getattr(t, "output_summary", None)
+                    or ""
+                )[:300],
                 "created_at": t.created_at.isoformat() if t.created_at else None,
             }
             for t in task_rows
@@ -455,6 +464,182 @@ def get_platform_swarm(
         persisted_approvals_count=approvals_count,
         persisted_tasks=persisted_tasks,
     )
+
+
+class SwarmProvidersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    local_only_mode: bool = True
+    silent_mock_fallback_allowed: bool = False
+    providers: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SwarmRunStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str = Field(..., min_length=1)
+    project_id: str = Field(..., min_length=1)
+    assessment_id: str = Field(..., min_length=1)
+    execution_mode: Literal["model_driven", "deterministic_fixture"] = "deterministic_fixture"
+    provider: Optional[str] = None
+    model_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
+
+
+class SwarmRunsListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    organization_id: str
+    project_id: str
+    total: int
+    limit: int
+    offset: int
+    runs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.get("/swarm/providers", response_model=SwarmProvidersResponse)
+def get_swarm_providers(
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+) -> SwarmProvidersResponse:
+    """Return authoritative WP-05 model provider readiness (never exposes raw API keys)."""
+    _ = principal
+    from app.swarm.llm import list_provider_readiness
+
+    return SwarmProvidersResponse(
+        local_only_mode=True,
+        silent_mock_fallback_allowed=False,
+        providers=[p.model_dump() for p in list_provider_readiness(probe_local=True)],
+    )
+
+
+@router.post("/swarm/runs", dependencies=[Depends(require_csrf_and_origin)])
+def start_swarm_run(
+    body: SwarmRunStartRequest,
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Start a bounded, tenant-scoped WP-05 Swarm investigation run (explicit mode, no silent mock fallback)."""
+    from app.swarm.context_memory import TenantContextAccessError
+    from app.swarm.gateway import QuotaExceededSwarmError, ToolPermissionDeniedError
+    from app.swarm.intelligence import plan_and_execute_swarm_run
+    from app.swarm.llm import ProviderUnavailableError
+
+    try:
+        return plan_and_execute_swarm_run(
+            db,
+            principal=principal,
+            organization_id=body.organization_id,
+            project_id=body.project_id,
+            assessment_id=body.assessment_id,
+            execution_mode=body.execution_mode,
+            requested_provider=body.provider,
+            requested_model=body.model_id,
+            idempotency_key=body.idempotency_key,
+        )
+    except (ToolPermissionDeniedError, TenantContextAccessError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ProviderUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=f"{exc.error_class.value}: {exc}") from exc
+    except QuotaExceededSwarmError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@router.get("/swarm/runs", response_model=SwarmRunsListResponse)
+def list_swarm_runs(
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> SwarmRunsListResponse:
+    """List persisted WP-05 Swarm runs scoped strictly to an authorized project."""
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    q = (
+        db.query(SwarmTaskModel)
+        .filter(
+            SwarmTaskModel.organization_id == organization_id,
+            SwarmTaskModel.project_id == project_id,
+            SwarmTaskModel.task_type == "swarm_run",
+        )
+        .order_by(SwarmTaskModel.created_at.desc())
+    )
+    total = q.count()
+    rows = q.offset(offset).limit(limit).all()
+    runs = [
+        {
+            "run_id": r.id,
+            "status": r.status,
+            "assessment_id": (r.payload_json or {}).get("assessment_id"),
+            "execution_mode": (r.payload_json or {}).get("execution_mode", "deterministic_fixture"),
+            "provider": (r.payload_json or {}).get("provider", "mock"),
+            "model_id": (r.payload_json or {}).get("model_id", "deterministic-fixture-v1"),
+            "tasks_count": len((r.result_json or {}).get("tasks") or (r.payload_json or {}).get("plan") or []),
+            "verifications_count": len((r.result_json or {}).get("verifications") or []),
+            "resource_usage": (r.result_json or {}).get("resource_usage") or {},
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+    return SwarmRunsListResponse(
+        organization_id=organization_id,
+        project_id=project_id,
+        total=total,
+        limit=limit,
+        offset=offset,
+        runs=runs,
+    )
+
+
+@router.get("/swarm/runs/{run_id}")
+def get_swarm_run_detail(
+    run_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return validated plan, DAG tasks, observations, verification outcomes, tool activity, usage & report."""
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.EVIDENCE_READ)
+    row = (
+        db.query(SwarmTaskModel)
+        .filter(
+            SwarmTaskModel.id == run_id,
+            SwarmTaskModel.organization_id == organization_id,
+            SwarmTaskModel.project_id == project_id,
+            SwarmTaskModel.task_type == "swarm_run",
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Swarm run not found in authorized project scope.")
+    return {
+        "run_id": row.id,
+        "status": row.status,
+        "payload": row.payload_json or {},
+        "result": row.result_json or {},
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.post("/swarm/runs/{run_id}/cancel", dependencies=[Depends(require_csrf_and_origin)])
+def cancel_swarm_run_endpoint(
+    run_id: str,
+    organization_id: str = Query(..., min_length=1),
+    project_id: str = Query(..., min_length=1),
+    principal: AuthenticatedPrincipal = Depends(get_authenticated_principal),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Durably cancel a tenant-scoped Swarm run."""
+    from app.swarm.intelligence import cancel_swarm_run
+
+    try:
+        return cancel_swarm_run(
+            db,
+            principal=principal,
+            organization_id=organization_id,
+            project_id=project_id,
+            run_id=run_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/atlas", response_model=AtlasGraphResponse)

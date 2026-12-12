@@ -117,3 +117,90 @@ export function fetchMonitoringSummary(
   const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
   return secureRequest<MonitoringSummaryResponse>(`/platform/monitoring?${qs.toString()}`, { signal });
 }
+
+export interface SwarmProviderStatusItem {
+  provider: string;
+  disposition: string;
+  configured: boolean;
+  reachable: boolean;
+  inference_verified: boolean;
+  is_local: boolean;
+  model_id?: string | null;
+  available_models?: string[];
+  reason: string;
+  requires_remote_transfer_auth?: boolean;
+}
+
+export interface SwarmProvidersResponse {
+  local_only_mode: boolean;
+  silent_mock_fallback_allowed: boolean;
+  providers: SwarmProviderStatusItem[];
+}
+
+export interface SwarmRunsListResponse {
+  organization_id: string;
+  project_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  runs: Array<{
+    run_id: string;
+    status: string;
+    assessment_id?: string | null;
+    execution_mode: string;
+    provider: string;
+    model_id: string;
+    tasks_count: number;
+    verifications_count: number;
+    resource_usage?: Record<string, unknown>;
+    created_at?: string | null;
+  }>;
+}
+
+export function fetchSwarmProviders(signal?: AbortSignal): Promise<SwarmProvidersResponse> {
+  return secureRequest<SwarmProvidersResponse>('/platform/swarm/providers', { signal });
+}
+
+export function fetchSwarmRuns(
+  organizationId: string,
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<SwarmRunsListResponse> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  return secureRequest<SwarmRunsListResponse>(`/platform/swarm/runs?${qs.toString()}`, { signal });
+}
+
+export function fetchSwarmRunDetail(
+  organizationId: string,
+  projectId: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  return secureRequest<Record<string, unknown>>(`/platform/swarm/runs/${encodeURIComponent(runId)}?${qs.toString()}`, { signal });
+}
+
+export function startSwarmRun(body: {
+  organization_id: string;
+  project_id: string;
+  assessment_id: string;
+  execution_mode: 'model_driven' | 'deterministic_fixture';
+  provider?: string;
+  model_id?: string;
+}): Promise<Record<string, unknown>> {
+  return secureRequest<Record<string, unknown>>('/platform/swarm/runs', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function cancelSwarmRun(
+  organizationId: string,
+  projectId: string,
+  runId: string,
+): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams({ organization_id: organizationId, project_id: projectId });
+  return secureRequest<Record<string, unknown>>(`/platform/swarm/runs/${encodeURIComponent(runId)}/cancel?${qs.toString()}`, {
+    method: 'POST',
+  });
+}

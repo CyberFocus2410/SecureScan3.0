@@ -225,6 +225,19 @@ export interface OpenApiPaths {
   '/api/v1/platform/swarm': {
     GET: true;
   };
+  '/api/v1/platform/swarm/providers': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm/runs': {
+    GET: true;
+    POST: true;
+  };
+  '/api/v1/platform/swarm/runs/{run_id}': {
+    GET: true;
+  };
+  '/api/v1/platform/swarm/runs/{run_id}/cancel': {
+    POST: true;
+  };
   '/api/v1/platform/workspace/applications': {
     GET: true;
   };
@@ -1028,6 +1041,31 @@ export interface SwarmAgentItem {
   requires_human_approval: boolean;
   role: string;
   subsystem: string;
+}
+
+export interface SwarmProvidersResponse {
+  local_only_mode?: boolean;
+  providers?: Array<Record<string, unknown>>;
+  silent_mock_fallback_allowed?: boolean;
+}
+
+export interface SwarmRunStartRequest {
+  assessment_id: string;
+  execution_mode?: string;
+  idempotency_key?: string | null;
+  model_id?: string | null;
+  organization_id: string;
+  project_id: string;
+  provider?: string | null;
+}
+
+export interface SwarmRunsListResponse {
+  limit: number;
+  offset: number;
+  organization_id: string;
+  project_id: string;
+  runs?: Array<Record<string, unknown>>;
+  total: number;
 }
 
 export interface SwarmSummaryResponse {
