@@ -148,6 +148,7 @@ export interface SwarmRunsListResponse {
     status: string;
     assessment_id?: string | null;
     execution_mode: string;
+    plan_source?: string;
     provider: string;
     model_id: string;
     tasks_count: number;

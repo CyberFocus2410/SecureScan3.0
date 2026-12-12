@@ -197,7 +197,7 @@ export const SwarmPage: React.FC = () => {
                     <tr>
                       <th className="py-2 pr-3">Run ID</th>
                       <th className="py-2 pr-3">Status</th>
-                      <th className="py-2 pr-3">Mode</th>
+                      <th className="py-2 pr-3">Mode / Plan</th>
                       <th className="py-2 pr-3">Provider / Model</th>
                       <th className="py-2 pr-3">Tasks</th>
                       <th className="py-2">Verifications</th>
@@ -214,7 +214,10 @@ export const SwarmPage: React.FC = () => {
                       >
                         <td className="py-2 pr-3 font-mono">{r.run_id.slice(0, 8)}</td>
                         <td className="py-2 pr-3"><StatusBadge status={r.status} /></td>
-                        <td className="py-2 pr-3"><StatusBadge status={r.execution_mode} /></td>
+                        <td className="py-2 pr-3 space-x-1">
+                          <StatusBadge status={r.execution_mode} />
+                          {r.plan_source && <StatusBadge status={r.plan_source} />}
+                        </td>
                         <td className="py-2 pr-3 font-mono text-[11px]">{r.provider} · {r.model_id}</td>
                         <td className="py-2 pr-3">{r.tasks_count}</td>
                         <td className="py-2">{r.verifications_count}</td>
@@ -255,15 +258,23 @@ export const SwarmPage: React.FC = () => {
                       Estimated tokens: {String(detailUsage.tokens_estimated ?? 0)}
                     </p>
                     <ul className="space-y-2 text-xs">
-                      {detailVerifications.map((v, idx) => (
-                        <li key={String(v.claim_id ?? idx)} className="border-b border-slate-100 dark:border-slate-800 pb-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px]">{String(v.proposing_agent_id)} · {String(v.claim_id)}</span>
-                            <StatusBadge status={String(v.outcome ?? 'NOT_VERIFIED')} />
-                          </div>
-                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">{String(v.rationale ?? '')}</p>
-                        </li>
-                      ))}
+                      {detailVerifications.map((v, idx) => {
+                        const quals = Array.isArray(v.qualifications) ? (v.qualifications as string[]) : [];
+                        return (
+                          <li key={String(v.claim_id ?? idx)} className="border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px]">{String(v.proposing_agent_id)} · {String(v.claim_id)}</span>
+                              <StatusBadge status={String(v.outcome ?? 'NOT_VERIFIED')} />
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">{String(v.rationale ?? '')}</p>
+                            {quals.length > 0 && (
+                              <p className="text-[10px] text-amber-700 dark:text-amber-400 mt-0.5">
+                                Qualifications: {quals.join('; ')}
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 </div>

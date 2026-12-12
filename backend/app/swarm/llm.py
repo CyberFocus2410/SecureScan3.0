@@ -197,6 +197,32 @@ class OpenAICompatibleBackend(ModelBackend):
         self.policy = policy or ApprovedProviderPolicy()
         self._client = http_client
 
+    def _read_bounded_stream(self, resp: httpx.Response) -> bytes:
+        """Incrementally read HTTP response bytes up to MAX_MODEL_OUTPUT_BYTES before allocation (Task 11)."""
+        declared = resp.headers.get("content-length")
+        if declared is not None:
+            try:
+                if int(declared) > MAX_MODEL_OUTPUT_BYTES:
+                    raise ProviderUnavailableError(
+                        f"Provider '{self.provider_name}' declared Content-Length {declared} > {MAX_MODEL_OUTPUT_BYTES} bytes.",
+                        error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+                    )
+            except ValueError:
+                pass
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in resp.iter_bytes(chunk_size=8192):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > MAX_MODEL_OUTPUT_BYTES:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' response stream exceeded {MAX_MODEL_OUTPUT_BYTES} bytes.",
+                    error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
     def generate(self, request: ModelRequest) -> ModelResponse:
         self.policy.validate_endpoint(self.provider_name, self.base_url)
         endpoint = f"{self.base_url}/v1/chat/completions"
@@ -215,55 +241,64 @@ class OpenAICompatibleBackend(ModelBackend):
             ],
         }
 
-        if self._client is not None:
-            try:
-                resp = self._client.post(endpoint, headers=headers, json=body, timeout=self.timeout_seconds)
-            except httpx.TimeoutException as exc:
-                raise ProviderUnavailableError(
-                    f"Provider '{self.provider_name}' inference timed out after {self.timeout_seconds}s.",
-                    error_class=ProviderErrorClass.TIMEOUT,
-                ) from exc
-            except httpx.HTTPError as exc:
-                raise ProviderUnavailableError(
-                    f"Provider '{self.provider_name}' HTTP transport failure: {type(exc).__name__}.",
-                    error_class=ProviderErrorClass.UNAVAILABLE,
-                ) from exc
-        else:
-            try:
-                with httpx.Client(timeout=self.timeout_seconds, follow_redirects=False, trust_env=False) as client:
-                    resp = client.post(endpoint, headers=headers, json=body)
-            except httpx.TimeoutException as exc:
-                raise ProviderUnavailableError(
-                    f"Provider '{self.provider_name}' inference timed out after {self.timeout_seconds}s.",
-                    error_class=ProviderErrorClass.TIMEOUT,
-                ) from exc
-            except httpx.HTTPError as exc:
-                raise ProviderUnavailableError(
-                    f"Provider '{self.provider_name}' HTTP transport failure: {type(exc).__name__}.",
-                    error_class=ProviderErrorClass.UNAVAILABLE,
-                ) from exc
+        def _execute_stream(client: httpx.Client) -> tuple[int, bytes]:
+            with client.stream("POST", endpoint, headers=headers, json=body, timeout=self.timeout_seconds) as resp:
+                status_code = resp.status_code
+                if status_code in (301, 302, 303, 307, 308):
+                    raise ProviderUnavailableError(
+                        f"Provider '{self.provider_name}' attempted prohibited HTTP redirect ({status_code}).",
+                        error_class=ProviderErrorClass.UNAPPROVED_DESTINATION,
+                    )
+                if status_code == 429:
+                    raise ProviderUnavailableError(
+                        f"Provider '{self.provider_name}' rate limited (HTTP 429).",
+                        error_class=ProviderErrorClass.RATE_LIMITED,
+                    )
+                if status_code in (401, 403):
+                    raise ProviderUnavailableError(
+                        f"Provider '{self.provider_name}' authentication failed (HTTP {status_code}).",
+                        error_class=ProviderErrorClass.AUTH_ERROR,
+                    )
+                if status_code >= 400:
+                    raise ProviderUnavailableError(
+                        f"Provider '{self.provider_name}' returned HTTP {status_code}.",
+                        error_class=ProviderErrorClass.UNAVAILABLE,
+                    )
+                raw_bytes = self._read_bounded_stream(resp)
+                return status_code, raw_bytes
 
-        if resp.status_code == 429:
+        try:
+            if self._client is not None:
+                _, raw_bytes = _execute_stream(self._client)
+            else:
+                with httpx.Client(timeout=self.timeout_seconds, follow_redirects=False, trust_env=False) as client:
+                    _, raw_bytes = _execute_stream(client)
+        except ProviderUnavailableError:
+            raise
+        except httpx.TimeoutException as exc:
             raise ProviderUnavailableError(
-                f"Provider '{self.provider_name}' rate limited (HTTP 429).",
-                error_class=ProviderErrorClass.RATE_LIMITED,
-            )
-        if resp.status_code in (401, 403):
+                f"Provider '{self.provider_name}' inference timed out after {self.timeout_seconds}s.",
+                error_class=ProviderErrorClass.TIMEOUT,
+            ) from exc
+        except httpx.HTTPError as exc:
             raise ProviderUnavailableError(
-                f"Provider '{self.provider_name}' authentication failed (HTTP {resp.status_code}).",
-                error_class=ProviderErrorClass.AUTH_ERROR,
-            )
-        if resp.status_code >= 400:
-            raise ProviderUnavailableError(
-                f"Provider '{self.provider_name}' returned HTTP {resp.status_code}.",
+                f"Provider '{self.provider_name}' HTTP transport failure: {type(exc).__name__}.",
                 error_class=ProviderErrorClass.UNAVAILABLE,
-            )
-        if len(resp.content) > MAX_MODEL_OUTPUT_BYTES:
-            raise ProviderUnavailableError(
-                f"Provider '{self.provider_name}' response exceeded {MAX_MODEL_OUTPUT_BYTES} bytes.",
-                error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
-            )
-        payload = resp.json()
+            ) from exc
+
+        try:
+            decoded_text = raw_bytes.decode("utf-8")
+            if len(decoded_text.encode("utf-8")) > MAX_MODEL_OUTPUT_BYTES:
+                raise ProviderUnavailableError(
+                    f"Provider '{self.provider_name}' decoded response exceeded {MAX_MODEL_OUTPUT_BYTES} bytes.",
+                    error_class=ProviderErrorClass.OVERSIZED_OUTPUT,
+                )
+            payload = json.loads(decoded_text)
+        except ProviderUnavailableError:
+            raise
+        except Exception as exc:
+            raise ModelOutputValidationError(f"Invalid JSON from provider '{self.provider_name}': {exc}") from exc
+
         choices = payload.get("choices") or []
         if not choices or "message" not in choices[0]:
             raise ModelOutputValidationError("OpenAI-compatible response missing choices[0].message.")
@@ -831,13 +866,74 @@ def list_provider_readiness(*, probe_local: bool = True) -> list[ProviderStatus]
     return statuses
 
 
+class RemoteTransferPolicyRecord(BaseModel):
+    """Authoritative server/tenant persisted consent record for remote model inference (WP-05A Task 12)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    organization_id: str = Field(..., min_length=1)
+    project_id: str | None = None
+    provider: str = Field(..., min_length=1)
+    approved_endpoint: str = Field(..., min_length=1)
+    allowed_classifications: tuple[str, ...] = ("remote_approved",)
+    purpose: str = "authorized_security_analysis"
+    active: bool = True
+
+
+class RemoteTransferConsentStore:
+    """Server-side authoritative consent store (default-deny; never trusts caller booleans)."""
+
+    def __init__(self, records: list[RemoteTransferPolicyRecord] | None = None) -> None:
+        self._records: list[RemoteTransferPolicyRecord] = list(records or [])
+
+    def grant(self, record: RemoteTransferPolicyRecord) -> None:
+        self._records.append(record)
+
+    def revoke(self, *, organization_id: str, provider: str) -> None:
+        self._records = [
+            r.model_copy(update={"active": False})
+            if (r.organization_id == organization_id and r.provider.lower() == provider.lower())
+            else r
+            for r in self._records
+        ]
+
+    def is_authorized(
+        self,
+        *,
+        organization_id: str | None,
+        project_id: str | None = None,
+        provider: str,
+        base_url: str | None,
+        privacy_classification: str,
+    ) -> tuple[bool, str]:
+        if not organization_id:
+            return False, "REMOTE_TRANSFER_DENIED: Authoritative organization_id is required for remote consent."
+        norm_url = _normalize_base_url(base_url or "")
+        prov = (provider or "").strip().lower()
+        for r in self._records:
+            if not r.active:
+                continue
+            if r.organization_id != organization_id:
+                continue
+            if r.project_id is not None and r.project_id != project_id:
+                continue
+            if r.provider.lower() != prov:
+                continue
+            if _normalize_base_url(r.approved_endpoint) != norm_url:
+                continue
+            if privacy_classification not in r.allowed_classifications:
+                return False, f"REMOTE_TRANSFER_DENIED: Classification '{privacy_classification}' not allowed by tenant policy."
+            return True, f"Authoritative tenant remote-transfer consent verified for '{prov}'."
+        return False, f"REMOTE_TRANSFER_DENIED: No active authoritative remote-transfer consent for org='{organization_id}', provider='{prov}'."
+
+
 class RoutingPolicy(BaseModel):
-    """Governance policy for model routing (WP-05 Task 04)."""
+    """Governance policy for model routing (WP-05 Task 04 / WP-05A Task 12)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     local_only_mode: bool = True
-    remote_transfer_authorized: bool = False
+    remote_transfer_authorized: bool = False  # Caller boolean alone is NEVER sufficient (Task 12)
     allow_silent_local_to_cloud_fallback: Literal[False] = False
     allow_silent_mock_fallback: Literal[False] = False
     max_token_budget: int = Field(default=64_000, ge=256)
@@ -863,9 +959,11 @@ class ModelRouter:
         *,
         provider_policy: ApprovedProviderPolicy | None = None,
         routing_policy: RoutingPolicy | None = None,
+        consent_store: RemoteTransferConsentStore | None = None,
     ) -> None:
         self.provider_policy = provider_policy or ApprovedProviderPolicy()
         self.routing_policy = routing_policy or RoutingPolicy()
+        self.consent_store = consent_store or RemoteTransferConsentStore()
 
     def route(
         self,
@@ -875,6 +973,8 @@ class ModelRouter:
         model_id: str,
         privacy_classification: Literal["local_only", "remote_approved"] = "local_only",
         estimated_tokens: int = 1000,
+        organization_id: str | None = None,
+        project_id: str | None = None,
     ) -> RoutingDecision:
         prov = (requested_provider or "").strip().lower()
         if prov == "mock":
@@ -903,12 +1003,20 @@ class ModelRouter:
                     model_id=model_id,
                     reason="REMOTE_TRANSFER_DENIED: local_only_mode or privacy_classification prohibits remote inference; silent local-to-cloud fallback is disabled.",
                 )
-            if not self.routing_policy.remote_transfer_authorized:
+            # Authoritative server/tenant consent required — caller boolean alone is NEVER sufficient (Task 12)
+            ok_consent, consent_reason = self.consent_store.is_authorized(
+                organization_id=organization_id,
+                project_id=project_id,
+                provider=prov,
+                base_url=base_url,
+                privacy_classification=privacy_classification,
+            )
+            if not ok_consent:
                 return RoutingDecision(
                     approved=False,
                     provider=prov,
                     model_id=model_id,
-                    reason="REMOTE_TRANSFER_DENIED: Explicit tenant remote_transfer_authorized=True is required.",
+                    reason=consent_reason,
                 )
 
         try:

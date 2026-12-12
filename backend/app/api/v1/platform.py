@@ -521,6 +521,8 @@ def start_swarm_run(
     from app.swarm.intelligence import plan_and_execute_swarm_run
     from app.swarm.llm import ProviderUnavailableError
 
+    # WP-05A BLOCKER-02: Require PROJECT_READ (404 cross-tenant) AND ASSESSMENT_EXECUTE (403 read-only roles)
+    _authorize_project_read(principal, db, body.organization_id, body.project_id, Permission.PROJECT_READ)
     try:
         return plan_and_execute_swarm_run(
             db,
@@ -533,8 +535,12 @@ def start_swarm_run(
             requested_model=body.model_id,
             idempotency_key=body.idempotency_key,
         )
-    except (ToolPermissionDeniedError, TenantContextAccessError) as exc:
+    except ToolPermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except TenantContextAccessError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ProviderUnavailableError as exc:
         raise HTTPException(status_code=503, detail=f"{exc.error_class.value}: {exc}") from exc
     except QuotaExceededSwarmError as exc:
@@ -569,6 +575,7 @@ def list_swarm_runs(
             "status": r.status,
             "assessment_id": (r.payload_json or {}).get("assessment_id"),
             "execution_mode": (r.payload_json or {}).get("execution_mode", "deterministic_fixture"),
+            "plan_source": (r.payload_json or {}).get("plan_source", "deterministic_rule"),
             "provider": (r.payload_json or {}).get("provider", "mock"),
             "model_id": (r.payload_json or {}).get("model_id", "deterministic-fixture-v1"),
             "tasks_count": len((r.result_json or {}).get("tasks") or (r.payload_json or {}).get("plan") or []),
@@ -628,8 +635,11 @@ def cancel_swarm_run_endpoint(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Durably cancel a tenant-scoped Swarm run."""
+    from app.swarm.gateway import ToolPermissionDeniedError
     from app.swarm.intelligence import cancel_swarm_run
 
+    # WP-05A BLOCKER-02: Require PROJECT_READ (404 cross-tenant) AND ASSESSMENT_EXECUTE (403 read-only roles)
+    _authorize_project_read(principal, db, organization_id, project_id, Permission.PROJECT_READ)
     try:
         return cancel_swarm_run(
             db,
@@ -638,6 +648,8 @@ def cancel_swarm_run_endpoint(
             project_id=project_id,
             run_id=run_id,
         )
+    except ToolPermissionDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

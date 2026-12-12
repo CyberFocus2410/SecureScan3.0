@@ -550,7 +550,7 @@ def test_a21_correlation_corroboration_contradictions_and_a23_independent_verifi
             project_id=data["proj_a"].id,
             assessment_id=data["audit"].id,
             proposed_claims=[
-                {"claim_id": "c-ok", "agent_id": "A12", "evidence_refs": [data["ev1"].id, data["f1"].id]},
+                {"claim_id": "c-ok", "agent_id": "A12", "claim_category": "static_security_finding", "file_path": "app/auth.py", "evidence_refs": [data["ev1"].id, data["f1"].id]},
                 {"claim_id": "c-miss", "agent_id": "A12", "evidence_refs": ["nonexistent-ev-999"]},
                 {"claim_id": "c-empty", "agent_id": "A12", "evidence_refs": []},
                 {"claim_id": "c-contra", "agent_id": "A12", "evidence_refs": [data["f1"].id], "contradicted": True},
@@ -658,22 +658,33 @@ def test_model_driven_http_openai_compatible_end_to_end_without_mock_fallback(tm
         valid_f = data["f1"].id
 
         def _ok_llm(request: httpx.Request) -> httpx.Response:
+            req_body = json.loads(request.content.decode("utf-8"))
+            sys_prompt = req_body["messages"][0]["content"]
+            if "A01" in sys_prompt:
+                content = json.dumps(
+                    {
+                        "planned_tasks": [
+                            {"node_id": "plan", "agent_id": "A01", "depends_on": [], "purpose": "Plan assessment"},
+                            {"node_id": "sec", "agent_id": "A12", "depends_on": ["plan"], "purpose": "Inspect SQLi"},
+                            {"node_id": "verify", "agent_id": "A23", "depends_on": ["sec"], "purpose": "Verify claims"},
+                            {"node_id": "report", "agent_id": "A24", "depends_on": ["verify"], "purpose": "Synthesize report"},
+                        ]
+                    }
+                )
+            else:
+                content = json.dumps(
+                    {
+                        "summary": "Verified SQLi and E02 quality issues in app/auth.py.",
+                        "evidence_refs": [valid_ev, valid_f],
+                        "claim_category": "static_security_finding",
+                        "file_path": "app/auth.py",
+                    }
+                )
             return httpx.Response(
                 200,
                 json={
                     "model": "qwen2.5:local",
-                    "choices": [
-                        {
-                            "message": {
-                                "content": json.dumps(
-                                    {
-                                        "summary": "Verified SQLi and E02 quality issues in app/auth.py.",
-                                        "evidence_refs": [valid_ev, valid_f],
-                                    }
-                                )
-                            }
-                        }
-                    ],
+                    "choices": [{"message": {"content": content}}],
                     "usage": {"prompt_tokens": 90, "completion_tokens": 35},
                 },
             )
